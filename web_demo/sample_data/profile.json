@@ -1,0 +1,28 @@
+{
+  "date_of_birth": "1969-06-15",
+  "ss_owner_monthly": 1800,
+  "ss_spouse_monthly": 900,
+  "other_realized_gains_current_year": 1500.0,
+  "other_realized_gains_note": "Sample fund distribution",
+  "magi_ceiling_annual": 25000,
+  "other_annual_income": 6000.0,
+  "employer_medical_cover": false,
+  "private_insurance_per_person_mo": 1000,
+  "after65_agi_threshold": 63000,
+  "home_purchase_price": "260000",
+  "cap_note": "sample Medi-Cal ceiling",
+  "watchlist_custom": [],
+  "watchlist_classes": {},
+  "watchlist_names": {},
+  "rentcast_key": "",
+  "properties": [
+    {
+      "address": "123 Maple Street, Anytown, USA 00000",
+      "applied_value": 350000,
+      "last_estimate": 350000,
+      "last_source": "Sample",
+      "last_asof": "2026-12-01"
+    }
+  ],
+  "plugins": {}
+}

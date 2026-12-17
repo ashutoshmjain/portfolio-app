@@ -1,0 +1,14 @@
+bank,account,account_type,asset,shares,cost_per_share,acquired_date,sold_date,sale_price_per_share
+Harbor Brokerage,Individual Taxable,Taxable,VTI,800,220.00,2021-03-15,,
+Harbor Brokerage,Individual Taxable,Taxable,VTI,200,240.00,2023-01-10,,
+Harbor Brokerage,Individual Taxable,Taxable,GLD,400,180.00,2022-06-01,,
+Harbor Brokerage,Individual Taxable,Taxable,BTC,1.5,45000.00,2022-11-20,,
+Harbor Brokerage,Individual Taxable,Taxable,VTI,50,210.00,2021-03-15,2026-04-10,260.00
+Harbor Brokerage,Traditional IRA,Traditional IRA,VTI,1000,200.00,2020-05-01,,
+Harbor Brokerage,Traditional IRA,Traditional IRA,MSTR,100,150.00,2024-02-01,,
+Harbor Brokerage,Traditional IRA,Traditional IRA,GLD,300,190.00,2023-08-15,,
+Summit Trust,Roth IRA,Roth IRA,VTI,500,190.00,2019-09-12,,
+Summit Trust,Roth IRA,Roth IRA,IBIT,1000,40.00,2024-05-01,,
+Summit Trust,Health Savings,HSA,VTI,100,230.00,2023-03-01,,
+Oakridge Bank,High-Yield Savings,Cash,CASH_USD,120000,1.00,,,
+Oakridge Bank,Checking,Cash,CASH_USD,30000,1.00,,,

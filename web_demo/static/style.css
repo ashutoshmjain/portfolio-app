@@ -1,0 +1,489 @@
+/* Retirement Portfolio — read-only web demo stylesheet.
+ * Mirrors prompts/app-style-guide.md: dark mode, blue accent, type scale
+ * (body 14, head 18, card value 20, page title 28, table head/small 12),
+ * and split-screen readability (~960px and below).
+ */
+
+:root {
+  --bg-shell: #1a1a1a;
+  --bg-main: #242424;
+  --bg-panel: #2b2b2b;
+  --bg-panel-alt: #303030;
+  --border: #3a3a3a;
+  --text: #ededed;
+  --text-muted: #a6a6a6;
+  --accent: #1f6aa5;
+  --accent-bright: #4a9eff;
+  --actual-bar: #60a5fa;
+  --target-bar: #6b7280;
+  --series-actual: #4a9eff;
+  --series-standard: #ef5350;
+  --neg: #ef5350;
+  --warn-bg: #332712;
+  --warn-border: #8a5a10;
+  --warn-text: #fbbf24;
+  --ok-text: #4ade80;
+  --radius: 8px;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg-main);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: var(--accent-bright);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+/* Shell layout */
+.shell {
+  display: flex;
+  min-height: 100vh;
+}
+
+.sidebar {
+  width: 200px;
+  flex-shrink: 0;
+  background: var(--bg-shell);
+  border-right: 1px solid var(--border);
+  padding: 20px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.brand {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--text);
+  padding: 0 6px;
+}
+
+.brand-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 4px;
+  padding: 0 6px;
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nav a {
+  display: block;
+  padding: 8px 10px;
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.nav a:hover {
+  background: var(--bg-panel);
+  text-decoration: none;
+}
+
+.nav a.active {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.sidebar-foot {
+  margin-top: auto;
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 10px 6px 0;
+  border-top: 1px solid var(--border);
+  line-height: 1.45;
+}
+
+/* Main content */
+.content {
+  flex: 1;
+  min-width: 0;
+  padding: 20px 28px 40px;
+  max-width: 1180px;
+}
+
+.demo-banner {
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  color: var(--warn-text);
+  border-radius: var(--radius);
+  padding: 8px 12px;
+  font-size: 12px;
+  margin-bottom: 18px;
+}
+
+.demo-banner strong {
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 14px;
+  margin-bottom: 4px;
+}
+
+.page-header h1 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.header-net-worth {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.header-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin: 0 0 18px;
+}
+
+/* Value cards */
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+}
+
+.card-title {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.card-value {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.25;
+  margin-bottom: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.card-detail {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* Panels & sections */
+.panel {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px 18px;
+  margin-bottom: 18px;
+}
+
+.panel h2 {
+  margin: 0 0 10px;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.panel-note {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin: 0 0 12px;
+}
+
+.summary-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 0;
+}
+
+.summary-lines p {
+  margin: 0;
+}
+
+.two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  margin-bottom: 18px;
+}
+
+.two-col > .panel {
+  margin-bottom: 0;
+}
+
+/* Tables */
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+thead th {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+tbody td, tfoot td {
+  padding: 7px 10px;
+  border-bottom: 1px solid #323232;
+  vertical-align: top;
+}
+
+tbody tr:last-child td {
+  border-bottom: none;
+}
+
+tfoot td {
+  border-top: 1px solid var(--border);
+  border-bottom: none;
+  font-weight: 700;
+  padding-top: 9px;
+}
+
+.num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.bank-row td {
+  font-weight: 600;
+  background: var(--bg-panel-alt);
+}
+
+.acct-row td:first-child {
+  padding-left: 26px;
+  color: var(--text-muted);
+}
+
+.neg {
+  color: var(--neg);
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+.ok {
+  color: var(--ok-text);
+  font-weight: 600;
+}
+
+.warn {
+  color: var(--warn-text);
+  font-weight: 600;
+}
+
+/* Key-value list */
+.kv {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) auto;
+  gap: 6px 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.kv dt {
+  color: var(--text-muted);
+  margin: 0;
+}
+
+.kv dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 600;
+}
+
+/* SVG charts */
+.chart-wrap {
+  width: 100%;
+  margin: 10px 0 12px;
+}
+
+.chart-wrap svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  display: inline-block;
+}
+
+.swatch-line {
+  width: 16px;
+  height: 3px;
+  border-radius: 2px;
+  display: inline-block;
+}
+
+/* Install page */
+.steps {
+  padding-left: 20px;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.steps li {
+  padding-left: 4px;
+}
+
+pre {
+  background: var(--bg-shell);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.45;
+  margin: 6px 0 0;
+  color: var(--text);
+}
+
+code {
+  font-family: var(--mono);
+  font-size: 13px;
+  background: var(--bg-shell);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+pre code {
+  background: transparent;
+  padding: 0;
+}
+
+.pill-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pill-list li {
+  background: var(--bg-panel-alt);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.cta-link {
+  display: inline-block;
+  margin-top: 8px;
+  background: var(--accent);
+  color: #ffffff;
+  padding: 9px 16px;
+  border-radius: 6px;
+  font-weight: 600;
+}
+
+.cta-link:hover {
+  background: #257cc0;
+  text-decoration: none;
+}
+
+.footer-note {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 8px;
+}
+
+/* Split-screen / tablet / mobile */
+@media (max-width: 900px) {
+  .two-col {
+    grid-template-columns: 1fr;
+  }
+  .content {
+    padding: 16px 18px 32px;
+  }
+}
+
+@media (max-width: 680px) {
+  .shell {
+    flex-direction: column;
+  }
+  .sidebar {
+    width: 100%;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+    padding: 14px 16px;
+    gap: 10px;
+  }
+  .nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .sidebar-foot {
+    margin-top: 0;
+    padding-top: 8px;
+  }
+}

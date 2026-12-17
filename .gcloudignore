@@ -1,0 +1,28 @@
+# Deployment fence for the read-only Starter web demo (no-build upload).
+# Ship ONLY main.py, portfolio_calc.py, and web_demo/ (static assets + sample data).
+*
+!main.py
+!portfolio_calc.py
+!web_demo/
+!web_demo/static/
+!web_demo/static/**
+!web_demo/sample_data/
+!web_demo/sample_data/**
+
+# Explicit exclusions for caches, secrets, and desktop/repo artifacts.
+.git/
+.gitignore
+.gcloudignore
+.env*
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+prompts/
+tests/
+plugins/
+portfolio_app.py
+requirements.txt
+README.md
+LICENSE
