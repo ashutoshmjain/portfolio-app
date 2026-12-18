@@ -5,6 +5,55 @@
 (() => {
   "use strict";
 
+  // Shared Light/Dark/Auto theme selector (works on / and /install).
+  const THEME_KEY = "portfolio_demo_theme";
+  const LIGHT_MQ = window.matchMedia
+    ? window.matchMedia("(prefers-color-scheme: light)")
+    : null;
+  let themePref = "auto";
+
+  function resolveTheme(pref) {
+    if (pref === "light" || pref === "dark") return pref;
+    return LIGHT_MQ && LIGHT_MQ.matches ? "light" : "dark";
+  }
+
+  function applyTheme(pref, persist = true) {
+    const clean = pref === "light" || pref === "dark" || pref === "auto" ? pref : "auto";
+    themePref = clean;
+    const resolved = resolveTheme(clean);
+    document.documentElement.setAttribute("data-theme", resolved);
+    document.documentElement.setAttribute("data-theme-pref", clean);
+    const sel = document.getElementById("theme-select");
+    if (sel && sel.value !== clean) sel.value = clean;
+    if (persist) {
+      try {
+        window.localStorage.setItem(THEME_KEY, clean);
+      } catch {
+        // Ignore storage errors in restricted contexts.
+      }
+    }
+  }
+
+  (function initTheme() {
+    let saved = "auto";
+    try {
+      const raw = window.localStorage.getItem(THEME_KEY);
+      if (raw === "light" || raw === "dark" || raw === "auto") saved = raw;
+    } catch {
+      // Ignore storage errors.
+    }
+    applyTheme(saved, false);
+    const sel = document.getElementById("theme-select");
+    if (sel) {
+      sel.addEventListener("change", () => applyTheme(sel.value, true));
+    }
+    if (LIGHT_MQ && typeof LIGHT_MQ.addEventListener === "function") {
+      LIGHT_MQ.addEventListener("change", () => {
+        if (themePref === "auto") applyTheme("auto", false);
+      });
+    }
+  })();
+
   async function copyText(str) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       await navigator.clipboard.writeText(str);
@@ -169,7 +218,7 @@
 
     const parts = [
       `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Target versus actual allocation percentage by bucket">`,
-      `<rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="#242424" rx="4"/>`,
+      `<rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="var(--chart-bg)" rx="4"/>`,
     ];
 
     const ySteps = mobile ? 4 : 5;
@@ -178,10 +227,10 @@
       const val = yMax * frac;
       const y = padT + plotH - frac * plotH;
       parts.push(
-        `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${padL + plotW}" y2="${y.toFixed(1)}" stroke="#3a3a3a" stroke-width="1"/>`
+        `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${padL + plotW}" y2="${y.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1"/>`
       );
       parts.push(
-        `<text x="${padL - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#a6a6a6" font-size="${axisFont}">${(val * 100).toFixed(0)}%</text>`
+        `<text x="${padL - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-size="${axisFont}">${(val * 100).toFixed(0)}%</text>`
       );
     }
 
@@ -200,24 +249,24 @@
       const aY = padT + plotH - aH;
 
       parts.push(
-        `<rect x="${tX.toFixed(1)}" y="${tY.toFixed(1)}" width="${barW.toFixed(1)}" height="${tH.toFixed(1)}" fill="#6b7280" rx="2">` +
+        `<rect x="${tX.toFixed(1)}" y="${tY.toFixed(1)}" width="${barW.toFixed(1)}" height="${tH.toFixed(1)}" fill="var(--target-bar)" rx="2">` +
           `<title>${esc(row.bucket)} target: ${esc(row.target_pct_fmt)}</title></rect>`
       );
       parts.push(
-        `<rect x="${aX.toFixed(1)}" y="${aY.toFixed(1)}" width="${barW.toFixed(1)}" height="${aH.toFixed(1)}" fill="#60a5fa" rx="2">` +
+        `<rect x="${aX.toFixed(1)}" y="${aY.toFixed(1)}" width="${barW.toFixed(1)}" height="${aH.toFixed(1)}" fill="var(--actual-bar)" rx="2">` +
           `<title>${esc(row.bucket)} actual: ${esc(row.actual_pct_fmt)}</title></rect>`
       );
       const label = mobile
         ? COMPACT_BUCKETS[row.bucket] || row.bucket
         : SHORT_BUCKETS[row.bucket] || row.bucket;
       parts.push(
-        `<text x="${cx.toFixed(1)}" y="${padT + plotH + 17}" text-anchor="middle" fill="#ededed" font-size="${axisFont}">${esc(label)}</text>`
+        `<text x="${cx.toFixed(1)}" y="${padT + plotH + 17}" text-anchor="middle" fill="var(--text)" font-size="${axisFont}">${esc(label)}</text>`
       );
       const subText = mobile
         ? `${Math.round((row.actual_pct || 0) * 100)}%`
         : `${row.actual_pct_fmt} vs ${row.target_pct_fmt}`;
       parts.push(
-        `<text x="${cx.toFixed(1)}" y="${padT + plotH + 32}" text-anchor="middle" fill="#a6a6a6" font-size="${subFont}">${esc(subText)}</text>`
+        `<text x="${cx.toFixed(1)}" y="${padT + plotH + 32}" text-anchor="middle" fill="var(--text-muted)" font-size="${subFont}">${esc(subText)}</text>`
       );
     });
 
@@ -278,7 +327,7 @@
 
     const parts = [
       `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Actual versus standard total net worth">`,
-      `<rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="#242424" rx="4"/>`,
+      `<rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="var(--chart-bg)" rx="4"/>`,
     ];
 
     const ySteps = mobile ? 3 : 4;
@@ -287,25 +336,25 @@
       const val = yMin + ySpan * frac;
       const y = padT + plotH - frac * plotH;
       parts.push(
-        `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${padL + plotW}" y2="${y.toFixed(1)}" stroke="#3a3a3a" stroke-width="1"/>`
+        `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${padL + plotW}" y2="${y.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1"/>`
       );
       parts.push(
-        `<text x="${padL - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#a6a6a6" font-size="${axisFont}">${esc(formatAxisDollars(val))}</text>`
+        `<text x="${padL - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-size="${axisFont}">${esc(formatAxisDollars(val))}</text>`
       );
     }
 
     if (showStandard) {
       parts.push(
-        `<polyline fill="none" stroke="#ef5350" stroke-width="2" stroke-dasharray="5,4" points="${stdPts}"/>`
+        `<polyline fill="none" stroke="var(--series-standard)" stroke-width="2" stroke-dasharray="5,4" points="${stdPts}"/>`
       );
     }
     parts.push(
-      `<polyline fill="none" stroke="#4a9eff" stroke-width="2.5" points="${actualPts}"/>`
+      `<polyline fill="none" stroke="var(--series-actual)" stroke-width="2.5" points="${actualPts}"/>`
     );
 
     const lastIdx = series.length - 1;
     parts.push(
-      `<circle cx="${ptX(lastIdx).toFixed(1)}" cy="${ptY(series[lastIdx].actual_total).toFixed(1)}" r="4" fill="#4a9eff">` +
+      `<circle cx="${ptX(lastIdx).toFixed(1)}" cy="${ptY(series[lastIdx].actual_total).toFixed(1)}" r="4" fill="var(--series-actual)">` +
         `<title>Live total (${esc(series[lastIdx].date)}): $${Math.round(series[lastIdx].actual_total).toLocaleString()}</title></circle>`
     );
 
@@ -317,7 +366,7 @@
         const label = r.live ? "Live" : formatShortMonth(r.date);
         const anchor = i === 0 ? "start" : i === lastIdx ? "end" : "middle";
         parts.push(
-          `<text x="${ptX(i).toFixed(1)}" y="${padT + plotH + 18}" text-anchor="${anchor}" fill="#a6a6a6" font-size="${axisFont}">${esc(label)}</text>`
+          `<text x="${ptX(i).toFixed(1)}" y="${padT + plotH + 18}" text-anchor="${anchor}" fill="var(--text-muted)" font-size="${axisFont}">${esc(label)}</text>`
         );
       });
     } else {
@@ -326,7 +375,7 @@
         if (i % step === 0 || i === lastIdx) {
           const label = r.live ? "Live" : String(r.date || "").slice(0, 7);
           parts.push(
-            `<text x="${ptX(i).toFixed(1)}" y="${padT + plotH + 18}" text-anchor="middle" fill="#a6a6a6" font-size="${axisFont}">${esc(label)}</text>`
+            `<text x="${ptX(i).toFixed(1)}" y="${padT + plotH + 18}" text-anchor="middle" fill="var(--text-muted)" font-size="${axisFont}">${esc(label)}</text>`
           );
         }
       });

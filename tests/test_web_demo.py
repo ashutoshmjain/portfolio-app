@@ -570,5 +570,42 @@ class TestV5MobileAndCanonicalUrl(unittest.TestCase):
             _stop_test_server(server, thread)
 
 
+class TestV6ThemeSelector(unittest.TestCase):
+    def test_theme_selector_and_prepaint_script_on_both_pages(self):
+        server, port, thread = _start_test_server()
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            for path in ("/", "/install"):
+                conn.request("GET", path)
+                body = conn.getresponse().read().decode("utf-8")
+                self.assertIn('id="theme-select"', body, path)
+                self.assertIn('<option value="auto" selected>', body, path)
+                self.assertIn('<option value="light">', body, path)
+                self.assertIn('<option value="dark">', body, path)
+                self.assertIn("portfolio_demo_theme", body, path)
+                self.assertIn("prefers-color-scheme: light", body, path)
+                # Pre-paint script must appear before stylesheet link to avoid FOUC.
+                script_pos = body.index("portfolio_demo_theme")
+                css_pos = body.index('/static/style.css')
+                self.assertLess(script_pos, css_pos, f"Pre-paint script must precede CSS on {path}")
+            conn.close()
+        finally:
+            _stop_test_server(server, thread)
+
+    def test_light_theme_css_and_no_hardcoded_chart_hex(self):
+        css = (REPO_ROOT / "web_demo" / "static" / "style.css").read_text(encoding="utf-8")
+        self.assertIn(':root[data-theme="light"]', css)
+        self.assertIn("@media (prefers-color-scheme: light)", css)
+        self.assertIn("--chart-bg:", css)
+        self.assertIn("--chart-grid:", css)
+        self.assertIn("--neg-text:", css)
+
+        js = (REPO_ROOT / "web_demo" / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("var(--chart-bg)", js)
+        self.assertIn("var(--chart-grid)", js)
+        self.assertIn("var(--series-actual)", js)
+        self.assertIn("var(--series-standard)", js)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -867,20 +867,42 @@ def _render_shell(
     demo_cls = ' class="active"' if active == "demo" else ""
     install_cls = ' class="active"' if active == "install" else ""
     script_tag = '\n  <script src="/static/app.js" defer></script>' if include_js else ""
+    theme_init = (
+        "<script>(function(){try{"
+        "var p=localStorage.getItem('portfolio_demo_theme')||'auto';"
+        "if(p!=='light'&&p!=='dark'&&p!=='auto')p='auto';"
+        "var t=(p==='auto')"
+        "?(window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark')"
+        ":p;"
+        "document.documentElement.setAttribute('data-theme',t);"
+        "document.documentElement.setAttribute('data-theme-pref',p);"
+        "}catch(e){document.documentElement.setAttribute('data-theme','dark');}})();</script>"
+    )
     return f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{_esc(title)} — Retirement Portfolio</title>
+  {theme_init}
   <link rel="stylesheet" href="/static/style.css">{script_tag}
 </head>
 <body>
   <div class="shell">
     <aside class="sidebar" aria-label="Primary navigation">
-      <div>
-        <div class="brand">Retirement Portfolio</div>
-        <div class="brand-sub">A Muse app &middot; live demo</div>
+      <div class="brand-row">
+        <div class="brand-text">
+          <div class="brand">Retirement Portfolio</div>
+          <div class="brand-sub">A Muse app &middot; live demo</div>
+        </div>
+        <div class="theme-control">
+          <label class="sr-only" for="theme-select">Color theme</label>
+          <select id="theme-select" class="theme-select" aria-label="Color theme">
+            <option value="auto" selected>Theme: Auto</option>
+            <option value="light">Theme: Light</option>
+            <option value="dark">Theme: Dark</option>
+          </select>
+        </div>
       </div>
       <nav class="nav">
         <a href="/"{demo_cls}>Overview</a>
@@ -985,8 +1007,8 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
         <h2>Allocation vs STANDARD (15 / 15 / 35 / 15 / 20)</h2>
         {_guide_note_html("The STANDARD is a specific way to look at a portfolio, not a prediction. Five buckets, each with a job: BTC &amp; related (15%) the growth sleeve, sized to matter without breaking the plan; gold &amp; silver (15%) the hedge; equities (35%) the engine; cash &amp; cash-like (15%) the spending buffer, years of expenses never sold into a down market; real estate (20%) the home, counted in net worth, kept separate from spendable money. Deviation is percentage points; rebalance dollars bring a bucket back to target. Display only &mdash; never places orders.", "allocation")}
         <div class="chart-legend">
-          <span class="legend-item"><span class="swatch" style="background:#6b7280;"></span> Target %</span>
-          <span class="legend-item"><span class="swatch" style="background:#60a5fa;"></span> Actual %</span>
+          <span class="legend-item"><span class="swatch" style="background:var(--target-bar);"></span> Target %</span>
+          <span class="legend-item"><span class="swatch" style="background:var(--actual-bar);"></span> Actual %</span>
         </div>
         <div class="chart-wrap" id="alloc-chart"></div>
         <div class="table-wrap">
@@ -1022,8 +1044,8 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
           Today&rsquo;s point updates live from your edits.
         </p>
         <div class="chart-legend">
-          <span class="legend-item"><span class="swatch-line" style="background:#4a9eff;"></span> Actual total $</span>
-          <span class="legend-item"><span class="swatch-line" style="background:#ef5350;"></span> Standard total $ (dashed)</span>
+          <span class="legend-item"><span class="swatch-line" style="background:var(--series-actual);"></span> Actual total $</span>
+          <span class="legend-item"><span class="swatch-line" style="background:var(--series-standard);"></span> Standard total $ (dashed)</span>
         </div>
         <div class="chart-wrap" id="drift-chart"></div>
         <dl class="kv kv-inline" id="drift-kv"></dl>
