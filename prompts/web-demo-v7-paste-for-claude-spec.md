@@ -35,4 +35,13 @@ untouched.
   wording.
 - Headless tests green; node --check app.js.
 - Append build summary to this spec in the same commit; commit,
-  push. Build only — do not deploy.
+  push.
+- Deploy in the same pass (owner approved 2026-12-18): existing
+  Antigravity Starter app, canonical URL
+  https://retirement-portfolio.cloud.run/ (default .run.app stays
+  active), free Starter tier only — stop and report if billing or
+  upgrade is requested. Ship only the .gcloudignore fence.
+- Verify live after deploy: /, /install (paste block says "read
+  FOR-MUSE.md" and names retirement-portfolio.cloud.run),
+  /healthz, one /api/compute round-trip. Report commit SHA, test
+  results, deployed URL, shipped files.
