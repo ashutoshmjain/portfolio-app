@@ -1,13 +1,30 @@
-# Retirement Portfolio — Windows desktop app
+# Retirement Portfolio — a Muse app
 
-Local replacement for the Google Sheets portfolio dashboard. No Google
-sign-in, no API quirks, no chart-editor limits: everything runs on your
-Windows PC.
+This is a Muse app: a personal retirement-portfolio Space you build
+with your own Muse, from this open-source repo. It shows net worth,
+allocation against your target standard, drift over time, spending
+capacity, gains headroom, and liquidity by account — computed from
+your holdings, not typed in as answers.
 
-**Live demo:** https://portfolio-demo-91672859639.us-east1.run.app/ —
-the app running on synthetic sample data, with a Windows install
-walkthrough. Your real data never leaves your machine; the demo holds
-none of it.
+**Sample:** https://portfolio-demo-91672859639.us-east1.run.app/ —
+the app running on synthetic sample data. Look at that first; it
+holds nobody's real data.
+
+## Install — three steps
+
+1. **Fork and clone** this repo in Muse.
+2. **Ask Muse to render it** as a Space for you.
+3. **Answer Muse's questions** to figure out your portfolio —
+   accounts, holdings, home, spending, target allocation — and ask
+   Muse to explain how the app works as a Space as you go.
+
+Your real portfolio belongs in your own private Space, never in this
+repo and never on a public page. This repo is code only: no holdings,
+no account data, no API keys.
+
+The original Windows desktop app is still in this repo, documented
+below — same computation core, same data model. The Muse Space is
+now the front door.
 
 ## What it shows
 
