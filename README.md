@@ -4,6 +4,11 @@ Local replacement for the Google Sheets portfolio dashboard. No Google
 sign-in, no API quirks, no chart-editor limits: everything runs on your
 Windows PC.
 
+**Live demo:** https://portfolio-demo-91672859639.us-east1.run.app/ —
+the app running on synthetic sample data, with a Windows install
+walkthrough. Your real data never leaves your machine; the demo holds
+none of it.
+
 ## What it shows
 
 Sidebar pages, in order: **Overview, Accounts, Holdings, Liquidity, Tax, Diversification, Inputs, Template, Danger Zone, Utilities.** Refresh stocks lives in the sidebar bottom (below the appearance + scaling menus, above Settings) so every page can reach it — it also logs closes to the drift log; the Overview header shows the progress bar while a refresh runs. The sidebar collapses with « (» in the header brings it back).

@@ -1,10 +1,13 @@
 # Web demo + install page — live demo for the repo (Antigravity Starter)
 
-Status: APPROVED by owner 2026-12-17 — fixed-scope "dumb demo"
-(sample views only, to prove the deploy pipe first). Not yet built.
-Deploy is a separate step taken only on the owner's explicit word.
-Posted as a named spec ahead of the pending merged Prompt 15+16, by
-owner direction.
+Status: BUILT + DEPLOYED 2026-12-17 — fixed-scope "dumb demo"
+(sample views only). Items 1-6 built by Antigravity remote
+(13811d2, code review PASS, tests 23/23); deployed to Antigravity
+Starter on the owner's word, live at
+https://portfolio-demo-91672859639.us-east1.run.app/ (demo +
+install pages verified live). Item 7 README "Live demo" link added
+2026-12-17. Posted as a named spec ahead of the pending merged
+Prompt 15+16, by owner direction.
 
 ## Why
 
