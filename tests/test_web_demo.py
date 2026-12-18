@@ -385,7 +385,11 @@ class TestPagesPortAndFence(unittest.TestCase):
             self.assertEqual(resp.status, 200)
             self.assertIn("Muse", body)
             self.assertIn("Fork and clone", body)
-            self.assertIn("Ask Muse to render it as a Space", body)
+            self.assertIn("Ask Muse to render it", body)
+            self.assertIn("as a Space for you", body)
+            self.assertIn("matching the", body)
+            self.assertIn("same sections, same drift graph, same cards", body)
+            self.assertIn(web_main.DEMO_URL, body)
             self.assertIn("private Space", body)
             self.assertIn(web_main.REPO_URL, body)
             # Item 5: NO Windows install steps on the demo/install page.
@@ -436,6 +440,77 @@ class TestPagesPortAndFence(unittest.TestCase):
             self.assertIn(required, text)
         for allowed in ("!main.py", "!portfolio_calc.py", "!web_demo/static/**"):
             self.assertIn(allowed, text)
+
+
+class TestV3GuideAndFixes(unittest.TestCase):
+    def test_guide_copy_present_beside_each_view(self):
+        server, port, thread = _start_test_server()
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("GET", "/")
+            body = conn.getresponse().read().decode("utf-8")
+            conn.close()
+        finally:
+            _stop_test_server(server, thread)
+
+        expected_phrases = {
+            "overview": "does not pay grocery bills",
+            "allocation": "Five buckets, each with a job",
+            "drift": "Did you beat your own standard",
+            "spending": "the budget answers to the portfolio",
+            "gains": "Realized capital gains are the lever you control",
+            "liquidity": "Net worth is not access",
+            "holdings": "The whole method in one table",
+            "how": "The repo is the method",
+        }
+        for key, phrase in expected_phrases.items():
+            self.assertIn(f'data-guide="{key}"', body)
+            self.assertIn(phrase, body)
+
+    def test_quest_checklist_and_final_quest_render(self):
+        server, port, thread = _start_test_server()
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("GET", "/")
+            body = conn.getresponse().read().decode("utf-8")
+            conn.close()
+        finally:
+            _stop_test_server(server, thread)
+
+        self.assertIn('id="guide-panel"', body)
+        self.assertIn('id="quest-list"', body)
+        self.assertIn('id="guide-progress"', body)
+        self.assertIn('id="btn-dismiss-guide"', body)
+        self.assertIn('id="btn-reopen-guide"', body)
+        for qid in ("q-qty", "q-break", "q-drift", "q-refresh", "q-home", "q-home-est", "q-reset"):
+            self.assertIn(f'id="{qid}"', body)
+        self.assertIn("Now make it yours", body)
+        self.assertIn('href="/install"', body)
+        self.assertIn(web_main.DEMO_URL, body)
+
+    def test_bucket_label_has_no_zillow(self):
+        server, port, thread = _start_test_server()
+        try:
+            st, sample, _ = _request_json(port, "GET", "/api/sample")
+            self.assertEqual(st, 200)
+            buckets = [r["bucket"] for r in sample["view3"]]
+            self.assertIn("Real Estate (home)", buckets)
+            for b in buckets:
+                self.assertNotIn("Zillow", b)
+
+            st, comp, _ = _request_json(
+                port,
+                "POST",
+                "/api/compute",
+                {"lots": sample["lots"], "home_value": sample["home_value"]},
+            )
+            self.assertEqual(st, 200)
+            comp_buckets = [r["bucket"] for r in comp["view3"]]
+            self.assertIn("Real Estate (home)", comp_buckets)
+            for b in comp_buckets:
+                self.assertNotIn("Zillow", b)
+        finally:
+            _stop_test_server(server, thread)
 
 
 if __name__ == "__main__":

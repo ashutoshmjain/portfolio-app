@@ -20,6 +20,7 @@
     "Gold & silver": "Gold & silver",
     Equities: "Equities",
     "Cash & cash-like": "Cash",
+    "Real Estate (home)": "Real Estate",
     "Real Estate (home, Zillow)": "Real Estate",
   };
 
@@ -483,7 +484,12 @@
           const nextLots = editableLots.map((l, i) =>
             i === idx ? { ...l, shares: num } : l
           );
-          recompute(nextLots, editableHome, currentPrices, currentAsOf);
+          recompute(nextLots, editableHome, currentPrices, currentAsOf).then((ok) => {
+            if (ok) {
+              completeQuest("q-qty");
+              checkAllocationBreak(currentData);
+            }
+          });
         });
       });
 
@@ -498,6 +504,8 @@
                 `Removed ${target.asset} (${target.account}) from this browser session.`,
                 "info"
               );
+              completeQuest("q-qty");
+              checkAllocationBreak(currentData);
             }
           });
         });
@@ -546,7 +554,13 @@
       inp.value = String(Math.round(editableHome));
       return;
     }
-    recompute(editableLots, num, currentPrices, currentAsOf);
+    const changed = Math.abs(num - editableHome) > 0.005;
+    recompute(editableLots, num, currentPrices, currentAsOf).then((ok) => {
+      if (ok && changed) {
+        completeQuest("q-home");
+        checkAllocationBreak(currentData);
+      }
+    });
   }
 
   // Wire controls
@@ -556,6 +570,7 @@
       showStandard = toggleStd.checked;
       const driftChart = document.getElementById("drift-chart");
       if (driftChart) driftChart.innerHTML = renderDriftSvg(currentData.drift_series || []);
+      completeQuest("q-drift");
     });
   }
 
@@ -617,6 +632,8 @@
               : `Added ${shares} ${ticker} to ${acct.account} (browser session only).`,
             "info"
           );
+          completeQuest("q-qty");
+          checkAllocationBreak(currentData);
         }
       });
     });
@@ -664,6 +681,8 @@
           );
         }
         pushStatus(body.message || "Quote refresh complete.", kind);
+        completeQuest("q-refresh");
+        checkAllocationBreak(currentData);
       } catch (err) {
         pushStatus(
           `Quote refresh failed (${err}). Keeping last-known prices.`,
@@ -687,6 +706,7 @@
           body.message || "Home estimate unavailable — edit Home value manually.",
           body.available ? "ok" : "warn"
         );
+        completeQuest("q-home-est");
       } catch (err) {
         pushStatus(`Could not check home estimate (${err}).`, "error");
       } finally {
@@ -709,6 +729,7 @@
         clearStatuses();
         renderAll(body);
         pushStatus("Restored the bundled John Doe sample portfolio.", "info");
+        completeQuest("q-reset");
       } catch (err) {
         pushStatus(`Reset failed (${err}).`, "error");
       } finally {
@@ -717,6 +738,151 @@
     });
   }
 
+  // ---------------- v3 Live Guide (client-side only, sessionStorage) ----------------
+
+  const QUEST_IDS = [
+    "q-qty",
+    "q-break",
+    "q-drift",
+    "q-refresh",
+    "q-home",
+    "q-home-est",
+    "q-reset",
+  ];
+
+  const QUEST_HINTS = {
+    "q-qty":
+      "Every figure is computed from holdings — edit one quantity and net worth, allocation, and spending move together.",
+    "q-break":
+      "Deviation is percentage points; rebalance dollars show what brings a heavy bucket back to the STANDARD target.",
+    "q-drift":
+      "Actual above standard means your holdings beat the plan; below means the plan was the better portfolio.",
+    "q-refresh":
+      "Every quote carries its as-of time; on a feed failure, last-known prices stay — nothing is fabricated.",
+    "q-home":
+      "The home is real wealth, but it does not pay grocery bills — the app never lets it hide inside the liquid total.",
+    "q-home-est":
+      "No public, no-key home estimate API exists here, so the app says so plainly instead of inventing a number.",
+    "q-reset":
+      "Edits live in your browser session only; nothing is stored on this server, so reset restores a clean sandbox.",
+  };
+
+  const STORE_QUESTS = "portfolio_demo_v3_quests";
+  const STORE_HIDDEN = "portfolio_demo_v3_guide_hidden";
+  const completedQuests = new Set();
+
+  function loadQuestState() {
+    try {
+      const raw = window.sessionStorage.getItem(STORE_QUESTS);
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) {
+          arr.forEach((id) => {
+            if (QUEST_IDS.includes(id)) completedQuests.add(id);
+          });
+        }
+      }
+      const hidden = window.sessionStorage.getItem(STORE_HIDDEN) === "1";
+      setGuideVisible(!hidden, false);
+    } catch {
+      // sessionStorage may be unavailable in restricted contexts; stay in-memory.
+    }
+  }
+
+  function saveQuestState() {
+    try {
+      window.sessionStorage.setItem(
+        STORE_QUESTS,
+        JSON.stringify([...completedQuests])
+      );
+    } catch {
+      // Ignore storage errors; session remains in-memory.
+    }
+  }
+
+  function setGuideVisible(visible, persist = true) {
+    const panel = document.getElementById("guide-panel");
+    const reopen = document.getElementById("btn-reopen-guide");
+    if (!panel || !reopen) return;
+    panel.classList.toggle("hidden", !visible);
+    reopen.classList.toggle("hidden", visible);
+    if (persist) {
+      try {
+        window.sessionStorage.setItem(STORE_HIDDEN, visible ? "0" : "1");
+      } catch {
+        // Ignore storage errors.
+      }
+    }
+  }
+
+  function renderQuestPanel() {
+    QUEST_IDS.forEach((id) => {
+      const li = document.getElementById(id);
+      if (!li) return;
+      const done = completedQuests.has(id);
+      li.classList.toggle("done", done);
+      const check = li.querySelector(".quest-check");
+      if (check) check.innerHTML = done ? "&#9745;" : "&#9744;";
+    });
+    const prog = document.getElementById("guide-progress");
+    if (prog) prog.textContent = `${completedQuests.size} / ${QUEST_IDS.length} done`;
+    const finalBox = document.getElementById("quest-final");
+    if (finalBox) {
+      finalBox.classList.toggle("ready", completedQuests.size === QUEST_IDS.length);
+    }
+  }
+
+  function completeQuest(id) {
+    if (!QUEST_IDS.includes(id) || completedQuests.has(id)) return;
+    completedQuests.add(id);
+    saveQuestState();
+    renderQuestPanel();
+    const hint = QUEST_HINTS[id];
+    if (hint) {
+      pushStatus(`Guide hint (${completedQuests.size}/${QUEST_IDS.length}): ${hint}`, "ok");
+    }
+  }
+
+  function checkAllocationBreak(data) {
+    if (!data || !Array.isArray(data.view3)) return;
+    const heavy = data.view3.some(
+      (r) => typeof r.deviation_pp === "number" && Math.abs(r.deviation_pp) >= 15.0
+    );
+    if (heavy) completeQuest("q-break");
+  }
+
+  const btnDismissGuide = document.getElementById("btn-dismiss-guide");
+  if (btnDismissGuide) {
+    btnDismissGuide.addEventListener("click", () => setGuideVisible(false));
+  }
+  const btnReopenGuide = document.getElementById("btn-reopen-guide");
+  if (btnReopenGuide) {
+    btnReopenGuide.addEventListener("click", () => setGuideVisible(true));
+  }
+
+  document.querySelectorAll(".quest-link").forEach((link) => {
+    link.addEventListener("click", (e) => {
+      const sel = link.dataset.target;
+      if (!sel) return;
+      const target = document.querySelector(sel);
+      if (!target) return;
+      e.preventDefault();
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (typeof target.focus === "function" && target.matches("input, button, select")) {
+        target.focus({ preventScroll: true });
+      }
+    });
+  });
+
+  // Collapse inline guide copy on phone width so numbers stay visible first.
+  if (window.matchMedia && window.matchMedia("(max-width: 700px)").matches) {
+    document.querySelectorAll("details.guide-note").forEach((el) => {
+      el.removeAttribute("open");
+    });
+  }
+
   // Initial paint
+  loadQuestState();
+  renderQuestPanel();
   renderAll(currentData);
 })();

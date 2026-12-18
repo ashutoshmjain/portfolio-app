@@ -34,6 +34,8 @@ SAMPLE_DIR = BASE_DIR / "web_demo" / "sample_data"
 STATIC_DIR = BASE_DIR / "web_demo" / "static"
 
 REPO_URL = "https://github.com/ashutoshmjain/portfolio-app"
+DEMO_URL = "https://portfolio-demo-91672859639.us-east1.run.app/"
+BUCKET_DISPLAY = {"Real Estate (home, Zillow)": "Real Estate (home)"}
 DEFAULT_PORT = 8080
 SNAPSHOT_DATE = datetime.date(2026, 12, 17)
 SNAPSHOT_YEAR = SNAPSHOT_DATE.year
@@ -374,7 +376,8 @@ def compute_view_payload(
         is_open = pc.lot_status(lot) == "Open"
         p = 1.0 if asset == "CASH_USD" else prices.get(asset)
         val = None if (not is_open or p is None) else lot["shares"] * p
-        bucket = pc.TICKER_BUCKET.get(asset, "Equities")
+        raw_bucket = pc.TICKER_BUCKET.get(asset, "Equities")
+        bucket = BUCKET_DISPLAY.get(raw_bucket, raw_bucket)
         ui_lots.append(
             {
                 "index": idx,
@@ -400,6 +403,7 @@ def compute_view_payload(
     view3_fmt = [
         {
             **r,
+            "bucket": BUCKET_DISPLAY.get(r["bucket"], r["bucket"]),
             "actual_fmt": pc.fmt_usd(r["actual"]),
             "actual_pct_fmt": pc.fmt_pct(r["actual_pct"]),
             "target_pct_fmt": pc.fmt_pct(r["target_pct"]),
@@ -755,7 +759,110 @@ def _safe_json_for_script(obj: Any) -> str:
     return json.dumps(obj).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
-def _render_shell(title: str, active: str, body_html: str, extra_nav: str = "", include_js: bool = False) -> str:
+def _guide_note_html(text: str, section_id: str) -> str:
+    """Collapsible plain-language guide paragraph (open on desktop, collapsible on phone)."""
+    return (
+        f'<details class="guide-note" data-guide="{_esc(section_id)}" open>'
+        '<summary class="guide-summary">Guide: how to read this</summary>'
+        f"<p>{text}</p>"
+        "</details>"
+    )
+
+
+def _render_guide_panel() -> str:
+    """Render the left-panel Live Guide quest checklist (client-side only)."""
+    quests = (
+        (
+            "q-qty",
+            "#sec-holdings",
+            "Change a share quantity",
+            "watch net worth, allocation, and spending move together.",
+        ),
+        (
+            "q-break",
+            "#sec-allocation",
+            "Break the allocation on purpose",
+            "make one bucket heavy, read deviation and rebalance dollars.",
+        ),
+        (
+            "q-drift",
+            "#sec-drift",
+            "Toggle Show standard",
+            "beat the plan or ride the market?",
+        ),
+        (
+            "q-refresh",
+            "#btn-refresh",
+            "Refresh quotes",
+            "real prices, as-of times, today&rsquo;s drift point moves.",
+        ),
+        (
+            "q-home",
+            "#input-home-value",
+            "Edit the home value",
+            "net worth moves, liquid total does not. That difference is the lesson.",
+        ),
+        (
+            "q-home-est",
+            "#btn-home-est",
+            "Fetch home estimate",
+            "see the honest unavailable message; no fake numbers, ever.",
+        ),
+        (
+            "q-reset",
+            "#btn-reset",
+            "Reset to sample",
+            "the sandbox forgives everything.",
+        ),
+    )
+    items_html = []
+    for idx, (qid, target, title, obs) in enumerate(quests, start=1):
+        items_html.append(
+            f'<li class="quest-item" id="{qid}" data-quest="{qid}">'
+            f'<a href="{target}" class="quest-link" data-target="{target}">'
+            f'<span class="quest-check" aria-hidden="true">&#9744;</span>'
+            f'<span class="quest-body"><strong>{idx}. {title}</strong> &mdash; {obs}</span>'
+            "</a>"
+            "</li>"
+        )
+    return f"""
+      <section class="guide-panel" id="guide-panel" aria-label="Live guide quests">
+        <div class="guide-head">
+          <div>
+            <div class="guide-title">Live guide</div>
+            <div class="guide-progress" id="guide-progress">0 / 7 done</div>
+          </div>
+          <button type="button" class="btn btn-sm btn-ghost" id="btn-dismiss-guide"
+                  aria-label="Dismiss live guide">Dismiss</button>
+        </div>
+        <p class="guide-intro">Learn by trying. Skip any step &mdash; no score, no timer, session only.</p>
+        <ol class="quest-list" id="quest-list">
+          {''.join(items_html)}
+        </ol>
+        <div class="quest-final" id="quest-final">
+          <div class="quest-final-title">Final quest: Now make it yours</div>
+          <p class="quest-final-desc">
+            Follow the 3-step Muse setup using this demo
+            (<a href="{_esc(DEMO_URL)}" target="_blank" rel="noopener noreferrer">layout reference</a>)
+            so your private Space matches it.
+          </p>
+          <a class="btn btn-primary btn-sm quest-final-cta" href="/install">Open 3-step Muse setup</a>
+        </div>
+      </section>
+      <button type="button" class="btn btn-sm btn-reopen-guide hidden" id="btn-reopen-guide">
+        Reopen live guide
+      </button>
+    """
+
+
+def _render_shell(
+    title: str,
+    active: str,
+    body_html: str,
+    extra_nav: str = "",
+    sidebar_extra: str = "",
+    include_js: bool = False,
+) -> str:
     demo_cls = ' class="active"' if active == "demo" else ""
     install_cls = ' class="active"' if active == "install" else ""
     script_tag = '\n  <script src="/static/app.js" defer></script>' if include_js else ""
@@ -779,6 +886,7 @@ def _render_shell(title: str, active: str, body_html: str, extra_nav: str = "", 
         {extra_nav}
         <a href="/install"{install_cls}>How it works / Install</a>
       </nav>
+      {sidebar_extra}
       <div class="sidebar-foot">
         Synthetic <strong>{_esc(SAMPLE_LABEL)}</strong> sample computed by
         <code>portfolio_calc.py</code>.<br>
@@ -852,6 +960,7 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
         Snapshot {_esc(SNAPSHOT_DATE.isoformat())} &middot;
         Record-keeping view only (never executes trades).
       </p>
+      {_guide_note_html("One number first: total net worth, split liquid vs home. The home is real wealth but it does not pay grocery bills, so the app never lets it hide inside the liquid total. Every figure is computed from holdings &mdash; edit a quantity and watch this page move.", "overview")}
 
       <section class="cards" id="cards-grid" aria-label="Key figures">
         <div class="card">
@@ -873,10 +982,7 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
 
       <section class="panel" id="sec-allocation" aria-label="Allocation vs standard">
         <h2>Allocation vs STANDARD (15 / 15 / 35 / 15 / 20)</h2>
-        <p class="panel-note">
-          Positive rebalance values are underweight (room to add); parenthesized red values are
-          overweight. Display only &mdash; never places orders.
-        </p>
+        {_guide_note_html("The STANDARD is a specific way to look at a portfolio, not a prediction. Five buckets, each with a job: BTC &amp; related (15%) the growth sleeve, sized to matter without breaking the plan; gold &amp; silver (15%) the hedge; equities (35%) the engine; cash &amp; cash-like (15%) the spending buffer, years of expenses never sold into a down market; real estate (20%) the home, counted in net worth, kept separate from spendable money. Deviation is percentage points; rebalance dollars bring a bucket back to target. Display only &mdash; never places orders.", "allocation")}
         <div class="chart-legend">
           <span class="legend-item"><span class="swatch" style="background:#6b7280;"></span> Target %</span>
           <span class="legend-item"><span class="swatch" style="background:#60a5fa;"></span> Actual %</span>
@@ -909,6 +1015,7 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
             <span>Show standard</span>
           </label>
         </div>
+        {_guide_note_html("Did you beat your own standard, or just ride the market? The standard line is the same starting money grown at the target mix&rsquo;s returns. Actual above standard means your holdings beat the plan; below means the plan was the better portfolio. The toggle hides the standard.", "drift")}
         <p class="panel-note" id="drift-note">
           Baseline from the first row of the bundled {SNAPSHOT_YEAR} drift log.
           Today&rsquo;s point updates live from your edits.
@@ -924,10 +1031,7 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
       <div class="two-col">
         <section class="panel" id="sec-spending" aria-label="Spending capacity">
           <h2>Spending Capacity</h2>
-          <p class="panel-note">
-            Computed by <code>portfolio_calc.spending_capacity()</code>. Before-65 divides
-            non-IRA accounts by whole years to 65; after-65 divides IRAs by 20 years (65 to 85).
-          </p>
+          {_guide_note_html("Spending is computed, not entered. Before 65, reachable money (non-IRA) divided by whole years to 65; after 65, IRAs spread over 65 to 85 plus Social Security. Change a holding and allowed spending moves &mdash; the budget answers to the portfolio.", "spending")}
           <div class="summary-lines" id="spending-body">
             <p>Allowed spending: {_esc(initial['spending']['before65_fmt'])}/yr before 65.</p>
           </div>
@@ -935,9 +1039,7 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
 
         <section class="panel" id="sec-gains" aria-label="Gains headroom and MAGI status">
           <h2>Gains Headroom &amp; MAGI Status</h2>
-          <p class="panel-note">
-            Annual net-gains cap is derived (MAGI ceiling minus other annual income), never hardcoded.
-          </p>
+          {_guide_note_html("Realized capital gains are the lever you control. The annual gains cap is derived &mdash; ceiling minus other income &mdash; never hardcoded. Headroom is how much more gain fits this year before crossing the ceiling. Demo ceiling is a sample value; in your Space it is your household&rsquo;s.", "gains")}
           <dl class="kv" id="gains-kv"></dl>
           <p class="footer-note" id="magi-line"></p>
         </section>
@@ -945,10 +1047,7 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
 
       <section class="panel" id="sec-liquidity" aria-label="Liquidity by bank and account">
         <h2>Liquidity by Bank &amp; Account</h2>
-        <p class="panel-note" id="liq-note">
-          Grouped by true access age: Cash, Taxable, and HSA are available now; Traditional and
-          Roth IRAs unlock at 59&frac12; ({_esc(initial['liquidity']['unlock_59_half'])}).
-        </p>
+        {_guide_note_html("Net worth is not access. Cash, taxable, and HSA money is available now; Traditional and Roth IRA money unlocks at 59&frac12;. Grouped by when you can touch it, so rich-on-paper cannot disguise a thin bridge to 59&frac12;.", "liquidity")}
         <div class="table-wrap">
           <table>
             <thead>
@@ -973,11 +1072,7 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
           <h2>Holdings &amp; Home Value (Editable)</h2>
           <span class="muted small-text">Changes stay in this browser session only.</span>
         </div>
-        <p class="panel-note">
-          Edit share quantities, cash amounts, or home value to recompute every view live via
-          <code>portfolio_calc</code>. Negative or non-numeric values are rejected without losing
-          your last good numbers.
-        </p>
+        {_guide_note_html("The whole method in one table. Edit, add, delete, refresh, reset &mdash; every view recomputes through the same <code>portfolio_calc</code> core. Edits live in the browser session only; nothing is stored on this server.", "holdings")}
 
         <div class="home-edit-row">
           <label for="input-home-value">
@@ -1036,17 +1131,20 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
 
       <section class="panel" id="sec-how" aria-label="How this works">
         <h2>How This Works</h2>
-        <p>
-          <strong>Retirement Portfolio is a Muse app.</strong> This public page is its interactive
-          shop window running on synthetic sample data. To use it with your own portfolio, fork
-          and clone the repository in Muse and ask Muse to render it as your own private Space.
-        </p>
+        {_guide_note_html("The repo is the method. Muse reads the computation core and this layout, then writes your private Space around your holdings &mdash; intelligence once, at build time; deterministic code renders it every day after. Your real numbers belong in that private Space, never in the repo and never on a public page like this one.", "how")}
         <a class="cta-link" href="/install">Read the 3-step Muse setup</a>
       </section>
 
       <script id="initial-state" type="application/json">{payload_json}</script>
     """
-    return _render_shell("Overview", "demo", body, extra_nav=extra_nav, include_js=True)
+    return _render_shell(
+        "Overview",
+        "demo",
+        body,
+        extra_nav=extra_nav,
+        sidebar_extra=_render_guide_panel(),
+        include_js=True,
+    )
 
 
 def render_install_page() -> str:
@@ -1067,8 +1165,11 @@ def render_install_page() -> str:
             <a href="{_esc(REPO_URL)}" target="_blank" rel="noopener noreferrer">{_esc(REPO_URL)}</a>.
           </li>
           <li>
-            <strong>Ask Muse to render it as a Space</strong> for you. Muse uses the
-            same <code>portfolio_calc.py</code> computation core that powers this demo.
+            <strong>Ask Muse to render it</strong> as a Space for you, matching the
+            sample demo&rsquo;s layout &mdash;
+            <a href="{_esc(DEMO_URL)}" target="_blank" rel="noopener noreferrer">{_esc(DEMO_URL)}</a>
+            &mdash; same sections, same drift graph, same cards. Without that reference,
+            Muse builds whatever layout it deems fit; with it, your Space looks like the demo.
           </li>
           <li>
             <strong>Answer Muse&rsquo;s questions</strong> to figure out your portfolio &mdash;

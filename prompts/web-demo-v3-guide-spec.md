@@ -147,3 +147,30 @@ Approved copy (edit only for fit, not meaning):
 - Status/error messages persistent until dismissed and copyable.
 - Manual GUI launch-check of the desktop app remains the owner's
   step; builder does not launch or GUI-test it.
+
+## Build summary (2026-12-17)
+
+**Scope built:** Items 1–4 (base commit `5fa3b2f`). Item 5 (deploy) is intentionally not executed — awaits owner word. `README.md`, `portfolio_app.py`, `portfolio_calc.py`, `plugins/`, `requirements.txt`, `.gitignore`, `.gcloudignore`, and `web_demo/sample_data/*` are untouched.
+
+**Files modified:**
+
+- `main.py` — Added `DEMO_URL` (`https://portfolio-demo-91672859639.us-east1.run.app/`) and `BUCKET_DISPLAY` mapping `"Real Estate (home, Zillow)"` → `"Real Estate (home)"` at the web demo boundary (both `view3_fmt` and `ui_lots`, leaving `portfolio_calc.py` unchanged). Added `_guide_note_html` with the approved Item 1 copy beside all 8 views (collapsible `<details class="guide-note">`). Added `_render_guide_panel` in the left sidebar with the 7 ordered quests, progress counter, dismiss/reopen buttons, and the final "Now make it yours" quest linking to `/install` and referencing `DEMO_URL`. Updated `/install` step 2 to match the README layout-reference wording with `DEMO_URL`. No new server endpoints added.
+- `web_demo/static/app.js` — Added `"Real Estate (home)"` to `SHORT_BUCKETS`. Implemented the client-side Live Guide quest engine (stored in `sessionStorage` with in-memory fallback; zero server persistence, cookies, or tracking): tracks all 7 quests (`q-qty`, `q-break` when any bucket deviation reaches `≥ 15pp`, `q-drift`, `q-refresh`, `q-home`, `q-home-est`, `q-reset`), updates the checklist and highlights the final quest when all 7 are done, supports dismiss/reopen and click-to-scroll, emits a one-line persistent copyable hint on each quest completion, and collapses `<details class="guide-note">` by default on phone widths (`≤ 700px`).
+- `web_demo/static/style.css` — Widened desktop `.sidebar` to `256px` and added styles for `.guide-note` / `.guide-summary` and `.guide-panel` / `.quest-list` / `.quest-item` / `.quest-final` (including `.done` and `.ready` states and `.hidden` toggle).
+- `tests/test_web_demo.py` — Updated `/install` step 2 assertion and added `TestV3GuideAndFixes` (3 new tests, 15 total): guide copy present beside all 8 views, quest checklist + final quest rendering, and `"Real Estate (home)"` bucket label with no `"Zillow"`.
+
+**Per-item status:**
+
+- **Item 1 (Guide copy beside each view):** Done — approved copy rendered under all 8 headings (`overview`, `allocation`, `drift`, `spending`, `gains`, `liquidity`, `holdings`, `how`), open on desktop and collapsed by default on phone widths.
+- **Item 2 (Live guide: quests, not a manual):** Done — 7 ordered quests in the left panel with progress checklist, client-side `sessionStorage` state, dismiss/reopen, persistent copyable completion hints, and final "Now make it yours" quest linking `/install` with `DEMO_URL`.
+- **Item 3 (Small fixes):** Done — `"Real Estate (home)"` bucket label in sample/compute payloads (no `"Zillow"`), and `/install` step 2 layout-reference wording with `DEMO_URL`.
+- **Item 4 (Tests):** Done — 15/15 in `tests/test_web_demo.py`.
+- **Item 5 (Deploy):** Not started — build only; awaits owner's word.
+
+**Verification (Python 3.12.16, `DISPLAY` unset, no `customtkinter`/`matplotlib`/`yfinance` installed):**
+
+- `node --check web_demo/static/app.js`: **OK**.
+- `env -u DISPLAY python3 -m unittest tests/test_web_demo.py tests/test_rebalance_account.py tests/test_refresh_progress.py -v`: **27/27 passed** (15 web demo, 9 rebalance account, 3 refresh progress).
+- `tests/test_plugin_loader.py`: **4/6 passed**; 1 failure + 1 error solely because `plugins/medical.py` imports `customtkinter` at top level (unchanged from baseline).
+- `tests/test_medical.py` and `tests/test_prompt11.py`–`test_prompt14.py` (96 tests): untouched; require `customtkinter` to import.
+- `gcloud meta list-files-for-upload --quiet`: **8 files, 206,624 bytes** (~202 KiB uncompressed, well under the 1 MiB target and 250 MiB Starter compressed cap): `portfolio_calc.py` (98,063 B), `main.py` (58,120 B), `web_demo/static/app.js` (32,367 B), `web_demo/static/style.css` (15,497 B), `web_demo/sample_data/portfolio.csv` (1,001 B), `web_demo/sample_data/profile.json` (785 B), `web_demo/sample_data/drift_log.csv` (549 B), `web_demo/sample_data/prices_cache.json` (242 B).
