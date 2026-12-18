@@ -13,7 +13,12 @@ holds nobody's real data.
 ## Install — three steps
 
 1. **Fork and clone** this repo in Muse.
-2. **Ask Muse to render it** as a Space for you.
+2. **Ask Muse to render it** as a Space for you, matching the
+   sample demo's layout —
+   https://portfolio-demo-91672859639.us-east1.run.app/ — same
+   sections, same drift graph, same cards. Without that reference,
+   Muse builds whatever layout it deems fit; with it, your Space
+   looks like the demo.
 3. **Answer Muse's questions** to figure out your portfolio —
    accounts, holdings, home, spending, target allocation — and ask
    Muse to explain how the app works as a Space as you go.
@@ -25,6 +30,24 @@ no account data, no API keys.
 The original Windows desktop app is still in this repo, documented
 below — same computation core, same data model. The Muse Space is
 now the front door.
+
+## How it works on Muse — the repo is the method
+
+This repo is not just code; it encodes a specific way to look at a
+retirement portfolio. The computation core (`portfolio_calc.py`)
+carries the method: a target allocation STANDARD across five
+buckets (BTC, gold, equities, cash, real estate), drift measured
+against that standard over time, spending capacity computed from
+the portfolio rather than guessed, capital-gains headroom against
+an income ceiling, and liquidity split by when money unlocks.
+
+When your Muse clones this repo, it reads that method, writes its
+own Space code around your holdings, and from then on deterministic
+code renders your page — intelligence is sprinkled once, at build
+time; daily use is ordinary software. The demo doubles as the
+guide: it explains the allocation rationale and each view while
+you play with sample data. Your numbers never enter this repo;
+they live in your private Space.
 
 ## What it shows
 

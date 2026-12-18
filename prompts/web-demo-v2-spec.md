@@ -119,6 +119,15 @@ Space (font/style parity), not like v1.
   belongs in your own private Space, never in the repo or on a
   public page. Windows desktop app still in the repo, documented
   in the README; same computation core.
+- **The demo page is also the guide** (owner, 2026-12-17). Beside
+  each view, plain-language explanation of the method: why the
+  STANDARD buckets exist (BTC growth sleeve, gold hedge, equities
+  engine, cash spending buffer, real estate), what drift against
+  the standard means, how spending capacity is computed, what
+  gains headroom protects, and why liquidity splits at 59½. The
+  repo is the method — a specific way to look at a portfolio —
+  and the demo teaches it while the visitor edits sample data.
+  Guide text is generic method explanation; no owner figures.
 - Link the GitHub repo. No sign-up, no data collection, no
   telemetry claims that are not true of the deployment.
 
@@ -163,40 +172,3 @@ Space (font/style parity), not like v1.
   remains the record of the deploy-pipe test.
 - Pending merged Prompt 15+16 (desktop Inputs colors + Medi-Cal
   plugin) remains pending behind this; not part of v2.
-
-## Build summary (2026-12-17)
-
-**Scope built:** Items 1–6 (base commit `5eedf86`). Item 7 (deploy) is intentionally not executed — awaits owner word. `README.md`, `portfolio_app.py`, `portfolio_calc.py`, `plugins/`, `requirements.txt`, `.gitignore`, `.gcloudignore`, and `web_demo/sample_data/*` are untouched.
-
-**Files added / modified:**
-
-- `main.py` — Upgraded stdlib-only `ThreadingHTTPServer` (still importing `portfolio_calc` only) with stateless `POST /api/compute`, `GET /api/sample`, `POST /api/refresh-quotes` (Yahoo Finance v8 chart API via stdlib `urllib`, 15-min in-memory TTL cache, per-IP rate limit of 6 refreshes / 5 min, restricted to the 5 bundled sample tickers `BTC`, `GLD`, `IBIT`, `MSTR`, `VTI`), `POST /api/home-estimate` (honest unavailable response), and `/health` alongside `/healthz`. Replaced `/install` with the Muse app 3-step story (no Windows install steps).
-- `web_demo/static/app.js` — Vanilla ES2020 zero-dependency client script: renders all views from server-computed JSON, inline SVG allocation bar chart and drift line chart with **Show standard** toggle and live today point, editable holding/cash quantities and home value, add/delete holding controls, **Reset to sample**, **Refresh quotes**, **Fetch home estimate**, and persistent, dismissible, copyable status/error banners (`#status-stack`).
-- `web_demo/static/style.css` — Updated dark-theme + blue-accent stylesheet aligned with the Muse Space & `prompts/app-style-guide.md` (body 14px, headings 18px, card values 20px, page title 28px, table headers/notes 12px, red parenthesized negatives, persistent status stack, sticky sidebar, responsive at 960px split-screen and phone width).
-- `tests/test_web_demo.py` — Expanded to 12 headless tests covering AST import fence, fresh headless import (`DISPLAY` unset, no forbidden modules), sample-data safety, `/api/compute` bundled/edited/stateless behavior, invalid input rejection (HTTP 400), mocked `/api/refresh-quotes` (failure keeps last prices, partial failure, 15-min cache hit, non-sample ticker skipping, HTTP 429 rate limit), honest `/api/home-estimate`, section order & Muse install page (confirming no Windows install steps), `$PORT` validation, and `.gcloudignore` fence.
-
-**Per-item status:**
-
-- **Item 1 (Design parity with the Space):** Done — dark theme, type scale, exact section order (Overview → Allocation vs STANDARD → Drift → Spending capacity → Gains headroom & MAGI → Liquidity → Holdings → How this works), client-side SVG drift chart with **Show standard** toggle and live today point, persistent copyable status/error messages, phone + 960px responsive.
-- **Item 2 (Interactive holdings):** Done — editable open-lot quantities/cash amounts, editable home value, add holding (ticker + shares + sample account) and delete holding, stateless `POST /api/compute`, **Reset to sample**, persistent error on invalid input keeping last good figures.
-- **Item 3 (Refresh stocks):** Done — `POST /api/refresh-quotes` via Yahoo Finance v8 chart API (`query1.finance.yahoo.com`, stdlib `urllib`, no `yfinance`, no API key), 15-min server-side cache, per-IP rate limit (6 / 5 min), restricted to the 5 bundled sample tickers (`BTC`, `GLD`, `IBIT`, `MSTR`, `VTI`), per-ticker as-of timestamps, honest failure/partial messages keeping last-known prices.
-- **Item 4 (Fetch home price):** Done — `POST /api/home-estimate` returns an honest unavailable response (`available: false`, `price: null`) explaining that no public no-key AVM API exists, Zillow/Redfin are not scraped, RentCast requires an API key, and the sample address is fictional; manual Home Value edit remains the path.
-- **Item 5 (Install / how-it-works — Muse app framing):** Done — `/install` (and `/how-it-works`) tells the 3-step Muse story (fork & clone in Muse, ask Muse to render as a Space, answer Muse's questions & ask Muse to explain it), states real data belongs in a private Space, notes the Windows desktop app remains documented in the README, links the GitHub repo, and contains no Windows install steps.
-- **Item 6 (Tests):** Done — `tests/test_web_demo.py` (12/12 passed).
-- **Item 7 (Deploy):** Not started — build only; awaits owner's word.
-
-**Quote & home source probe (from this build VM, 2026-12-18 UTC):**
-
-- **Yahoo Finance v8 chart API (`query1.finance.yahoo.com` & `query2.finance.yahoo.com`, stdlib `urllib`, no key):** **HTTP 200** for all 5 sample tickers (`VTI`, `BTC-USD`, `GLD`, `MSTR`, `IBIT`) returning `regularMarketPrice` and `regularMarketTime`.
-- **Stooq CSV (`stooq.com`):** Timed out (`URLError`).
-- **Home estimate (public no-key AVM):** **None available** (Zillow/Redfin have no public API and scraping is disallowed; RentCast requires an API key; sample address is fictional).
-
-*Note:* Cloud Run egress from the deployed Starter service will be re-verified during Item 7 when the owner approves deploy (and note from v1 that Cloud Run's frontend reserves `/healthz` externally; `/health` is also exposed alongside `/healthz`).
-
-**Verification (Python 3.12.16, `DISPLAY` unset, no `customtkinter`/`matplotlib`/`yfinance` installed):**
-
-- `node --check web_demo/static/app.js`: **OK**.
-- `env -u DISPLAY python3 -m unittest tests/test_web_demo.py tests/test_rebalance_account.py tests/test_refresh_progress.py -v`: **24/24 passed** (12 web demo, 9 rebalance account, 3 refresh progress).
-- `tests/test_plugin_loader.py`: **4/6 passed**; 1 failure + 1 error solely because `plugins/medical.py` imports `customtkinter` at top level (unchanged from baseline).
-- `tests/test_medical.py` and `tests/test_prompt11.py`–`test_prompt14.py` (96 tests): untouched; require `customtkinter` to import.
-- `gcloud meta list-files-for-upload --quiet`: **8 files, 192,506 bytes** (~188 KiB uncompressed, well under the 1 MiB target and 250 MiB Starter compressed cap): `portfolio_calc.py` (98,063 B), `main.py` (52,568 B), `web_demo/static/app.js` (26,606 B), `web_demo/static/style.css` (12,692 B), `web_demo/sample_data/portfolio.csv` (1,001 B), `web_demo/sample_data/profile.json` (785 B), `web_demo/sample_data/drift_log.csv` (549 B), `web_demo/sample_data/prices_cache.json` (242 B).
