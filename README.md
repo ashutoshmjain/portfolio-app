@@ -6,7 +6,7 @@ your target standard, drift over time, spending capacity, gains
 headroom, and liquidity by account — computed from your holdings,
 not typed in as answers.
 
-**Sample:** https://portfolio-demo-91672859639.us-east1.run.app/ —
+**Sample:** https://retirement-portfolio.cloud.run/ —
 the app running on synthetic sample data, with a live guide that
 teaches it like a game. Look at that first; it holds nobody's real
 data.
@@ -15,7 +15,7 @@ data.
 
 > Clone https://github.com/ashutoshmjain/portfolio-app and render
 > it as my private Retirement Portfolio Space, matching the layout
-> of https://portfolio-demo-91672859639.us-east1.run.app/.
+> of https://retirement-portfolio.cloud.run/.
 >
 > Walk me through portfolio setup options:
 > a) automated through Plaid accounts, or
