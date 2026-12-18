@@ -11,22 +11,40 @@ the app running on synthetic sample data, with a live guide that
 teaches it like a game. Look at that first; it holds nobody's real
 data.
 
-## Install — three steps
+## Install — paste this in your Meta Muse main chat
 
-1. **Fork and clone** this repo in Muse.
-2. **Ask Muse to render it** as a Space for you, matching the
-   sample demo's layout —
-   https://portfolio-demo-91672859639.us-east1.run.app/ — same
-   sections, same drift graph, same cards. Without that reference,
-   Muse builds whatever layout it deems fit; with it, your Space
-   looks like the demo.
-3. **Answer Muse's questions** to figure out your portfolio —
-   accounts, holdings, home, spending, target allocation — and ask
-   Muse to explain how the app works as a Space as you go.
+> Clone https://github.com/ashutoshmjain/portfolio-app and render
+> it as my private Retirement Portfolio Space, matching the layout
+> of https://portfolio-demo-91672859639.us-east1.run.app/.
+>
+> Walk me through portfolio setup options:
+> a) automated through Plaid accounts, or
+> b) one account at a time — I provide screenshots of holdings,
+> without account numbers, just account names (manual process).
+>
+> Tip: most people start manual, and when they see the benefit of
+> a real-time connection, they set up Plaid.
 
 Your real portfolio belongs in your own private Space, never in
 this repo and never on a public page. This repo is code only: no
 holdings, no account data, no API keys.
+
+## Or run it as an independent Windows app
+
+Same computation core, same data model, everything local on your
+PC — no Muse needed:
+
+```
+git clone https://github.com/ashutoshmjain/portfolio-app
+cd portfolio-app
+pip install -r requirements.txt
+python portfolio_app.py
+```
+
+Your data lives beside the app in `portfolio.csv` and
+`profile.json` (both gitignored, never committed). Add accounts
+and holdings in the app, or upload a filled template. Encrypted
+backup to a folder you choose; restore needs your passphrase.
 
 ## How it works on Muse — the repo is the method
 
@@ -61,23 +79,6 @@ time; daily use is ordinary software.
 Data model: one row per lot (bank, account, account type, asset,
 shares, cost, dates). Account types drive tax treatment. The demo's
 sample data shows the exact shape.
-
-## Windows desktop app
-
-The original app is still in this repo — same computation core,
-same data model, everything local on your PC. The Muse Space is
-now the front door.
-
-```
-git clone https://github.com/ashutoshmjain/portfolio-app
-cd portfolio-app
-pip install -r requirements.txt
-python portfolio_app.py
-```
-
-Your data lives beside the app in `portfolio.csv` and
-`profile.json` (both gitignored). Encrypted backup to a folder you
-choose; restore needs your passphrase.
 
 ## Safety
 
