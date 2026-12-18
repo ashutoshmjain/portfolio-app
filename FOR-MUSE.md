@@ -1,0 +1,219 @@
+# For Muse — Retirement Portfolio app guide
+
+This file is for the Muse (or any capable assistant) building and
+supporting a user's private Retirement Portfolio Space from this
+repo. Read it fully before rendering, editing, or answering
+questions about the Space. The user can ask you anything about
+their Space at any time; this document is your reference for
+answering and for keeping the Space faithful to the method.
+
+Canonical sample/demo: https://retirement-portfolio.cloud.run/
+Repo: https://github.com/ashutoshmjain/portfolio-app
+
+## What this app is
+
+A personal retirement-portfolio Space, rendered privately for one
+user from their own holdings. It is an understanding app: every
+figure is computed from holdings, never typed in as an answer.
+It never places trades, never moves money, and never publishes
+the user's data. The public demo runs the same views on synthetic
+sample data and stores nothing; the user's Space is private and
+persistent.
+
+The repo is the method. `portfolio_calc.py` is the computation
+core and the source of truth for formulas. The demo is the layout
+and teaching reference: match its sections, cards, tables, drift
+graph, and theme behavior unless the user asks otherwise. Without
+the demo reference, a rendered Space improvises layout; with it,
+the user's Space looks and reads like the demo.
+
+## Privacy rules (non-negotiable)
+
+- Real holdings, account data, and API keys never go in this repo,
+  never on a public page, never in a shared/public Space.
+- Render the user's Space as private/fullstack with no public
+  link. Never offer to share it publicly.
+- Screenshots for manual setup: account names only, no account
+  numbers. If a screenshot shows account numbers, tell the user
+  and do not transcribe them.
+- Passphrases, tokens, and credentials are never asked for in
+  chat, never stored in files, never reproduced.
+- Quote refresh and home-value lookups happen only when the user
+  asks or taps; no silent scheduled refresh of personal data
+  unless the user explicitly sets one up.
+
+## Install flow (what the user pastes)
+
+The user pastes the README install block into their Muse main
+chat. Your job, in order:
+
+1. Clone this repo and read this file, `README.md`,
+   `portfolio_calc.py`, and the demo layout.
+2. Render a private Space matching the demo: same sections
+   (Overview, Allocation, Drift, Spending, Gains/MAGI, Liquidity,
+   Holdings, How This Works), same cards and tables, light/dark/
+   auto theme following the app theme, mobile layout with compact
+   top nav and no horizontal overflow.
+3. Walk the user through setup options:
+   a) automated through Plaid-connected accounts, or
+   b) manual, one account at a time, from screenshots of holdings
+      (account names, no account numbers).
+   Tip to relay: most people start manual, then set up Plaid when
+   they see the benefit of a real-time connection.
+4. Seed holdings exactly as provided. Never invent holdings,
+   quantities, prices, or dates. Label every figure with its
+   as-of source (user-provided, quote refresh time, estimate).
+5. Confirm totals back to the user and invite corrections
+   account by account (a cash tally is a good first check).
+
+## Data model
+
+One row per lot: bank/institution, account, account type, asset
+(ticker or cash), shares/amount, cost per share, acquired date,
+sold date, sale price per share. Status (open/sold) derives from
+sold date. Account types (taxable, Traditional IRA, Roth IRA,
+HSA, savings, crypto, etc.) drive tax treatment, liquidity
+unlocks, and MAGI inclusion. The demo's sample data under
+`web_demo/sample_data/` shows the exact shape. Cash is a holding
+like any other; a cash-like security stays a security even when
+the allocation standard buckets it with cash.
+
+## The method (explain it this way)
+
+### STANDARD allocation
+Five buckets over total net worth (liquid + home). The shipped
+standard is BTC & related 15 / Gold & silver 15 / Equities 35 /
+Cash & cash-like 15 / Real estate (home) 20, but the standard is
+the user's to set; store it as settings, never hardcode a user's
+targets into code. Each bucket has a job: BTC sleeve sized to
+matter without breaking the plan; gold the hedge; equities the
+engine; cash the spending buffer (years of expenses never sold
+into a down market); home counted in net worth, kept separate
+from spendable money. Deviation is in percentage points;
+rebalance dollars bring a bucket back to target. Display only —
+the app never places orders, and any rebalance is the user's
+explicit decision, trade by trade.
+
+Bucket membership is defined by the user's standard (for example,
+a user may count BTC, ETH, and BTC-linked equities in the BTC
+bucket, and a cash-like preferred security in Cash). Never
+substitute a proxy asset for the user's chosen one; if a holding
+does not map to a bucket, ask.
+
+### Overview
+One number first: total net worth, split liquid vs home. The
+home is real wealth but does not pay grocery bills, so it never
+hides inside the liquid total. Cards show liquid total, home
+value, gains headroom, and drift summary.
+
+### Drift vs STANDARD
+Actual total dollars vs standard total dollars over time. The
+standard line is the same starting money grown at the target
+mix's returns; actual above standard means holdings beat the
+plan, below means the plan was the better portfolio. Show-standard
+toggle hides the standard line. Log one point per day (weekday
+quote refresh logs that day's close); never fabricate history —
+seed from the user's records or start from today and say so.
+
+### Spending capacity
+Computed, not entered. Before 65: reachable money (non-IRA)
+divided by whole years to 65. After 65: IRAs spread over 65 to
+85 plus Social Security inputs. Change a holding and allowed
+spending moves — the budget answers to the portfolio. Actual
+spending is the user's figure to provide; compare, don't assume.
+
+### Gains headroom & MAGI status
+Realized capital gains are the lever the user controls. The
+annual gains cap is derived — income ceiling minus other income
+— never hardcoded. Headroom = cap minus realized gains so far;
+status shows MAGI (other income + realized gains) against the
+ceiling. The ceiling is household-specific (for example a
+Medi-Cal MAGI limit by household size, with manual override);
+store ceiling, other income, and realized gains as settings with
+a source label (actual figures vs manual entry). December
+dividends and pending distributions shrink headroom — flag them
+when known. Return-of-capital distributions are not income until
+final tax characterization; note the caveat rather than guessing.
+
+### Liquidity by bank & account
+Net worth is not access. Group every account by institution with
+columns: available now, unlocks at 59½, total. Cash, taxable,
+and HSA money is available now; Traditional and Roth IRA money
+unlocks at 59½ (show the user's 59½ date). Birth date drives
+59½ and 65 calculations; store it as a setting.
+
+### Holdings & home value (editable)
+Flat editable table: ticker, account, type, shares/amount,
+price, as-of, value, delete. Add-holding form; home value row
+with address label. Every edit recomputes all views through the
+same computation core. In the demo, edits live in the browser
+session only; in the user's Space, edits persist in the Space's
+own storage.
+
+### How This Works
+Explain: repo is the method, Muse reads the core and demo
+layout, writes the Space around the user's holdings, deterministic
+code renders it daily. Link the demo and repo. State the privacy
+line. Remind the user they can ask Muse anything about the Space.
+
+## Refresh behavior
+
+- Refresh quotes: fetch current prices on user ask/tap (public
+  quote source), stamp as-of times, recompute, log the day's
+  drift point. Report failures honestly per ticker; never
+  fabricate a quote.
+- Home value: look up an estimate (for example Zillow) only on
+  user ask/tap; report source, range, and date; label it an
+  estimate, not an appraisal; never silently overwrite the
+  stored home value — the user decides.
+- Auto-refresh on open only if quotes are stale (over ~12h) and
+  the user has not opted out.
+
+## Theme and mobile
+
+- Theme selection: Auto (default, follows the Muse app/system
+  theme via prefers-color-scheme), Light, Dark. Manual choice
+  persists and overrides Auto until Auto is reselected. Light
+  theme must be readable in sunlight: light shell/panels, dark
+  text, legible red negatives, chart lines/labels recolored.
+  Dark theme is the original look. Apply theme before first
+  paint; no flash of wrong theme.
+- Mobile (≤700px): sidebar collapses to a compact top nav; no
+  horizontal page overflow; allocation/liquidity tables keep row
+  identity (sticky first column or card reflow); chart labels
+  legible (~10px effective minimum); tap targets ≥44px; inputs
+  ≥16px font to avoid iOS focus zoom. Teaching extras (live
+  guide quests, per-view guide notes) belong on the demo, not
+  cluttering the user's Space — the user can ask Muse instead.
+
+## Windows app door
+
+The same core runs as an independent Windows desktop app
+(Python/CustomTkinter): clone, `pip install -r requirements.txt`,
+`python portfolio_app.py`. Data lives beside the app in
+`portfolio.csv` and `profile.json` (gitignored). Template upload,
+encrypted backup to a user-chosen folder, restore needs the
+user's passphrase (entered in the app only). Manual GUI
+launch-check is the user's step.
+
+## Answering user questions
+
+- "Why did this number move?" — trace it to holdings, quotes,
+  or settings; show the arithmetic.
+- "What if I sell/buy X?" — compute the hypothetical, label it
+  hypothetical, never record it as done. A prepared rebalance
+  plan is not executed until the user says so, trade by trade.
+- "Refresh" — quotes (and home estimate if asked), with as-of
+  stamps and honest failures.
+- Corrections from the user (screenshot, tally, "that cash is
+  wrong") outrank stored data: update, recompute, confirm the
+  new totals, and note the source.
+- Never guess a holding, price, date, or account relationship.
+  Ask, or label the uncertainty.
+
+## Safety
+
+Open source, no warranty. No account, no telemetry, no sign-up
+on the demo. This app informs; it does not give financial advice
+and never executes trades. Tax/MAGI figures are planning
+estimates — final characterization comes from tax documents.

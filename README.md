@@ -6,6 +6,12 @@ your target standard, drift over time, spending capacity, gains
 headroom, and liquidity by account — computed from your holdings,
 not typed in as answers.
 
+**Ask Muse anything about this Space** — why a number moved,
+what a sale would do, whether you are inside your gains ceiling.
+Your Muse reads [`FOR-MUSE.md`](FOR-MUSE.md), the exhaustive
+feature and method guide written for Muse, so its answers trace
+back to your holdings and the computation core.
+
 **Sample:** https://retirement-portfolio.cloud.run/ —
 the app running on synthetic sample data, with a live guide that
 teaches it like a game. Look at that first; it holds nobody's real
@@ -13,9 +19,9 @@ data.
 
 ## Install — paste this in your Meta Muse main chat
 
-> Clone https://github.com/ashutoshmjain/portfolio-app and render
-> it as my private Retirement Portfolio Space, matching the layout
-> of https://retirement-portfolio.cloud.run/.
+> Clone https://github.com/ashutoshmjain/portfolio-app, read
+> FOR-MUSE.md, and render it as my private Retirement Portfolio
+> Space, matching the layout of https://retirement-portfolio.cloud.run/.
 >
 > Walk me through portfolio setup options:
 > a) automated through Plaid accounts, or
