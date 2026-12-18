@@ -5,6 +5,91 @@
 (() => {
   "use strict";
 
+  async function copyText(str) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(str);
+      return;
+    }
+    const ta = document.createElement("textarea");
+    ta.value = str;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    document.body.removeChild(ta);
+  }
+
+  function pushStatus(message, kind = "info") {
+    const stack = document.getElementById("status-stack");
+    if (!stack) return;
+    // Keep at most 4 stacked messages so the viewport doesn't fill up.
+    while (stack.children.length >= 4) {
+      stack.removeChild(stack.lastElementChild);
+    }
+    const row = document.createElement("div");
+    row.className = `status-msg ${kind}`;
+    row.setAttribute("role", kind === "error" ? "alert" : "status");
+
+    const text = document.createElement("div");
+    text.className = "status-text";
+    text.textContent = message;
+
+    const actions = document.createElement("div");
+    actions.className = "status-actions";
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "btn btn-sm";
+    copyBtn.textContent = "Copy";
+    copyBtn.addEventListener("click", async () => {
+      try {
+        await copyText(message);
+        copyBtn.textContent = "Copied";
+        setTimeout(() => {
+          copyBtn.textContent = "Copy";
+        }, 1800);
+      } catch {
+        copyBtn.textContent = "Select text";
+      }
+    });
+
+    const dismissBtn = document.createElement("button");
+    dismissBtn.type = "button";
+    dismissBtn.className = "btn btn-sm";
+    dismissBtn.textContent = "Dismiss";
+    dismissBtn.addEventListener("click", () => row.remove());
+
+    actions.append(copyBtn, dismissBtn);
+    row.append(text, actions);
+    stack.prepend(row);
+  }
+
+  function clearStatuses() {
+    const stack = document.getElementById("status-stack");
+    if (stack) stack.innerHTML = "";
+  }
+
+  // Shared copy button for the /install Meta Muse paste block.
+  const btnCopyPrompt = document.getElementById("btn-copy-prompt");
+  const pasteBlock = document.getElementById("muse-paste-block");
+  if (btnCopyPrompt && pasteBlock) {
+    btnCopyPrompt.addEventListener("click", async () => {
+      const promptText = (pasteBlock.textContent || "").trim();
+      try {
+        await copyText(promptText);
+        btnCopyPrompt.textContent = "Copied";
+        setTimeout(() => {
+          btnCopyPrompt.textContent = "Copy prompt";
+        }, 1800);
+        pushStatus("Copied the Meta Muse prompt to your clipboard.", "ok");
+      } catch {
+        pushStatus(
+          "Could not access clipboard automatically — select the text inside the prompt box and press Ctrl+C / Cmd+C.",
+          "warn"
+        );
+      }
+    });
+  }
+
   const initialEl = document.getElementById("initial-state");
   if (!initialEl) return;
 
@@ -44,65 +129,6 @@
       sold_date: l.sold_date || "",
       sale_price: l.sale_price,
     }));
-  }
-
-  function pushStatus(message, kind = "info") {
-    const stack = document.getElementById("status-stack");
-    if (!stack) return;
-    // Keep at most 4 stacked messages so the viewport doesn't fill up.
-    while (stack.children.length >= 4) {
-      stack.removeChild(stack.lastElementChild);
-    }
-    const row = document.createElement("div");
-    row.className = `status-msg ${kind}`;
-    row.setAttribute("role", kind === "error" ? "alert" : "status");
-
-    const text = document.createElement("div");
-    text.className = "status-text";
-    text.textContent = message;
-
-    const actions = document.createElement("div");
-    actions.className = "status-actions";
-
-    const copyBtn = document.createElement("button");
-    copyBtn.type = "button";
-    copyBtn.className = "btn btn-sm";
-    copyBtn.textContent = "Copy";
-    copyBtn.addEventListener("click", async () => {
-      try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          await navigator.clipboard.writeText(message);
-        } else {
-          const ta = document.createElement("textarea");
-          ta.value = message;
-          document.body.appendChild(ta);
-          ta.select();
-          document.execCommand("copy");
-          document.body.removeChild(ta);
-        }
-        copyBtn.textContent = "Copied";
-        setTimeout(() => {
-          copyBtn.textContent = "Copy";
-        }, 1800);
-      } catch {
-        copyBtn.textContent = "Select text";
-      }
-    });
-
-    const dismissBtn = document.createElement("button");
-    dismissBtn.type = "button";
-    dismissBtn.className = "btn btn-sm";
-    dismissBtn.textContent = "Dismiss";
-    dismissBtn.addEventListener("click", () => row.remove());
-
-    actions.append(copyBtn, dismissBtn);
-    row.append(text, actions);
-    stack.prepend(row);
-  }
-
-  function clearStatuses() {
-    const stack = document.getElementById("status-stack");
-    if (stack) stack.innerHTML = "";
   }
 
   function renderAllocationSvg(view3) {

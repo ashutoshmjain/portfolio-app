@@ -383,18 +383,33 @@ class TestPagesPortAndFence(unittest.TestCase):
             resp = conn.getresponse()
             body = resp.read().decode("utf-8")
             self.assertEqual(resp.status, 200)
-            self.assertIn("Muse", body)
-            self.assertIn("Fork and clone", body)
-            self.assertIn("Ask Muse to render it", body)
-            self.assertIn("as a Space for you", body)
-            self.assertIn("matching the", body)
-            self.assertIn("same sections, same drift graph, same cards", body)
-            self.assertIn(web_main.DEMO_URL, body)
-            self.assertIn("private Space", body)
+            # v4 Item 1: paste-in-Meta-Muse block with copy button
+            self.assertIn("paste this in your Meta Muse main chat", body)
+            self.assertIn('id="muse-paste-block"', body)
+            self.assertIn('id="btn-copy-prompt"', body)
+            self.assertIn("/static/app.js", body)
             self.assertIn(web_main.REPO_URL, body)
-            # Item 5: NO Windows install steps on the demo/install page.
-            self.assertNotIn("pip install -r requirements.txt", body)
-            self.assertNotIn("python portfolio_app.py", body)
+            self.assertIn(web_main.DEMO_URL, body)
+            self.assertIn("Plaid accounts", body)
+            self.assertIn("screenshots of holdings", body)
+            self.assertIn("without account numbers", body)
+            self.assertIn("manual process", body)
+            self.assertIn("Tip: most people start manual", body)
+            # Privacy line
+            self.assertIn("private Space", body)
+            self.assertIn("code only", body)
+            # Independent Windows app door
+            self.assertIn("Or run it as an independent Windows app", body)
+            self.assertIn("git clone", body)
+            self.assertIn("pip install -r requirements.txt", body)
+            self.assertIn("python portfolio_app.py", body)
+            self.assertIn("gitignored", body)
+            self.assertIn("Encrypted backup", body)
+            # Old 3-step wording gone
+            self.assertNotIn("three steps", body.lower())
+            self.assertNotIn("3-step", body.lower())
+            self.assertNotIn("Fork and clone", body)
+            self.assertNotIn("Ask Muse to render it", body)
 
             for path in ("/static/style.css", "/static/app.js", "/healthz", "/health"):
                 conn.request("GET", path)
@@ -485,7 +500,8 @@ class TestV3GuideAndFixes(unittest.TestCase):
         for qid in ("q-qty", "q-break", "q-drift", "q-refresh", "q-home", "q-home-est", "q-reset"):
             self.assertIn(f'id="{qid}"', body)
         self.assertIn("Now make it yours", body)
-        self.assertIn('href="/install"', body)
+        self.assertIn('href="/install#paste-prompt"', body)
+        self.assertNotIn("3-step", body.lower())
         self.assertIn(web_main.DEMO_URL, body)
 
     def test_bucket_label_has_no_zillow(self):

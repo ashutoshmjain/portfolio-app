@@ -842,11 +842,11 @@ def _render_guide_panel() -> str:
         <div class="quest-final" id="quest-final">
           <div class="quest-final-title">Final quest: Now make it yours</div>
           <p class="quest-final-desc">
-            Follow the 3-step Muse setup using this demo
-            (<a href="{_esc(DEMO_URL)}" target="_blank" rel="noopener noreferrer">layout reference</a>)
-            so your private Space matches it.
+            Paste one prompt into your Meta Muse main chat to build a private Space matching this
+            demo&rsquo;s layout
+            (<a href="{_esc(DEMO_URL)}" target="_blank" rel="noopener noreferrer">reference</a>).
           </p>
-          <a class="btn btn-primary btn-sm quest-final-cta" href="/install">Open 3-step Muse setup</a>
+          <a class="btn btn-primary btn-sm quest-final-cta" href="/install#paste-prompt">Open Meta Muse paste prompt</a>
         </div>
       </section>
       <button type="button" class="btn btn-sm btn-reopen-guide hidden" id="btn-reopen-guide">
@@ -1132,7 +1132,7 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
       <section class="panel" id="sec-how" aria-label="How this works">
         <h2>How This Works</h2>
         {_guide_note_html("The repo is the method. Muse reads the computation core and this layout, then writes your private Space around your holdings &mdash; intelligence once, at build time; deterministic code renders it every day after. Your real numbers belong in that private Space, never in the repo and never on a public page like this one.", "how")}
-        <a class="cta-link" href="/install">Read the 3-step Muse setup</a>
+        <a class="cta-link" href="/install#paste-prompt">Copy the Meta Muse paste prompt</a>
       </section>
 
       <script id="initial-state" type="application/json">{payload_json}</script>
@@ -1147,76 +1147,73 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
     )
 
 
+MUSE_PASTE_PROMPT = (
+    f"Clone {REPO_URL} and render it as my private Retirement Portfolio Space, "
+    f"matching the layout of {DEMO_URL}.\n\n"
+    "Walk me through portfolio setup options:\n"
+    "a) automated through Plaid accounts, or\n"
+    "b) one account at a time — I provide screenshots of holdings, without "
+    "account numbers, just account names (manual process).\n\n"
+    "Tip: most people start manual, and when they see the benefit of a "
+    "real-time connection, they set up Plaid."
+)
+
+
 def render_install_page() -> str:
-    """Render the Muse app framing / how-it-works page (no Windows steps)."""
+    """Render the paste-in-Meta-Muse install page and independent Windows app door."""
     body = f"""
       <div class="page-header">
         <h1>How it works &mdash; a Muse app</h1>
       </div>
       <p class="header-sub">
-        Build your own private Retirement Portfolio Space in Muse from this open-source repository.
+        Build your own private Retirement Portfolio Space in Meta Muse from this open-source
+        repository, or run the independent Windows desktop app locally.
       </p>
 
-      <section class="panel" aria-label="Three-step setup in Muse">
-        <h2>Get your own Space &mdash; three steps</h2>
-        <ol class="steps">
-          <li>
-            <strong>Fork and clone</strong> the repository in Muse:
-            <a href="{_esc(REPO_URL)}" target="_blank" rel="noopener noreferrer">{_esc(REPO_URL)}</a>.
-          </li>
-          <li>
-            <strong>Ask Muse to render it</strong> as a Space for you, matching the
-            sample demo&rsquo;s layout &mdash;
-            <a href="{_esc(DEMO_URL)}" target="_blank" rel="noopener noreferrer">{_esc(DEMO_URL)}</a>
-            &mdash; same sections, same drift graph, same cards. Without that reference,
-            Muse builds whatever layout it deems fit; with it, your Space looks like the demo.
-          </li>
-          <li>
-            <strong>Answer Muse&rsquo;s questions</strong> to figure out your portfolio &mdash;
-            accounts, holdings, home value, spending, and target allocation &mdash; and ask Muse
-            to explain how the app works as a Space as you go.
-          </li>
-        </ol>
-        <a class="cta-link" href="{_esc(REPO_URL)}" target="_blank" rel="noopener noreferrer">
-          Open ashutoshmjain/portfolio-app on GitHub
-        </a>
-      </section>
-
-      <section class="panel" aria-label="Privacy and separation">
-        <h2>Where your real data belongs</h2>
-        <p>
+      <section class="panel" id="paste-prompt" aria-label="Install in Meta Muse">
+        <h2>Install &mdash; paste this in your Meta Muse main chat</h2>
+        <pre class="paste-pre" id="muse-paste-block"><code>{_esc(MUSE_PASTE_PROMPT)}</code></pre>
+        <div class="paste-actions">
+          <button type="button" class="btn btn-primary" id="btn-copy-prompt">Copy prompt</button>
+          <a class="btn" href="{_esc(REPO_URL)}" target="_blank" rel="noopener noreferrer">
+            Open ashutoshmjain/portfolio-app on GitHub
+          </a>
+        </div>
+        <p class="privacy-line">
+          <strong>Your real portfolio belongs in your own private Space</strong>, never in this
+          repo and never on a public page. This repo is code only: no holdings, no account data,
+          no API keys.
+        </p>
+        <p class="footer-note">
           This public demo runs strictly on synthetic <strong>{_esc(SAMPLE_LABEL)}</strong> sample
-          data. Edits you make in the demo stay in your browser session and disappear when you
-          reload or reset. There is no sign-up, no account, and no database on this demo server
-          (only ordinary HTTP access logs kept by the hosting platform).
+          data. Edits stay in your browser session and reset on reload; no sign-up, account, or
+          database is stored on this server (only ordinary HTTP access logs kept by the hosting
+          platform).
         </p>
-        <p style="margin-top:8px;">
-          <strong>Your real portfolio belongs in your own private Space</strong> &mdash; never in
-          this repository and never on a public page. The repository is code only: no owner
-          holdings, no account data, and no API keys.
-        </p>
-        <ul class="pill-list">
-          <li>Open source</li>
-          <li>Private Muse Space for your real data</li>
-          <li>No sign-up or accounts on the demo</li>
-          <li>Never executes trades</li>
-        </ul>
       </section>
 
-      <section class="panel" aria-label="Desktop app note">
-        <h2>Looking for the desktop app?</h2>
+      <section class="panel" id="windows-app" aria-label="Independent Windows desktop app">
+        <h2>Or run it as an independent Windows app</h2>
         <p>
-          The original Windows desktop app is still in the repository and shares the exact same
-          <code>portfolio_calc.py</code> computation core and data model. Its setup instructions
-          are documented in the
-          <a href="{_esc(REPO_URL)}#readme" target="_blank" rel="noopener noreferrer">repository README</a>.
+          Same computation core (<code>portfolio_calc.py</code>), same data model, everything
+          local on your PC &mdash; no Muse needed:
+        </p>
+        <pre class="cmd-pre"><code>git clone {_esc(REPO_URL)}
+cd portfolio-app
+pip install -r requirements.txt
+python portfolio_app.py</code></pre>
+        <p>
+          Your data lives beside the app in <code>portfolio.csv</code> and
+          <code>profile.json</code> (both gitignored, never committed). Add accounts and holdings
+          in the app, or upload a filled template. Encrypted backup to a folder you choose;
+          restore needs your passphrase.
         </p>
         <p class="footer-note">
           Want to try the live calculations first? Return to the <a href="/">Overview demo</a>.
         </p>
       </section>
     """
-    return _render_shell("How it works", "install", body)
+    return _render_shell("Install", "install", body, include_js=True)
 
 
 # ---------------- HTTP Server ----------------

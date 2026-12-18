@@ -962,3 +962,49 @@ code {
 .btn-reopen-guide {
   width: 100%;
 }
+
+/* v4 Paste-in-Muse block & command preformatted blocks */
+.paste-pre,
+.cmd-pre {
+  background: var(--bg-shell);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 12px 14px;
+  margin: 10px 0 12px;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+  overflow-x: auto;
+  user-select: text;
+}
+
+.paste-pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  border-left: 3px solid var(--accent-bright);
+  font-family: var(--font);
+  font-size: 14px;
+}
+
+.paste-pre code,
+.cmd-pre code {
+  background: transparent;
+  padding: 0;
+  font-size: inherit;
+  font-family: inherit;
+}
+
+.paste-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.privacy-line {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin: 8px 0 0;
+}
