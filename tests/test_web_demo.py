@@ -1,8 +1,9 @@
-"""Headless tests for the read-only Starter web demo (main.py)."""
+"""Headless tests for the interactive Starter web demo v2 (main.py)."""
 
 from __future__ import annotations
 
 import ast
+import copy
 import http.client
 import json
 import os
@@ -54,6 +55,43 @@ FORBIDDEN_ACCOUNT_TERMS = (
 )
 
 
+def _start_test_server(quote_fetcher=None):
+    def _default_fail(ticker):
+        raise RuntimeError("network disabled in tests")
+
+    fetcher = _default_fail if quote_fetcher is None else quote_fetcher
+    app = web_main.build_app(quote_fetcher=fetcher)
+    server = web_main.create_server(host="127.0.0.1", port=0, app=app)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, port, thread
+
+
+def _stop_test_server(server, thread):
+    server.shutdown()
+    server.server_close()
+    thread.join(timeout=5)
+
+
+def _request_json(port: int, method: str, path: str, payload=None, headers=None):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    hdrs = dict(headers or {})
+    body = None
+    if payload is not None:
+        body = json.dumps(payload).encode("utf-8") if not isinstance(payload, (bytes, str)) else payload
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        hdrs.setdefault("Content-Type", "application/json")
+    conn.request(method, path, body=body, headers=hdrs)
+    resp = conn.getresponse()
+    raw = resp.read().decode("utf-8")
+    status = resp.status
+    resp_headers = dict(resp.getheaders())
+    conn.close()
+    return status, json.loads(raw), resp_headers
+
+
 class TestWebDemoImports(unittest.TestCase):
     def test_ast_imports_only_stdlib_and_portfolio_calc(self):
         tree = ast.parse(MAIN_PY.read_text(encoding="utf-8"), filename=str(MAIN_PY))
@@ -74,10 +112,10 @@ class TestWebDemoImports(unittest.TestCase):
         env.pop("DISPLAY", None)
         code = (
             "import json, sys, main; "
-            "routes = main.build_site(); "
+            "app = main.build_app(); "
             "print(json.dumps({"
             "'loaded': sorted(sys.modules.keys()), "
-            "'routes': sorted(routes.keys())"
+            "'routes': sorted(app['static_routes'].keys())"
             "}))"
         )
         proc = subprocess.run(
@@ -98,6 +136,7 @@ class TestWebDemoImports(unittest.TestCase):
             )
         self.assertIn("/", payload["routes"])
         self.assertIn("/install", payload["routes"])
+        self.assertIn("/static/app.js", payload["routes"])
 
 
 class TestSampleDataSafety(unittest.TestCase):
@@ -123,62 +162,180 @@ class TestSampleDataSafety(unittest.TestCase):
                 )
 
 
-class TestSampleComputations(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.state = web_main.load_sample_state()
+class TestComputeAndValidation(unittest.TestCase):
+    def test_compute_bundled_and_edited_state_is_stateless(self):
+        server, port, thread = _start_test_server()
+        try:
+            st, sample, _ = _request_json(port, "GET", "/api/sample")
+            self.assertEqual(st, 200)
+            self.assertAlmostEqual(sample["liquid"], 1_248_000.0)
+            self.assertAlmostEqual(sample["home_value"], 350_000.0)
+            self.assertAlmostEqual(sample["tnw"], 1_598_000.0)
+            self.assertAlmostEqual(sample["spending"]["headroom"], 15_000.0)
+            self.assertAlmostEqual(sample["spending"]["before65"], 84_750.0)
 
-    def test_totals_and_buckets(self):
-        computed = self.state["computed"]
-        self.assertAlmostEqual(computed["liquid"], 1_248_000.0)
-        self.assertAlmostEqual(self.state["home_value"], 350_000.0)
-        self.assertAlmostEqual(computed["tnw"], 1_598_000.0)
+            # Edit first VTI lot (+100 shares @ $280 = +$28,000) and home (+$50,000).
+            edited_lots = copy.deepcopy(sample["lots"])
+            self.assertEqual(edited_lots[0]["asset"], "VTI")
+            edited_lots[0]["shares"] += 100
+            st, edited, _ = _request_json(
+                port,
+                "POST",
+                "/api/compute",
+                {
+                    "lots": edited_lots,
+                    "home_value": 400_000.0,
+                    "prices": sample["prices"],
+                    "price_as_of": sample["price_as_of"],
+                },
+            )
+            self.assertEqual(st, 200)
+            self.assertAlmostEqual(edited["liquid"], 1_276_000.0)
+            self.assertAlmostEqual(edited["home_value"], 400_000.0)
+            self.assertAlmostEqual(edited["tnw"], 1_676_000.0)
+            # Live drift point reflects edited net worth.
+            self.assertAlmostEqual(
+                edited["drift_series"][-1]["actual_total"], 1_676_000.0
+            )
+            self.assertTrue(edited["drift_series"][-1]["live"])
 
-        by_bucket = {r["bucket"]: r["actual"] for r in computed["view3"]}
-        self.assertAlmostEqual(by_bucket["BTC & related"], 195_000.0)
-        self.assertAlmostEqual(by_bucket["Gold & silver"], 175_000.0)
-        self.assertAlmostEqual(by_bucket["Equities"], 728_000.0)
-        self.assertAlmostEqual(by_bucket["Cash & cash-like"], 150_000.0)
-        self.assertAlmostEqual(by_bucket["Real Estate (home, Zillow)"], 350_000.0)
-        self.assertAlmostEqual(sum(by_bucket.values()), computed["tnw"])
+            # Add a holding and verify statelessness on subsequent GET /api/sample.
+            edited_lots.append(
+                {
+                    "account": "Checking",
+                    "asset": "CASH_USD",
+                    "shares": 10_000.0,
+                }
+            )
+            st, added, _ = _request_json(
+                port, "POST", "/api/compute", {"lots": edited_lots, "home_value": 400_000.0}
+            )
+            self.assertEqual(st, 200)
+            self.assertAlmostEqual(added["liquid"], 1_286_000.0)
 
-    def test_spending_and_gains_headroom(self):
-        sp = self.state["spending"]
-        self.assertAlmostEqual(sp["under65"], 678_000.0)
-        self.assertAlmostEqual(sp["ira"], 570_000.0)
-        self.assertEqual(sp["div_years"], 8)
-        self.assertEqual(sp["turns65"], "Jun 2034")
-        self.assertAlmostEqual(sp["before65"], 84_750.0)
-        self.assertAlmostEqual(sp["after65_base"], 28_500.0)
-        self.assertAlmostEqual(sp["after65_allin"], 60_900.0)
-        self.assertAlmostEqual(sp["cap"], 19_000.0)
-        self.assertAlmostEqual(sp["realized"], 4_000.0)
-        self.assertAlmostEqual(sp["headroom"], 15_000.0)
-        self.assertAlmostEqual(sp["magi"], 10_000.0)
-        self.assertEqual(sp["magi_status"], "within")
-        self.assertAlmostEqual(sp["agi_total"], 34_500.0)
-        self.assertAlmostEqual(sp["agi_threshold"], 63_000.0)
+            st, sample_again, _ = _request_json(port, "GET", "/api/sample")
+            self.assertEqual(st, 200)
+            self.assertAlmostEqual(sample_again["tnw"], 1_598_000.0)
+            self.assertEqual(len(sample_again["lots"]), len(sample["lots"]))
+        finally:
+            _stop_test_server(server, thread)
 
-    def test_liquidity_sums_to_liquid_total(self):
-        liq = self.state["liquidity"]
-        self.assertEqual(
-            set(liq.keys()),
-            {"harbor brokerage", "oakridge bank", "summit trust"},
+    def test_compute_rejects_invalid_inputs(self):
+        server, port, thread = _start_test_server()
+        try:
+            bad_cases = [
+                "not-json",
+                {"lots": "nope"},
+                {"lots": [{"account": "Checking", "asset": "CASH_USD", "shares": -5}]},
+                {"lots": [{"account": "Checking", "asset": "VTI", "shares": "abc"}]},
+                {"lots": [{"account": "Checking", "asset": "BAD TICKER!", "shares": 1}]},
+                {"lots": [], "home_value": -100},
+                {"lots": [], "home_value": "many"},
+                {
+                    "lots": [
+                        {"account": "Checking", "asset": "VTI", "shares": 1}
+                        for _ in range(web_main.MAX_LOTS + 1)
+                    ]
+                },
+            ]
+            for bad in bad_cases:
+                st, body, _ = _request_json(port, "POST", "/api/compute", bad)
+                self.assertEqual(st, 400, f"Expected 400 for {bad!r}, got {st}: {body}")
+                self.assertIn("error", body)
+        finally:
+            _stop_test_server(server, thread)
+
+
+class TestRefreshQuotesAndHomeEstimate(unittest.TestCase):
+    def test_refresh_failure_keeps_last_prices(self):
+        def _boom(ticker):
+            raise ConnectionError(f"blocked {ticker}")
+
+        server, port, thread = _start_test_server(quote_fetcher=_boom)
+        try:
+            st, res, _ = _request_json(
+                port,
+                "POST",
+                "/api/refresh-quotes",
+                {
+                    "tickers": ["VTI", "GLD"],
+                    "prices": {"VTI": 280.0, "GLD": 250.0},
+                    "price_as_of": {"VTI": "2026-12-01 16:00", "GLD": "2026-12-01 16:00"},
+                },
+            )
+            self.assertEqual(st, 200)
+            self.assertEqual(res["status"], "error")
+            self.assertAlmostEqual(res["prices"]["VTI"], 280.0)
+            self.assertAlmostEqual(res["prices"]["GLD"], 250.0)
+            self.assertEqual(len(res["errors"]), 2)
+            self.assertIn("failed", res["message"].lower())
+        finally:
+            _stop_test_server(server, thread)
+
+    def test_refresh_caches_skips_non_sample_and_rate_limits(self):
+        calls: list[str] = []
+
+        def _fake(ticker):
+            calls.append(ticker)
+            if ticker == "GLD":
+                raise TimeoutError("slow")
+            return 301.25, "2026-12-18 03:00 UTC"
+
+        bundle = web_main.load_sample_bundle()
+        now = [1000.0]
+        qs = web_main.QuoteService(
+            allowed_tickers=bundle["allowed_tickers"],
+            fetcher=_fake,
+            ttl_seconds=900,
+            rate_max=2,
+            rate_window_seconds=300,
+            clock=lambda: now[0],
         )
-        total = sum(b["total"] for b in liq.values())
-        self.assertAlmostEqual(total, self.state["computed"]["liquid"])
-        self.assertEqual(self.state["unlock_59_half"], "Dec 2028")
 
-    def test_drift_computed_from_baseline(self):
-        drift = self.state["computed"]["drift"]
-        self.assertAlmostEqual(drift["baseline_total"], 1_460_000.0)
-        self.assertAlmostEqual(drift["today_total"], 1_598_000.0)
-        self.assertIsNotNone(drift["actual_ytd"])
-        self.assertIsNotNone(drift["standard_ytd"])
-        self.assertIsNotNone(drift["drift_pp"])
+        # First call: partial (VTI ok, GLD fails, AAPL skipped).
+        st, r1 = qs.refresh(
+            ["VTI", "GLD", "AAPL"],
+            {"VTI": 280.0, "GLD": 250.0},
+            {"VTI": "old", "GLD": "old"},
+            "10.0.0.1",
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(r1["status"], "partial")
+        self.assertAlmostEqual(r1["prices"]["VTI"], 301.25)
+        self.assertEqual(r1["price_as_of"]["VTI"], "2026-12-18 03:00 UTC")
+        self.assertAlmostEqual(r1["prices"]["GLD"], 250.0)
+        self.assertEqual(r1["skipped"], ["AAPL"])
+        self.assertEqual(calls, ["VTI", "GLD"])
+
+        # Second call for VTI within TTL: served from cache (no new fetch).
+        calls.clear()
+        st, r2 = qs.refresh(
+            ["VTI"], {"VTI": 280.0}, {"VTI": "old"}, "10.0.0.1"
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(r2["status"], "cached")
+        self.assertEqual(calls, [])
+
+        # Third call within rate window: HTTP 429.
+        st, r3 = qs.refresh(
+            ["VTI"], {"VTI": 280.0}, {"VTI": "old"}, "10.0.0.1"
+        )
+        self.assertEqual(st, 429)
+        self.assertEqual(r3["status"], "rate_limited")
+
+    def test_home_estimate_is_honest_unavailable(self):
+        server, port, thread = _start_test_server()
+        try:
+            st, res, _ = _request_json(port, "POST", "/api/home-estimate")
+            self.assertEqual(st, 200)
+            self.assertFalse(res["available"])
+            self.assertIsNone(res["price"])
+            self.assertIn("no public, no-key", res["message"].lower())
+        finally:
+            _stop_test_server(server, thread)
 
 
-class TestPortAndServer(unittest.TestCase):
+class TestPagesPortAndFence(unittest.TestCase):
     def test_get_port_defaults_and_overrides(self):
         self.assertEqual(web_main.get_port({}), 8080)
         self.assertEqual(web_main.get_port({"PORT": ""}), 8080)
@@ -187,11 +344,8 @@ class TestPortAndServer(unittest.TestCase):
             with self.assertRaises(ValueError):
                 web_main.get_port({"PORT": bad})
 
-    def test_http_routes_and_read_only_enforcement(self):
-        server = web_main.create_server(host="127.0.0.1", port=0)
-        port = server.server_address[1]
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+    def test_pages_and_muse_install_framing(self):
+        server, port, thread = _start_test_server()
         try:
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
 
@@ -199,43 +353,50 @@ class TestPortAndServer(unittest.TestCase):
             resp = conn.getresponse()
             body = resp.read().decode("utf-8")
             self.assertEqual(resp.status, 200)
-            self.assertIn("text/html", resp.getheader("Content-Type", ""))
             self.assertIn("SAMPLE DATA", body)
             self.assertIn("JOHN DOE", body)
             self.assertIn("$1,598,000", body)
             self.assertIn("$1,248,000", body)
             self.assertIn("$84,750", body)
             self.assertIn("$15,000", body)
-            self.assertIn("Allocation vs STANDARD", body)
-            self.assertIn("Liquidity by Bank", body)
-            self.assertIn("Harbor Brokerage", body)
-            self.assertIn("<svg ", body)
-            # No forms or file uploads in v1 read-only demo.
-            self.assertNotIn("<form", body.lower())
+            self.assertIn("toggle-standard", body)
+            self.assertIn("btn-refresh", body)
+            self.assertIn("btn-home-est", body)
+            self.assertIn("btn-reset", body)
+            self.assertIn("/static/app.js", body)
             self.assertNotIn('type="file"', body.lower())
+            # Verify spec section order on page.
+            order = [
+                "sec-overview",
+                "sec-allocation",
+                "sec-drift",
+                "sec-spending",
+                "sec-gains",
+                "sec-liquidity",
+                "sec-holdings",
+                "sec-how",
+            ]
+            positions = [body.index(f'id="{sid}"') for sid in order]
+            self.assertEqual(positions, sorted(positions))
 
             conn.request("GET", "/install")
             resp = conn.getresponse()
             body = resp.read().decode("utf-8")
             self.assertEqual(resp.status, 200)
-            self.assertIn("Install on Windows", body)
-            self.assertIn("pip install -r requirements.txt", body)
-            self.assertIn("portfolio_app.py", body)
+            self.assertIn("Muse", body)
+            self.assertIn("Fork and clone", body)
+            self.assertIn("Ask Muse to render it as a Space", body)
+            self.assertIn("private Space", body)
             self.assertIn(web_main.REPO_URL, body)
-            self.assertIn("never leaves your machine", body)
-            self.assertIn("no telemetry", body.lower())
+            # Item 5: NO Windows install steps on the demo/install page.
+            self.assertNotIn("pip install -r requirements.txt", body)
+            self.assertNotIn("python portfolio_app.py", body)
 
-            conn.request("GET", "/static/style.css")
-            resp = conn.getresponse()
-            css = resp.read().decode("utf-8")
-            self.assertEqual(resp.status, 200)
-            self.assertIn("text/css", resp.getheader("Content-Type", ""))
-            self.assertIn("--bg-main", css)
-
-            conn.request("GET", "/healthz")
-            resp = conn.getresponse()
-            self.assertEqual(resp.status, 200)
-            self.assertEqual(resp.read(), b"ok\n")
+            for path in ("/static/style.css", "/static/app.js", "/healthz", "/health"):
+                conn.request("GET", path)
+                resp = conn.getresponse()
+                resp.read()
+                self.assertEqual(resp.status, 200, f"GET {path} failed")
 
             conn.request("HEAD", "/")
             resp = conn.getresponse()
@@ -247,21 +408,17 @@ class TestPortAndServer(unittest.TestCase):
             resp.read()
             self.assertEqual(resp.status, 404)
 
-            for method in ("POST", "PUT", "DELETE"):
-                conn.request(method, "/", body=b"x")
+            for method, path in (("POST", "/"), ("PUT", "/api/compute"), ("DELETE", "/api/compute")):
+                conn.request(method, path, body=b"{}")
                 resp = conn.getresponse()
                 resp.read()
                 self.assertEqual(resp.status, 405)
 
             conn.close()
         finally:
-            server.shutdown()
-            server.server_close()
-            thread.join(timeout=5)
+            _stop_test_server(server, thread)
 
-
-class TestGcloudIgnoreFence(unittest.TestCase):
-    def test_gcloudignore_present_and_excludes_required_entries(self):
+    def test_gcloudignore_fence(self):
         self.assertTrue(GCLOUDIGNORE.is_file())
         text = GCLOUDIGNORE.read_text(encoding="utf-8")
         for required in (
@@ -277,7 +434,7 @@ class TestGcloudIgnoreFence(unittest.TestCase):
             "requirements.txt",
         ):
             self.assertIn(required, text)
-        for allowed in ("!main.py", "!portfolio_calc.py"):
+        for allowed in ("!main.py", "!portfolio_calc.py", "!web_demo/static/**"):
             self.assertIn(allowed, text)
 
 

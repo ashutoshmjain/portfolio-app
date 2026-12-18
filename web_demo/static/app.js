@@ -1,0 +1,722 @@
+/* Interactive web demo v2 client script (vanilla ES2020, zero deps).
+ * State lives strictly in memory for the current browser session.
+ * Every edit calls POST /api/compute (stateless portfolio_calc on server).
+ */
+(() => {
+  "use strict";
+
+  const initialEl = document.getElementById("initial-state");
+  if (!initialEl) return;
+
+  let currentData = JSON.parse(initialEl.textContent || "{}");
+  let editableLots = cloneLotsForRequest(currentData.lots || []);
+  let editableHome = Number(currentData.home_value || 0);
+  let currentPrices = { ...(currentData.prices || {}) };
+  let currentAsOf = { ...(currentData.price_as_of || {}) };
+  let showStandard = true;
+
+  const SHORT_BUCKETS = {
+    "BTC & related": "BTC & rel.",
+    "Gold & silver": "Gold & silver",
+    Equities: "Equities",
+    "Cash & cash-like": "Cash",
+    "Real Estate (home, Zillow)": "Real Estate",
+  };
+
+  function esc(val) {
+    return String(val ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function cloneLotsForRequest(uiLots) {
+    return uiLots.map((l) => ({
+      bank: l.bank,
+      account: l.account,
+      account_type: l.account_type,
+      asset: l.asset,
+      shares: l.shares,
+      cost: l.cost,
+      acquired: l.acquired || "",
+      sold_date: l.sold_date || "",
+      sale_price: l.sale_price,
+    }));
+  }
+
+  function pushStatus(message, kind = "info") {
+    const stack = document.getElementById("status-stack");
+    if (!stack) return;
+    // Keep at most 4 stacked messages so the viewport doesn't fill up.
+    while (stack.children.length >= 4) {
+      stack.removeChild(stack.lastElementChild);
+    }
+    const row = document.createElement("div");
+    row.className = `status-msg ${kind}`;
+    row.setAttribute("role", kind === "error" ? "alert" : "status");
+
+    const text = document.createElement("div");
+    text.className = "status-text";
+    text.textContent = message;
+
+    const actions = document.createElement("div");
+    actions.className = "status-actions";
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "btn btn-sm";
+    copyBtn.textContent = "Copy";
+    copyBtn.addEventListener("click", async () => {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(message);
+        } else {
+          const ta = document.createElement("textarea");
+          ta.value = message;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+        }
+        copyBtn.textContent = "Copied";
+        setTimeout(() => {
+          copyBtn.textContent = "Copy";
+        }, 1800);
+      } catch {
+        copyBtn.textContent = "Select text";
+      }
+    });
+
+    const dismissBtn = document.createElement("button");
+    dismissBtn.type = "button";
+    dismissBtn.className = "btn btn-sm";
+    dismissBtn.textContent = "Dismiss";
+    dismissBtn.addEventListener("click", () => row.remove());
+
+    actions.append(copyBtn, dismissBtn);
+    row.append(text, actions);
+    stack.prepend(row);
+  }
+
+  function clearStatuses() {
+    const stack = document.getElementById("status-stack");
+    if (stack) stack.innerHTML = "";
+  }
+
+  function renderAllocationSvg(view3) {
+    const width = 680;
+    const height = 235;
+    const padL = 46;
+    const padR = 16;
+    const padT = 16;
+    const padB = 46;
+    const plotW = width - padL - padR;
+    const plotH = height - padT - padB;
+
+    const maxPct = view3.reduce(
+      (acc, r) => Math.max(acc, r.target_pct || 0, r.actual_pct || 0),
+      0.5
+    );
+    const yMax = Math.max(0.5, (Math.floor((maxPct * 100) / 10) + 1) * 0.1);
+
+    const parts = [
+      `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Target versus actual allocation percentage by bucket">`,
+      `<rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="#242424" rx="4"/>`,
+    ];
+
+    for (let i = 0; i <= 5; i++) {
+      const frac = i / 5;
+      const val = yMax * frac;
+      const y = padT + plotH - frac * plotH;
+      parts.push(
+        `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${padL + plotW}" y2="${y.toFixed(1)}" stroke="#3a3a3a" stroke-width="1"/>`
+      );
+      parts.push(
+        `<text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#a6a6a6" font-size="11">${(val * 100).toFixed(0)}%</text>`
+      );
+    }
+
+    const n = Math.max(view3.length, 1);
+    const groupW = plotW / n;
+    const barW = Math.min(34, groupW * 0.3);
+    const gap = 6;
+
+    view3.forEach((row, idx) => {
+      const cx = padL + (idx + 0.5) * groupW;
+      const tH = Math.max(0, ((row.target_pct || 0) / yMax) * plotH);
+      const aH = Math.max(0, ((row.actual_pct || 0) / yMax) * plotH);
+      const tX = cx - barW - gap / 2;
+      const aX = cx + gap / 2;
+      const tY = padT + plotH - tH;
+      const aY = padT + plotH - aH;
+
+      parts.push(
+        `<rect x="${tX.toFixed(1)}" y="${tY.toFixed(1)}" width="${barW.toFixed(1)}" height="${tH.toFixed(1)}" fill="#6b7280" rx="2">` +
+          `<title>${esc(row.bucket)} target: ${esc(row.target_pct_fmt)}</title></rect>`
+      );
+      parts.push(
+        `<rect x="${aX.toFixed(1)}" y="${aY.toFixed(1)}" width="${barW.toFixed(1)}" height="${aH.toFixed(1)}" fill="#60a5fa" rx="2">` +
+          `<title>${esc(row.bucket)} actual: ${esc(row.actual_pct_fmt)}</title></rect>`
+      );
+      const label = SHORT_BUCKETS[row.bucket] || row.bucket;
+      parts.push(
+        `<text x="${cx.toFixed(1)}" y="${padT + plotH + 17}" text-anchor="middle" fill="#ededed" font-size="11">${esc(label)}</text>`
+      );
+      parts.push(
+        `<text x="${cx.toFixed(1)}" y="${padT + plotH + 32}" text-anchor="middle" fill="#a6a6a6" font-size="10">${esc(row.actual_pct_fmt)} vs ${esc(row.target_pct_fmt)}</text>`
+      );
+    });
+
+    parts.push("</svg>");
+    return parts.join("");
+  }
+
+  function formatAxisDollars(v) {
+    if (v >= 1_000_000) return `$${(v / 1_000_000).toFixed(2)}M`;
+    if (v >= 1_000) return `$${Math.round(v / 1_000)}K`;
+    return `$${Math.round(v)}`;
+  }
+
+  function renderDriftSvg(series) {
+    if (!series || series.length < 2) {
+      return '<p class="muted">No drift data yet.</p>';
+    }
+    const width = 680;
+    const height = 220;
+    const padL = 66;
+    const padR = 18;
+    const padT = 16;
+    const padB = 34;
+    const plotW = width - padL - padR;
+    const plotH = height - padT - padB;
+
+    const vals = [];
+    series.forEach((r) => {
+      if (Number.isFinite(r.actual_total)) vals.push(r.actual_total);
+      if (showStandard && Number.isFinite(r.standard_total)) vals.push(r.standard_total);
+    });
+    const lo = Math.min(...vals);
+    const hi = Math.max(...vals);
+    const span = Math.max(hi - lo, 25000);
+    const yMin = Math.max(0, lo - span * 0.15);
+    const yMax = hi + span * 0.15;
+    const ySpan = Math.max(yMax - yMin, 1);
+
+    const ptX = (i) => padL + (i / (series.length - 1)) * plotW;
+    const ptY = (v) => padT + plotH - ((v - yMin) / ySpan) * plotH;
+
+    const actualPts = series
+      .map((r, i) => `${ptX(i).toFixed(1)},${ptY(r.actual_total).toFixed(1)}`)
+      .join(" ");
+    const stdPts = series
+      .map((r, i) => `${ptX(i).toFixed(1)},${ptY(r.standard_total).toFixed(1)}`)
+      .join(" ");
+
+    const parts = [
+      `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Actual versus standard total net worth">`,
+      `<rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="#242424" rx="4"/>`,
+    ];
+
+    for (let i = 0; i <= 4; i++) {
+      const frac = i / 4;
+      const val = yMin + ySpan * frac;
+      const y = padT + plotH - frac * plotH;
+      parts.push(
+        `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${padL + plotW}" y2="${y.toFixed(1)}" stroke="#3a3a3a" stroke-width="1"/>`
+      );
+      parts.push(
+        `<text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#a6a6a6" font-size="11">${esc(formatAxisDollars(val))}</text>`
+      );
+    }
+
+    if (showStandard) {
+      parts.push(
+        `<polyline fill="none" stroke="#ef5350" stroke-width="2" stroke-dasharray="5,4" points="${stdPts}"/>`
+      );
+    }
+    parts.push(
+      `<polyline fill="none" stroke="#4a9eff" stroke-width="2.5" points="${actualPts}"/>`
+    );
+
+    const lastIdx = series.length - 1;
+    parts.push(
+      `<circle cx="${ptX(lastIdx).toFixed(1)}" cy="${ptY(series[lastIdx].actual_total).toFixed(1)}" r="4" fill="#4a9eff">` +
+        `<title>Live total (${esc(series[lastIdx].date)}): $${Math.round(series[lastIdx].actual_total).toLocaleString()}</title></circle>`
+    );
+
+    const step = Math.max(1, Math.floor(series.length / 6));
+    series.forEach((r, i) => {
+      if (i % step === 0 || i === lastIdx) {
+        const label = r.live ? "Live" : String(r.date || "").slice(0, 7);
+        parts.push(
+          `<text x="${ptX(i).toFixed(1)}" y="${padT + plotH + 18}" text-anchor="middle" fill="#a6a6a6" font-size="11">${esc(label)}</text>`
+        );
+      }
+    });
+
+    parts.push("</svg>");
+    return parts.join("");
+  }
+
+  function renderAll(data) {
+    currentData = data;
+    editableLots = cloneLotsForRequest(data.lots || []);
+    editableHome = Number(data.home_value || 0);
+    currentPrices = { ...(data.prices || {}) };
+    currentAsOf = { ...(data.price_as_of || {}) };
+
+    // Header
+    const hdrTnw = document.getElementById("hdr-tnw");
+    if (hdrTnw) hdrTnw.textContent = `Total net worth: ${data.tnw_fmt}`;
+    const hdrSub = document.getElementById("hdr-sub");
+    if (hdrSub) {
+      hdrSub.textContent =
+        `Sample profile: John Doe · Liquid ${data.liquid_fmt} · ` +
+        `Home ${data.home_value_fmt} · Snapshot ${data.snapshot_date} · ` +
+        `Record-keeping view only (never executes trades).`;
+    }
+
+    // Cards
+    const cardsGrid = document.getElementById("cards-grid");
+    if (cardsGrid) {
+      const cards = [
+        {
+          title: "Liquid total",
+          value: data.liquid_fmt,
+          detail: `home ${data.home_value_fmt} · net worth ${data.tnw_fmt}`,
+          neg: false,
+        },
+        {
+          title: "Home value",
+          value: data.home_value_fmt,
+          detail: data.home_address || "Sample property",
+          neg: false,
+        },
+        ...(data.cards || []),
+      ];
+      cardsGrid.innerHTML = cards
+        .map(
+          (c) =>
+            `<div class="card">` +
+            `<div class="card-title">${esc(c.title)}</div>` +
+            `<div class="card-value${c.neg ? " neg" : ""}">${esc(c.value)}</div>` +
+            `<div class="card-detail">${esc(c.detail)}</div>` +
+            `</div>`
+        )
+        .join("");
+    }
+
+    // Allocation chart & table
+    const allocChart = document.getElementById("alloc-chart");
+    if (allocChart) allocChart.innerHTML = renderAllocationSvg(data.view3 || []);
+    const allocBody = document.getElementById("alloc-tbody");
+    if (allocBody) {
+      allocBody.innerHTML = (data.view3 || [])
+        .map(
+          (r) =>
+            `<tr>` +
+            `<td>${esc(r.bucket)}</td>` +
+            `<td class="num">${esc(r.actual_fmt)}</td>` +
+            `<td class="num">${esc(r.actual_pct_fmt)}</td>` +
+            `<td class="num">${esc(r.target_pct_fmt)}</td>` +
+            `<td class="num">${esc(r.target_dollar_fmt)}</td>` +
+            `<td class="num${r.deviation_neg ? " neg" : ""}">${esc(r.deviation_pp_fmt)}</td>` +
+            `<td class="num${r.rebalance_neg ? " neg" : ""}">${esc(r.rebalance_fmt)}</td>` +
+            `</tr>`
+        )
+        .join("");
+    }
+    const allocFoot = document.getElementById("alloc-tfoot");
+    if (allocFoot) {
+      allocFoot.innerHTML =
+        `<tr><td>TOTAL</td><td class="num">${esc(data.tnw_fmt)}</td>` +
+        `<td class="num">100.0%</td><td class="num">100.0%</td>` +
+        `<td class="num">${esc(data.tnw_fmt)}</td><td class="num">-</td><td class="num">-</td></tr>`;
+    }
+
+    // Drift chart & summary
+    const driftChart = document.getElementById("drift-chart");
+    if (driftChart) driftChart.innerHTML = renderDriftSvg(data.drift_series || []);
+    const driftNote = document.getElementById("drift-note");
+    if (driftNote && data.drift) {
+      driftNote.textContent =
+        `Baseline from the first row of the bundled ${data.snapshot_year} drift log ` +
+        `(${data.drift.baseline_date}). Today's point updates live from your edits.`;
+    }
+    const driftKv = document.getElementById("drift-kv");
+    if (driftKv && data.drift) {
+      const d = data.drift;
+      const items = [
+        ["Year-start baseline", d.baseline_total_fmt, false],
+        ["Current actual total", d.today_total_fmt, false],
+        ["Current STANDARD total", d.standard_total_fmt, false],
+        ["Actual / STANDARD YTD", `${d.actual_ytd_fmt} / ${d.standard_ytd_fmt}`, false],
+        ["Drift (pp / $)", `${d.drift_pp_fmt} (${d.drift_dollar_fmt})`, d.drift_pp_neg],
+      ];
+      driftKv.innerHTML = items
+        .map(
+          ([k, v, neg]) =>
+            `<div class="kv-inline-item"><span>${esc(k)}</span><span${neg ? ' class="neg"' : ""}>${esc(v)}</span></div>`
+        )
+        .join("");
+    }
+
+    // Spending
+    const sp = data.spending || {};
+    const spBody = document.getElementById("spending-body");
+    if (spBody) {
+      spBody.innerHTML =
+        `<p><strong>Allowed spending:</strong> ${esc(sp.before65_fmt)}/yr before 65 ` +
+        `(pool ${esc(sp.under65_fmt)} &divide; ${esc(sp.div_years ?? "--")} yrs to ${esc(sp.turns65)}) ` +
+        `&middot; ${esc(sp.after65_base_fmt)}/yr after 65 (IRAs ${esc(sp.ira_fmt)} &divide; 20; ` +
+        `+ Social Security ${esc(sp.ss_annual_fmt)}/yr = <strong>${esc(sp.after65_allin_fmt)}/yr</strong>).</p>` +
+        `<p><strong>Realizable this year (within gains headroom):</strong> ${esc(sp.realizable_fmt)} ` +
+        `(cash on hand ${esc(sp.real_cash_fmt)} plus sales staying under the derived cap).</p>`;
+    }
+
+    // Gains & MAGI
+    const gainsKv = document.getElementById("gains-kv");
+    if (gainsKv) {
+      gainsKv.innerHTML =
+        `<dt>MAGI ceiling (annual)</dt><dd>${esc(sp.ceiling_fmt)}</dd>` +
+        `<dt>Other annual income</dt><dd>${esc(sp.other_fmt)}</dd>` +
+        `<dt>Derived net-gains cap</dt><dd>${esc(sp.cap_fmt)}</dd>` +
+        `<dt>Realized gains (${esc(data.snapshot_year)} YTD)</dt><dd>${esc(sp.realized_fmt)}</dd>` +
+        `<dt>Remaining headroom</dt><dd class="${sp.headroom_neg ? "neg" : ""}">${esc(sp.headroom_fmt)}</dd>`;
+    }
+    const magiLine = document.getElementById("magi-line");
+    if (magiLine) {
+      const st = String(sp.magi_status || "unknown");
+      const badgeCls = st === "within" ? "ok-badge" : st === "over" ? "neg-badge" : "muted";
+      magiLine.innerHTML =
+        `MAGI status: <span class="${badgeCls}">${esc(st.toUpperCase())}</span> &mdash; ` +
+        `${esc(sp.magi_fmt)} vs ${esc(sp.ceiling_fmt)} ceiling.`;
+    }
+
+    // Liquidity
+    const liq = data.liquidity || {};
+    const liqHdr = document.getElementById("liq-unlock-hdr");
+    if (liqHdr) liqHdr.innerHTML = `Unlocks at 59&frac12; (${esc(liq.unlock_59_half)})`;
+    const liqBody = document.getElementById("liq-tbody");
+    if (liqBody) {
+      const rows = [];
+      (liq.banks || []).forEach((b) => {
+        rows.push(
+          `<tr class="bank-row"><td>${esc(b.display)}</td>` +
+            `<td class="num">${esc(b.under65_fmt)}</td>` +
+            `<td class="num">${esc(b.over65_fmt)}</td>` +
+            `<td class="num">${esc(b.total_fmt)}</td></tr>`
+        );
+        (b.accounts || []).forEach((a) => {
+          rows.push(
+            `<tr class="acct-row"><td>${esc(a.account)}</td>` +
+              `<td class="num">${esc(a.under_fmt)}</td>` +
+              `<td class="num">${esc(a.over_fmt)}</td>` +
+              `<td class="num">${esc(a.total_fmt)}</td></tr>`
+          );
+        });
+      });
+      liqBody.innerHTML = rows.join("");
+    }
+    const liqFoot = document.getElementById("liq-tfoot");
+    if (liqFoot) {
+      liqFoot.innerHTML =
+        `<tr><td>TOTAL LIQUID</td><td class="num">${esc(liq.total_under_fmt)}</td>` +
+        `<td class="num">${esc(liq.total_over_fmt)}</td>` +
+        `<td class="num">${esc(liq.total_liquid_fmt)}</td></tr>`;
+    }
+    const liqFootNote = document.getElementById("liq-foot");
+    if (liqFootNote) {
+      liqFootNote.textContent =
+        `Liquid total ${data.liquid_fmt} + home ${data.home_value_fmt} = net worth ${data.tnw_fmt}. ` +
+        `Available-now pool covers ${liq.years_covered} of before-65 spending.`;
+    }
+
+    // Home input
+    const homeInput = document.getElementById("input-home-value");
+    if (homeInput && document.activeElement !== homeInput) {
+      homeInput.value = String(Math.round(editableHome));
+    }
+
+    // Holdings table
+    const hBody = document.getElementById("holdings-tbody");
+    if (hBody) {
+      hBody.innerHTML = (data.lots || [])
+        .map((lot) => {
+          const closed = lot.status !== "Open";
+          const qtyCell = closed
+            ? `<span class="muted">${esc(lot.shares)} (closed ${esc(lot.sold_date)})</span>`
+            : `<input type="text" inputmode="decimal" class="qty-input" data-index="${lot.index}" ` +
+              `value="${esc(lot.shares)}" aria-label="Shares for ${esc(lot.asset)} in ${esc(lot.account)}">`;
+          const delBtn = closed
+            ? `<span class="muted small-text">realized</span>`
+            : `<button type="button" class="btn btn-sm btn-danger btn-del-lot" data-index="${lot.index}">Delete</button>`;
+          return (
+            `<tr class="${closed ? "closed-row" : ""}">` +
+            `<td><strong>${esc(lot.asset)}</strong></td>` +
+            `<td>${esc(lot.account)}</td>` +
+            `<td class="muted">${esc(lot.account_type)}</td>` +
+            `<td class="num">${qtyCell}</td>` +
+            `<td class="num">${esc(lot.price_fmt)}</td>` +
+            `<td class="muted small-text">${esc(lot.price_as_of)}</td>` +
+            `<td class="num">${esc(lot.value_fmt)}</td>` +
+            `<td class="num">${delBtn}</td>` +
+            `</tr>`
+          );
+        })
+        .join("");
+
+      hBody.querySelectorAll(".qty-input").forEach((inp) => {
+        inp.addEventListener("change", () => {
+          const idx = Number(inp.dataset.index);
+          const raw = inp.value.trim().replace(/,/g, "");
+          const num = Number(raw);
+          if (raw === "" || !Number.isFinite(num) || num < 0) {
+            pushStatus(
+              `Invalid quantity ${JSON.stringify(inp.value)} — enter a non-negative number. Last good figures kept.`,
+              "error"
+            );
+            inp.value = String(editableLots[idx].shares);
+            return;
+          }
+          const nextLots = editableLots.map((l, i) =>
+            i === idx ? { ...l, shares: num } : l
+          );
+          recompute(nextLots, editableHome, currentPrices, currentAsOf);
+        });
+      });
+
+      hBody.querySelectorAll(".btn-del-lot").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const idx = Number(btn.dataset.index);
+          const target = editableLots[idx];
+          const nextLots = editableLots.filter((_, i) => i !== idx);
+          recompute(nextLots, editableHome, currentPrices, currentAsOf).then((ok) => {
+            if (ok && target) {
+              pushStatus(
+                `Removed ${target.asset} (${target.account}) from this browser session.`,
+                "info"
+              );
+            }
+          });
+        });
+      });
+    }
+  }
+
+  async function recompute(lots, homeValue, prices, priceAsOf) {
+    try {
+      const resp = await fetch("/api/compute", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          lots,
+          home_value: homeValue,
+          prices,
+          price_as_of: priceAsOf,
+        }),
+      });
+      const body = await resp.json();
+      if (!resp.ok) {
+        pushStatus(body.error || "Could not recompute portfolio.", "error");
+        return false;
+      }
+      renderAll(body);
+      return true;
+    } catch (err) {
+      pushStatus(
+        `Network error calling /api/compute (${err}). Last good figures kept.`,
+        "error"
+      );
+      return false;
+    }
+  }
+
+  function applyHomeInput() {
+    const inp = document.getElementById("input-home-value");
+    if (!inp) return;
+    const raw = inp.value.trim().replace(/[$,]/g, "");
+    const num = Number(raw);
+    if (raw === "" || !Number.isFinite(num) || num < 0) {
+      pushStatus(
+        `Invalid home value ${JSON.stringify(inp.value)} — enter a non-negative number. Last good figures kept.`,
+        "error"
+      );
+      inp.value = String(Math.round(editableHome));
+      return;
+    }
+    recompute(editableLots, num, currentPrices, currentAsOf);
+  }
+
+  // Wire controls
+  const toggleStd = document.getElementById("toggle-standard");
+  if (toggleStd) {
+    toggleStd.addEventListener("change", () => {
+      showStandard = toggleStd.checked;
+      const driftChart = document.getElementById("drift-chart");
+      if (driftChart) driftChart.innerHTML = renderDriftSvg(currentData.drift_series || []);
+    });
+  }
+
+  const btnApplyHome = document.getElementById("btn-apply-home");
+  if (btnApplyHome) btnApplyHome.addEventListener("click", applyHomeInput);
+  const inputHome = document.getElementById("input-home-value");
+  if (inputHome) {
+    inputHome.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") applyHomeInput();
+    });
+  }
+
+  const btnAdd = document.getElementById("btn-add-holding");
+  if (btnAdd) {
+    btnAdd.addEventListener("click", () => {
+      const tInp = document.getElementById("add-ticker");
+      const sInp = document.getElementById("add-shares");
+      const aSel = document.getElementById("add-account");
+      const ticker = (tInp.value || "").trim().toUpperCase();
+      const rawShares = (sInp.value || "").trim().replace(/,/g, "");
+      const shares = Number(rawShares);
+      if (!ticker) {
+        pushStatus("Enter a ticker symbol (e.g. VTI or CASH_USD).", "error");
+        return;
+      }
+      if (rawShares === "" || !Number.isFinite(shares) || shares < 0) {
+        pushStatus("Enter a valid non-negative share count or dollar amount.", "error");
+        return;
+      }
+      const acctName = aSel.value;
+      const acct = (currentData.accounts || []).find((a) => a.account === acctName) || {
+        bank: "Sample Bank",
+        account: acctName,
+        account_type: ticker === "CASH_USD" ? "Cash" : "Taxable",
+      };
+      const nextLots = [
+        ...editableLots,
+        {
+          bank: acct.bank,
+          account: acct.account,
+          account_type: acct.account_type,
+          asset: ticker,
+          shares,
+          cost: ticker === "CASH_USD" ? 1.0 : null,
+          acquired: "",
+          sold_date: "",
+          sale_price: null,
+        },
+      ];
+      recompute(nextLots, editableHome, currentPrices, currentAsOf).then((ok) => {
+        if (ok) {
+          tInp.value = "";
+          sInp.value = "";
+          const unpriced =
+            ticker !== "CASH_USD" && currentPrices[ticker] == null;
+          pushStatus(
+            unpriced
+              ? `Added ${shares} ${ticker} to ${acct.account}. No bundled price for ${ticker} — value displays as -- (live quotes are restricted to the bundled sample tickers).`
+              : `Added ${shares} ${ticker} to ${acct.account} (browser session only).`,
+            "info"
+          );
+        }
+      });
+    });
+  }
+
+  const btnRefresh = document.getElementById("btn-refresh");
+  if (btnRefresh) {
+    btnRefresh.addEventListener("click", async () => {
+      btnRefresh.disabled = true;
+      btnRefresh.textContent = "Refreshing...";
+      try {
+        const tickers = [...new Set(editableLots.map((l) => l.asset))];
+        const resp = await fetch("/api/refresh-quotes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            tickers,
+            prices: currentPrices,
+            price_as_of: currentAsOf,
+          }),
+        });
+        const body = await resp.json();
+        if (resp.status === 429) {
+          pushStatus(body.error || "Rate limit reached.", "warn");
+          return;
+        }
+        if (!resp.ok) {
+          pushStatus(body.error || "Quote refresh failed. Last prices kept.", "error");
+          return;
+        }
+        const kind =
+          body.status === "ok"
+            ? "ok"
+            : body.status === "cached"
+              ? "info"
+              : body.status === "partial"
+                ? "warn"
+                : "error";
+        if (body.prices) {
+          await recompute(
+            editableLots,
+            editableHome,
+            body.prices,
+            body.price_as_of || currentAsOf
+          );
+        }
+        pushStatus(body.message || "Quote refresh complete.", kind);
+      } catch (err) {
+        pushStatus(
+          `Quote refresh failed (${err}). Keeping last-known prices.`,
+          "error"
+        );
+      } finally {
+        btnRefresh.disabled = false;
+        btnRefresh.textContent = "Refresh quotes";
+      }
+    });
+  }
+
+  const btnHomeEst = document.getElementById("btn-home-est");
+  if (btnHomeEst) {
+    btnHomeEst.addEventListener("click", async () => {
+      btnHomeEst.disabled = true;
+      try {
+        const resp = await fetch("/api/home-estimate", { method: "POST" });
+        const body = await resp.json();
+        pushStatus(
+          body.message || "Home estimate unavailable — edit Home value manually.",
+          body.available ? "ok" : "warn"
+        );
+      } catch (err) {
+        pushStatus(`Could not check home estimate (${err}).`, "error");
+      } finally {
+        btnHomeEst.disabled = false;
+      }
+    });
+  }
+
+  const btnReset = document.getElementById("btn-reset");
+  if (btnReset) {
+    btnReset.addEventListener("click", async () => {
+      btnReset.disabled = true;
+      try {
+        const resp = await fetch("/api/sample");
+        const body = await resp.json();
+        if (!resp.ok) {
+          pushStatus("Could not reset sample data.", "error");
+          return;
+        }
+        clearStatuses();
+        renderAll(body);
+        pushStatus("Restored the bundled John Doe sample portfolio.", "info");
+      } catch (err) {
+        pushStatus(`Reset failed (${err}).`, "error");
+      } finally {
+        btnReset.disabled = false;
+      }
+    });
+  }
+
+  // Initial paint
+  renderAll(currentData);
+})();

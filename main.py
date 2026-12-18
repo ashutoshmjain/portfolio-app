@@ -1,24 +1,31 @@
 #!/usr/bin/env python3
-"""Read-only web demo + Windows install page for Retirement Portfolio.
+"""Interactive web demo v2 + Muse app install page for Retirement Portfolio.
 
 Stdlib-only HTTP server importing ``portfolio_calc`` only (never
 ``portfolio_app`` or ``plugins/medical``). Bundled synthetic John Doe sample
-data is loaded once at startup and rendered into memory; no disk reads/writes,
-no outbound network calls, no persistence, no uploads, and no accounts occur
-at request time.
+data is loaded once at startup into memory. Visitor edits live strictly in the
+browser session and are computed statelessly via ``POST /api/compute``. No disk
+writes, no database, no accounts, and no upload endpoint exist.
 """
 
 from __future__ import annotations
 
+from collections import deque
+import copy
 import datetime
 import html
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import math
 import os
 from pathlib import Path
-from typing import Any
-from urllib.parse import urlsplit
+import re
+import threading
+import time
+from typing import Any, Callable
+from urllib.parse import quote as url_quote, urlsplit
+import urllib.request
 
 import portfolio_calc as pc
 
@@ -31,6 +38,28 @@ DEFAULT_PORT = 8080
 SNAPSHOT_DATE = datetime.date(2026, 12, 17)
 SNAPSHOT_YEAR = SNAPSHOT_DATE.year
 SAMPLE_LABEL = "John Doe"
+
+MAX_BODY_BYTES = 128 * 1024  # 128 KiB JSON request cap
+MAX_LOTS = 100
+MAX_HOME_VALUE = 100_000_000_000.0
+MAX_TICKER_LEN = 12
+TICKER_RE = re.compile(r"^[A-Z0-9][A-Z0-9._-]{0,11}$")
+
+QUOTE_CACHE_TTL_SECONDS = 15 * 60  # 15 minutes
+QUOTE_RATE_LIMIT_MAX = 6
+QUOTE_RATE_LIMIT_WINDOW_SECONDS = 5 * 60  # 6 refreshes / 5 min / IP
+QUOTE_RATE_LIMIT_MAX_IPS = 500
+QUOTE_FETCH_TIMEOUT_SECONDS = 6
+MAX_REFRESH_TICKERS = 12
+
+YAHOO_CHART_URL = (
+    "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
+    "?range=1d&interval=1d"
+)
+
+ALLOWED_ACCOUNT_TYPES = frozenset(
+    {"Taxable", "Traditional IRA", "Roth IRA", "HSA", "Cash"}
+)
 
 
 def get_port(env: dict[str, str] | None = None) -> int:
@@ -66,8 +95,33 @@ def _price_as_of(cache_path: Path) -> str:
         return SNAPSHOT_DATE.isoformat()
 
 
-def load_sample_state(sample_dir: Path = SAMPLE_DIR) -> dict[str, Any]:
-    """Load bundled John Doe sample files and compute all demo views once."""
+def _sample_accounts_from_lots(lots: list[dict[str, Any]]) -> list[dict[str, str]]:
+    seen: set[tuple[str, str]] = set()
+    accounts: list[dict[str, str]] = []
+    for lot in lots:
+        bank = (lot.get("bank") or "").strip()
+        account = (lot.get("account") or "").strip()
+        atype = (lot.get("account_type") or "Taxable").strip()
+        if account and (bank, account) not in seen:
+            seen.add((bank, account))
+            accounts.append(
+                {"bank": bank, "account": account, "account_type": atype}
+            )
+    return accounts
+
+
+def _fmt_drift_pp(pp: float | None) -> str:
+    if pp is None:
+        return "--"
+    if pp == 0:
+        return "-"
+    if pp < 0:
+        return f"({abs(pp) * 100:.1f}pp)"
+    return f"+{pp * 100:.1f}pp"
+
+
+def load_sample_bundle(sample_dir: Path = SAMPLE_DIR) -> dict[str, Any]:
+    """Load bundled John Doe sample files once at startup (read-only)."""
     lots_path = sample_dir / "portfolio.csv"
     profile_path = sample_dir / "profile.json"
     prices_path = sample_dir / "prices_cache.json"
@@ -81,19 +135,193 @@ def load_sample_state(sample_dir: Path = SAMPLE_DIR) -> dict[str, Any]:
     drift_baseline = pc.year_baseline(drift_rows, SNAPSHOT_YEAR)
     home_value = _home_value_from_profile(profile)
     as_of = _price_as_of(prices_path)
+    accounts = _sample_accounts_from_lots(lots)
 
-    positions = pc.positions_from_lots(lots)
-    cost_basis = pc.cost_map_from_lots(lots)
+    allowed_tickers = frozenset(
+        str(k).upper()
+        for k in prices.keys()
+        if str(k).upper() != "CASH_USD"
+    )
+
+    sample_property = ""
+    props = profile.get("properties") or []
+    if props and isinstance(props[0], dict):
+        sample_property = str(props[0].get("address") or "")
+
+    return {
+        "lots": lots,
+        "profile": profile,
+        "prices": prices,
+        "as_of": as_of,
+        "price_as_of": {k: as_of for k in prices.keys()},
+        "home_value": home_value,
+        "home_address": sample_property,
+        "drift_rows": drift_rows,
+        "drift_start": drift_start,
+        "drift_baseline": drift_baseline,
+        "accounts": accounts,
+        "allowed_tickers": allowed_tickers,
+    }
+
+
+def _finite_number(val: Any, name: str, *, allow_none: bool = False, min_val: float = 0.0) -> float | None:
+    if val is None or val == "":
+        if allow_none:
+            return None
+        raise ValueError(f"{name} is required.")
+    if isinstance(val, bool):
+        raise ValueError(f"{name} must be a number.")
+    try:
+        num = float(val)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a valid number.") from exc
+    if not math.isfinite(num):
+        raise ValueError(f"{name} must be a finite number.")
+    if num < min_val:
+        raise ValueError(f"{name} cannot be less than {min_val:g}.")
+    return num
+
+
+def validate_and_normalize_state(
+    payload: Any, bundle: dict[str, Any]
+) -> dict[str, Any]:
+    """Validate visitor-supplied sample state JSON for ``/api/compute``."""
+    if not isinstance(payload, dict):
+        raise ValueError("Request body must be a JSON object.")
+
+    raw_lots = payload.get("lots")
+    if not isinstance(raw_lots, list):
+        raise ValueError("'lots' must be a list.")
+    if len(raw_lots) > MAX_LOTS:
+        raise ValueError(f"Too many lots (maximum {MAX_LOTS}).")
+
+    sample_accounts = {
+        a["account"]: a for a in bundle["accounts"]
+    }
+    lots: list[dict[str, Any]] = []
+    for idx, item in enumerate(raw_lots):
+        if not isinstance(item, dict):
+            raise ValueError(f"Lot #{idx + 1} must be an object.")
+        asset = str(item.get("asset") or "").strip().upper()
+        if not asset or not TICKER_RE.match(asset):
+            raise ValueError(
+                f"Lot #{idx + 1}: invalid ticker {asset!r} "
+                f"(use 1–{MAX_TICKER_LEN} letters, digits, '.', '-', or '_')."
+            )
+        account = str(item.get("account") or "").strip()
+        if not account or len(account) > 80:
+            raise ValueError(f"Lot #{idx + 1}: account name is required.")
+        if account in sample_accounts:
+            bank = sample_accounts[account]["bank"]
+            default_atype = sample_accounts[account]["account_type"]
+        else:
+            bank = str(item.get("bank") or "Sample Bank").strip()[:80]
+            default_atype = "Cash" if asset == "CASH_USD" else "Taxable"
+        atype = str(item.get("account_type") or default_atype).strip()
+        if atype not in ALLOWED_ACCOUNT_TYPES:
+            raise ValueError(
+                f"Lot #{idx + 1}: unsupported account_type {atype!r}."
+            )
+        shares = _finite_number(
+            item.get("shares"), f"Lot #{idx + 1} ({asset}) shares", min_val=0.0
+        )
+        assert shares is not None
+        cost = _finite_number(
+            item.get("cost"),
+            f"Lot #{idx + 1} ({asset}) cost",
+            allow_none=True,
+            min_val=0.0,
+        )
+        sold_date = str(item.get("sold_date") or "").strip()[:10]
+        sale_price = _finite_number(
+            item.get("sale_price"),
+            f"Lot #{idx + 1} ({asset}) sale price",
+            allow_none=True,
+            min_val=0.0,
+        )
+        if bool(sold_date) != (sale_price is not None):
+            raise ValueError(
+                f"Lot #{idx + 1} ({asset}): closed lots require both sold_date and sale_price."
+            )
+        acquired = str(item.get("acquired") or "").strip()[:10]
+        lots.append(
+            {
+                "bank": bank,
+                "account": account,
+                "account_type": atype,
+                "asset": asset,
+                "shares": shares,
+                "cost": 1.0 if asset == "CASH_USD" else cost,
+                "acquired": acquired,
+                "sold_date": sold_date,
+                "sale_price": sale_price,
+            }
+        )
+
+    home_value = _finite_number(
+        payload.get("home_value", bundle["home_value"]),
+        "Home value",
+        min_val=0.0,
+    )
+    assert home_value is not None
+    if home_value > MAX_HOME_VALUE:
+        raise ValueError("Home value is unrealistically large.")
+
+    prices = dict(bundle["prices"])
+    raw_prices = payload.get("prices")
+    if raw_prices is not None:
+        if not isinstance(raw_prices, dict):
+            raise ValueError("'prices' must be an object when provided.")
+        for k, v in raw_prices.items():
+            tk = str(k or "").strip().upper()
+            if not tk or not TICKER_RE.match(tk) or tk == "CASH_USD":
+                continue
+            if v is None:
+                continue
+            pv = _finite_number(v, f"Price for {tk}", min_val=0.0)
+            if pv is not None and pv > 0:
+                prices[tk] = pv
+    prices["CASH_USD"] = 1.0
+
+    price_as_of = dict(bundle["price_as_of"])
+    raw_as_of = payload.get("price_as_of")
+    if isinstance(raw_as_of, dict):
+        for k, v in raw_as_of.items():
+            tk = str(k or "").strip().upper()
+            if tk and isinstance(v, str):
+                price_as_of[tk] = v.strip()[:40]
+
+    return {
+        "lots": lots,
+        "home_value": home_value,
+        "prices": prices,
+        "price_as_of": price_as_of,
+    }
+
+
+def compute_view_payload(
+    lots: list[dict[str, Any]],
+    prices: dict[str, float],
+    home_value: float,
+    bundle: dict[str, Any],
+    price_as_of: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Compute all demo views via ``portfolio_calc`` and return JSON-safe dict."""
+    profile = bundle["profile"]
+    # Copy lots so portfolio_calc never mutates caller's objects.
+    lots_copy = copy.deepcopy(lots)
+    positions = pc.positions_from_lots(lots_copy)
+    cost_basis = pc.cost_map_from_lots(lots_copy)
     computed = pc.compute(
         positions,
         prices,
         home_value,
         cost_basis=cost_basis,
-        drift_start=drift_start,
-        drift_baseline=drift_baseline,
+        drift_start=bundle["drift_start"],
+        drift_baseline=bundle["drift_baseline"],
     )
     spending = pc.spending_capacity(
-        profile, lots=lots, prices=prices, today=SNAPSHOT_DATE
+        profile, lots=lots_copy, prices=prices, today=SNAPSHOT_DATE
     )
     cap = pc.gains_cap(profile)
     cards = pc.overview_cards(
@@ -104,247 +332,468 @@ def load_sample_state(sample_dir: Path = SAMPLE_DIR) -> dict[str, Any]:
         "",
         None,
     )
-    liquidity = pc.liquidity_by_bank(lots, prices)
+    liquidity = pc.liquidity_by_bank(lots_copy, prices)
     unlock_59_half = pc.fifty_nine_half(profile.get("date_of_birth", ""))
 
-    return {
-        "lots": lots,
-        "profile": profile,
-        "prices": prices,
-        "as_of": as_of,
-        "home_value": home_value,
-        "computed": computed,
-        "spending": spending,
-        "cap": cap,
-        "cards": cards,
-        "liquidity": liquidity,
-        "unlock_59_half": unlock_59_half,
-        "drift_rows": drift_rows,
-        "drift_start": drift_start,
-        "drift_baseline": drift_baseline,
+    # Build drift series with live "today" point from edited state.
+    drift = computed["drift"]
+    series = [dict(r) for r in bundle["drift_rows"]]
+    live_std = (
+        drift["standard_total"]
+        if drift.get("standard_total") is not None
+        else (series[-1]["standard_total"] if series else computed["tnw"])
+    )
+    live_date = SNAPSHOT_DATE.isoformat()
+    live_point = {
+        "date": live_date,
+        "liquid": computed["liquid"],
+        "home": home_value,
+        "actual_total": computed["tnw"],
+        "standard_total": round(float(live_std), 2),
+        "live": True,
     }
+    if series and series[-1]["date"] == live_date:
+        series[-1] = live_point
+    else:
+        series.append(live_point)
+
+    ss_monthly = (
+        float(profile.get("ss_owner_monthly") or 0)
+        + float(profile.get("ss_spouse_monthly") or 0)
+    )
+    ss_annual = ss_monthly * 12
+
+    as_of_map = dict(bundle["price_as_of"])
+    if price_as_of:
+        as_of_map.update(price_as_of)
+
+    # Annotated open & closed lots for UI rendering (preserving indices).
+    ui_lots: list[dict[str, Any]] = []
+    for idx, lot in enumerate(lots_copy):
+        asset = lot["asset"]
+        is_open = pc.lot_status(lot) == "Open"
+        p = 1.0 if asset == "CASH_USD" else prices.get(asset)
+        val = None if (not is_open or p is None) else lot["shares"] * p
+        bucket = pc.TICKER_BUCKET.get(asset, "Equities")
+        ui_lots.append(
+            {
+                "index": idx,
+                "bank": lot["bank"],
+                "account": lot["account"],
+                "account_type": lot["account_type"],
+                "asset": asset,
+                "bucket": bucket,
+                "shares": lot["shares"],
+                "cost": lot["cost"],
+                "acquired": lot["acquired"],
+                "sold_date": lot["sold_date"],
+                "sale_price": lot["sale_price"],
+                "status": "Open" if is_open else "Closed",
+                "price": p,
+                "price_fmt": pc.fmt_usd(p) if asset == "CASH_USD" else _fmt_price(p),
+                "price_as_of": "static ($1)" if asset == "CASH_USD" else as_of_map.get(asset, "--"),
+                "value": val,
+                "value_fmt": pc.fmt_usd(val) if is_open else "--",
+            }
+        )
+
+    view3_fmt = [
+        {
+            **r,
+            "actual_fmt": pc.fmt_usd(r["actual"]),
+            "actual_pct_fmt": pc.fmt_pct(r["actual_pct"]),
+            "target_pct_fmt": pc.fmt_pct(r["target_pct"]),
+            "target_dollar_fmt": pc.fmt_usd(r["target_dollar"]),
+            "deviation_pp_fmt": pc.fmt_pp(r["deviation_pp"]),
+            "rebalance_fmt": pc.fmt_usd(r["rebalance"]),
+            "deviation_neg": pc.is_negative_figure(pc.fmt_pp(r["deviation_pp"])),
+            "rebalance_neg": pc.is_negative_figure(pc.fmt_usd(r["rebalance"])),
+        }
+        for r in computed["view3"]
+    ]
+
+    liq_rows: list[dict[str, Any]] = []
+    tot_under = 0.0
+    tot_over = 0.0
+    for key in sorted(liquidity.keys()):
+        bank = liquidity[key]
+        tot_under += bank["under65"]
+        tot_over += bank["over65"]
+        accts = []
+        for aname in sorted(bank["accounts"].keys()):
+            a = bank["accounts"][aname]
+            at = a["under"] + a["over"]
+            accts.append(
+                {
+                    "account": aname,
+                    "under": a["under"],
+                    "over": a["over"],
+                    "total": at,
+                    "under_fmt": pc.fmt_usd(a["under"]),
+                    "over_fmt": pc.fmt_usd(a["over"]),
+                    "total_fmt": pc.fmt_usd(at),
+                }
+            )
+        liq_rows.append(
+            {
+                "display": bank["display"],
+                "under65": bank["under65"],
+                "over65": bank["over65"],
+                "total": bank["total"],
+                "under65_fmt": pc.fmt_usd(bank["under65"]),
+                "over65_fmt": pc.fmt_usd(bank["over65"]),
+                "total_fmt": pc.fmt_usd(bank["total"]),
+                "accounts": accts,
+            }
+        )
+
+    years_covered = (
+        f"{tot_under / spending['before65']:.1f} yrs"
+        if spending["before65"] and spending["before65"] > 0
+        else "--"
+    )
+
+    return {
+        "snapshot_date": SNAPSHOT_DATE.isoformat(),
+        "snapshot_year": SNAPSHOT_YEAR,
+        "home_value": home_value,
+        "home_value_fmt": pc.fmt_usd(home_value),
+        "home_address": bundle["home_address"],
+        "liquid": computed["liquid"],
+        "liquid_fmt": pc.fmt_usd(computed["liquid"]),
+        "tnw": computed["tnw"],
+        "tnw_fmt": pc.fmt_usd(computed["tnw"]),
+        "cards": [
+            {**c, "neg": pc.is_negative_figure(c["value"])}
+            for c in cards
+        ],
+        "view3": view3_fmt,
+        "drift": {
+            **drift,
+            "baseline_date": (bundle["drift_baseline"] or {}).get("date", "--"),
+            "baseline_total_fmt": pc.fmt_usd(drift["baseline_total"]),
+            "today_total_fmt": pc.fmt_usd(drift["today_total"]),
+            "standard_total_fmt": pc.fmt_usd(drift["standard_total"]),
+            "actual_ytd_fmt": pc.fmt_pct(drift["actual_ytd"]),
+            "standard_ytd_fmt": pc.fmt_pct(drift["standard_ytd"]),
+            "drift_pp_fmt": _fmt_drift_pp(drift["drift_pp"]),
+            "drift_pp_neg": pc.is_negative_figure(_fmt_drift_pp(drift["drift_pp"])),
+            "drift_dollar_fmt": pc.fmt_usd(drift["drift_dollar"]),
+        },
+        "drift_series": series,
+        "spending": {
+            **spending,
+            "ss_annual": ss_annual,
+            "ss_annual_fmt": pc.fmt_usd(ss_annual),
+            "before65_fmt": pc.fmt_usd(spending["before65"]),
+            "under65_fmt": pc.fmt_usd(spending["under65"]),
+            "after65_base_fmt": pc.fmt_usd(spending["after65_base"]),
+            "ira_fmt": pc.fmt_usd(spending["ira"]),
+            "after65_allin_fmt": pc.fmt_usd(spending["after65_allin"]),
+            "realizable_fmt": pc.fmt_usd(spending["realizable"]),
+            "real_cash_fmt": pc.fmt_usd(spending["real_cash"]),
+            "cap": cap,
+            "cap_fmt": pc.fmt_usd(cap),
+            "cap_note": profile.get("cap_note") or "",
+            "ceiling_fmt": pc.fmt_usd(spending["ceiling"]),
+            "other_fmt": pc.fmt_usd(spending["other"]),
+            "realized_fmt": pc.fmt_usd(spending["realized"]),
+            "headroom_fmt": pc.fmt_usd(spending["headroom"]),
+            "headroom_neg": pc.is_negative_figure(pc.fmt_usd(spending["headroom"])),
+            "magi_fmt": pc.fmt_usd(spending["magi"]),
+        },
+        "liquidity": {
+            "unlock_59_half": unlock_59_half,
+            "banks": liq_rows,
+            "total_under_fmt": pc.fmt_usd(tot_under),
+            "total_over_fmt": pc.fmt_usd(tot_over),
+            "total_liquid_fmt": pc.fmt_usd(tot_under + tot_over),
+            "years_covered": years_covered,
+        },
+        "lots": ui_lots,
+        "prices": {k: v for k, v in prices.items() if k != "CASH_USD"},
+        "price_as_of": as_of_map,
+        "accounts": bundle["accounts"],
+        "allowed_tickers": sorted(bundle["allowed_tickers"]),
+    }
+
+
+def _fmt_price(val: float | None) -> str:
+    if val is None:
+        return "--"
+    if val >= 1000:
+        return f"${val:,.0f}"
+    return f"${val:,.2f}"
+
+
+# ---------------- Quote fetching, caching & rate limiting ----------------
+
+QuoteFetcher = Callable[[str], tuple[float, str]]
+
+
+def fetch_yahoo_quote(
+    ticker: str, timeout: int = QUOTE_FETCH_TIMEOUT_SECONDS
+) -> tuple[float, str]:
+    """Fetch a single quote via Yahoo Finance v8 chart API (stdlib urllib)."""
+    symbol = pc.YAHOO.get(ticker, ticker)
+    url = YAHOO_CHART_URL.format(symbol=url_quote(symbol, safe=""))
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "Mozilla/5.0 (compatible; PortfolioDemo/2.0)",
+            "Accept": "application/json",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        payload = json.load(resp)
+    result = (payload or {}).get("chart", {}).get("result") or []
+    if not result:
+        raise ValueError(f"No chart result for {symbol}")
+    meta = result[0].get("meta") or {}
+    price = meta.get("regularMarketPrice")
+    if not isinstance(price, (int, float)) or not math.isfinite(price) or price <= 0:
+        raise ValueError(f"Missing regularMarketPrice for {symbol}")
+    ts = meta.get("regularMarketTime")
+    if isinstance(ts, (int, float)) and ts > 0:
+        as_of = datetime.datetime.fromtimestamp(
+            ts, tz=datetime.timezone.utc
+        ).strftime("%Y-%m-%d %H:%M UTC")
+    else:
+        as_of = datetime.datetime.now(tz=datetime.timezone.utc).strftime(
+            "%Y-%m-%d %H:%M UTC"
+        )
+    return round(float(price), 4), as_of
+
+
+class QuoteService:
+    """In-memory TTL cache + per-IP rate limiter for allowed sample tickers."""
+
+    def __init__(
+        self,
+        allowed_tickers: frozenset[str],
+        fetcher: QuoteFetcher = fetch_yahoo_quote,
+        ttl_seconds: int = QUOTE_CACHE_TTL_SECONDS,
+        rate_max: int = QUOTE_RATE_LIMIT_MAX,
+        rate_window_seconds: int = QUOTE_RATE_LIMIT_WINDOW_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.allowed_tickers = allowed_tickers
+        self.fetcher = fetcher
+        self.ttl_seconds = ttl_seconds
+        self.rate_max = rate_max
+        self.rate_window_seconds = rate_window_seconds
+        self.clock = clock
+        self._lock = threading.Lock()
+        # ticker -> (price, as_of, monotonic_ts)
+        self._cache: dict[str, tuple[float, str, float]] = {}
+        # client_ip -> deque[monotonic_ts]
+        self._hits: dict[str, deque[float]] = {}
+
+    def check_rate_limit(self, client_ip: str) -> tuple[bool, int]:
+        now = self.clock()
+        cutoff = now - self.rate_window_seconds
+        with self._lock:
+            if (
+                client_ip not in self._hits
+                and len(self._hits) >= QUOTE_RATE_LIMIT_MAX_IPS
+            ):
+                # Evict stale entries first.
+                stale = [
+                    ip for ip, dq in self._hits.items() if not dq or dq[-1] < cutoff
+                ]
+                for ip in stale:
+                    del self._hits[ip]
+                if len(self._hits) >= QUOTE_RATE_LIMIT_MAX_IPS:
+                    oldest = next(iter(self._hits))
+                    del self._hits[oldest]
+            dq = self._hits.setdefault(client_ip, deque())
+            while dq and dq[0] < cutoff:
+                dq.popleft()
+            if len(dq) >= self.rate_max:
+                retry = max(1, int(math.ceil(dq[0] + self.rate_window_seconds - now)))
+                return False, retry
+            dq.append(now)
+            return True, 0
+
+    def refresh(
+        self,
+        requested_tickers: list[str] | None,
+        fallback_prices: dict[str, float],
+        fallback_as_of: dict[str, str],
+        client_ip: str,
+    ) -> tuple[HTTPStatus, dict[str, Any]]:
+        allowed_ok, retry_after = self.check_rate_limit(client_ip)
+        if not allowed_ok:
+            return HTTPStatus.TOO_MANY_REQUESTS, {
+                "status": "rate_limited",
+                "source": "Yahoo Finance chart API",
+                "error": (
+                    f"Refresh rate limit reached ({self.rate_max} per "
+                    f"{self.rate_window_seconds // 60} min). "
+                    f"Try again in {retry_after}s. Last prices kept."
+                ),
+                "retry_after": retry_after,
+            }
+
+        if requested_tickers is None:
+            candidates = sorted(self.allowed_tickers)
+        else:
+            seen: set[str] = set()
+            candidates = []
+            for t in requested_tickers:
+                tk = str(t or "").strip().upper()
+                if tk and tk != "CASH_USD" and tk not in seen:
+                    seen.add(tk)
+                    candidates.append(tk)
+
+        skipped = sorted(t for t in candidates if t not in self.allowed_tickers)
+        to_fetch = [t for t in candidates if t in self.allowed_tickers][
+            :MAX_REFRESH_TICKERS
+        ]
+        if not to_fetch:
+            to_fetch = sorted(self.allowed_tickers)[:MAX_REFRESH_TICKERS]
+
+        now = self.clock()
+        prices = dict(fallback_prices)
+        as_of = dict(fallback_as_of)
+        updated: list[str] = []
+        cached: list[str] = []
+        errors: list[str] = []
+
+        for tk in to_fetch:
+            with self._lock:
+                entry = self._cache.get(tk)
+            if entry is not None and (now - entry[2]) < self.ttl_seconds:
+                prices[tk] = entry[0]
+                as_of[tk] = entry[1]
+                cached.append(tk)
+                continue
+            try:
+                p, ts_str = self.fetcher(tk)
+                with self._lock:
+                    self._cache[tk] = (p, ts_str, now)
+                prices[tk] = p
+                as_of[tk] = ts_str
+                updated.append(tk)
+            except Exception as exc:  # noqa: BLE001 - honest failure reporting
+                errors.append(f"{tk}: {type(exc).__name__}")
+
+        if updated and not errors:
+            status = "ok"
+            msg = (
+                f"Refreshed {len(updated)} quote(s) from Yahoo Finance chart API "
+                f"({', '.join(updated)})."
+            )
+            if cached:
+                msg += f" {len(cached)} served from 15-min cache ({', '.join(cached)})."
+        elif cached and not updated and not errors:
+            status = "cached"
+            msg = (
+                f"Quotes served from 15-min server cache ({', '.join(cached)}). "
+                "Each row shows its exact as-of time."
+            )
+        elif (updated or cached) and errors:
+            status = "partial"
+            msg = (
+                f"Partial refresh: updated/cached {len(updated) + len(cached)}, "
+                f"failed {len(errors)} ({'; '.join(errors)}). "
+                "Failed tickers kept their last-known prices."
+            )
+        else:
+            status = "error"
+            msg = (
+                f"Quote refresh failed ({'; '.join(errors)}). "
+                "Keeping last-known prices — check each ticker's as-of time. "
+                "No prices were fabricated."
+            )
+
+        if skipped:
+            msg += (
+                f" Skipped non-sample ticker(s): {', '.join(skipped)} "
+                "(live quotes are restricted to the bundled sample tickers)."
+            )
+
+        return HTTPStatus.OK, {
+            "status": status,
+            "source": "Yahoo Finance chart API",
+            "message": msg,
+            "prices": {k: v for k, v in prices.items() if k != "CASH_USD"},
+            "price_as_of": as_of,
+            "updated": updated,
+            "cached": cached,
+            "skipped": skipped,
+            "errors": errors,
+        }
+
+
+def home_estimate_response(bundle: dict[str, Any]) -> dict[str, Any]:
+    """Return honest unavailable response: no public no-key AVM exists."""
+    return {
+        "available": False,
+        "status": "unavailable",
+        "source": "None (no public no-key AVM)",
+        "address": bundle["home_address"],
+        "price": None,
+        "message": (
+            "No public, no-key home estimate API is available (Zillow and Redfin "
+            "are not scraped, RentCast requires an API key, and the sample address "
+            f"'{bundle['home_address']}' is fictional). No estimate was fabricated — "
+            "edit the Home Value field in the Holdings section directly to test "
+            "different values, or configure your own source in your private Muse Space."
+        ),
+    }
+
+
+# ---------------- HTML rendering ----------------
 
 
 def _esc(text: Any) -> str:
     return html.escape("" if text is None else str(text), quote=True)
 
 
-def _num_class(formatted: str) -> str:
-    if pc.is_negative_figure(formatted):
-        return "num neg"
-    return "num"
+def _safe_json_for_script(obj: Any) -> str:
+    return json.dumps(obj).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
-def _val_class(formatted: str) -> str:
-    if pc.is_negative_figure(formatted):
-        return "neg"
-    return ""
-
-
-def _render_allocation_svg(view3: list[dict[str, Any]]) -> str:
-    """Render grouped horizontal-free SVG bar chart: Target % vs Actual %."""
-    width = 680
-    height = 240
-    pad_l, pad_r, pad_t, pad_b = 46, 16, 18, 48
-    plot_w = width - pad_l - pad_r
-    plot_h = height - pad_t - pad_b
-
-    max_pct = max(
-        (max(r["target_pct"], r["actual_pct"]) for r in view3),
-        default=0.5,
-    )
-    y_max = max(0.50, ((int(max_pct * 100) // 10) + 1) * 0.10)
-
-    short_labels = {
-        "BTC & related": "BTC & rel.",
-        "Gold & silver": "Gold & silver",
-        "Equities": "Equities",
-        "Cash & cash-like": "Cash",
-        "Real Estate (home, Zillow)": "Real Estate",
-    }
-
-    lines: list[str] = [
-        f'<svg viewBox="0 0 {width} {height}" role="img" '
-        'aria-label="Target versus actual allocation percentage by bucket">',
-        f'<rect x="{pad_l}" y="{pad_t}" width="{plot_w}" height="{plot_h}" '
-        'fill="#242424" rx="4"/>',
-    ]
-
-    steps = 5
-    for i in range(steps + 1):
-        frac = i / steps
-        val = y_max * frac
-        y = pad_t + plot_h - frac * plot_h
-        lines.append(
-            f'<line x1="{pad_l}" y1="{y:.1f}" x2="{pad_l + plot_w}" '
-            f'y2="{y:.1f}" stroke="#3a3a3a" stroke-width="1"/>'
-        )
-        lines.append(
-            f'<text x="{pad_l - 8}" y="{y + 4:.1f}" text-anchor="end" '
-            f'fill="#a6a6a6" font-size="11">{val * 100:.0f}%</text>'
-        )
-
-    n = max(len(view3), 1)
-    group_w = plot_w / n
-    bar_w = min(32.0, group_w * 0.30)
-    gap = 6.0
-
-    for idx, row in enumerate(view3):
-        cx = pad_l + (idx + 0.5) * group_w
-        t_h = (row["target_pct"] / y_max) * plot_h
-        a_h = (row["actual_pct"] / y_max) * plot_h
-        t_x = cx - bar_w - gap / 2
-        a_x = cx + gap / 2
-        t_y = pad_t + plot_h - t_h
-        a_y = pad_t + plot_h - a_h
-
-        lines.append(
-            f'<rect x="{t_x:.1f}" y="{t_y:.1f}" width="{bar_w:.1f}" '
-            f'height="{t_h:.1f}" fill="#6b7280" rx="2">'
-            f"<title>{_esc(row['bucket'])} target: {pc.fmt_pct(row['target_pct'])}</title>"
-            "</rect>"
-        )
-        lines.append(
-            f'<rect x="{a_x:.1f}" y="{a_y:.1f}" width="{bar_w:.1f}" '
-            f'height="{a_h:.1f}" fill="#60a5fa" rx="2">'
-            f"<title>{_esc(row['bucket'])} actual: {pc.fmt_pct(row['actual_pct'])}</title>"
-            "</rect>"
-        )
-        label = short_labels.get(row["bucket"], row["bucket"])
-        lines.append(
-            f'<text x="{cx:.1f}" y="{pad_t + plot_h + 18}" '
-            f'text-anchor="middle" fill="#ededed" font-size="11">{_esc(label)}</text>'
-        )
-        lines.append(
-            f'<text x="{cx:.1f}" y="{pad_t + plot_h + 33}" '
-            f'text-anchor="middle" fill="#a6a6a6" font-size="10">'
-            f"{_esc(pc.fmt_pct(row['actual_pct']))} vs {_esc(pc.fmt_pct(row['target_pct']))}"
-            "</text>"
-        )
-
-    lines.append("</svg>")
-    return "\n".join(lines)
-
-
-def _render_drift_svg(drift_rows: list[dict[str, Any]]) -> str:
-    """Render Actual vs Standard total line chart as inline SVG."""
-    if len(drift_rows) < 2:
-        return '<p class="muted">No drift data yet.</p>'
-
-    width = 680
-    height = 220
-    pad_l, pad_r, pad_t, pad_b = 62, 18, 18, 34
-    plot_w = width - pad_l - pad_r
-    plot_h = height - pad_t - pad_b
-
-    all_vals = [
-        v
-        for r in drift_rows
-        for v in (r["actual_total"], r["standard_total"])
-    ]
-    lo = min(all_vals)
-    hi = max(all_vals)
-    span = max(hi - lo, 20000.0)
-    y_min = max(0.0, lo - span * 0.15)
-    y_max = hi + span * 0.15
-    y_span = y_max - y_min
-
-    def pt_x(i: int) -> float:
-        return pad_l + (i / (len(drift_rows) - 1)) * plot_w
-
-    def pt_y(v: float) -> float:
-        return pad_t + plot_h - ((v - y_min) / y_span) * plot_h
-
-    actual_pts = " ".join(
-        f"{pt_x(i):.1f},{pt_y(r['actual_total']):.1f}"
-        for i, r in enumerate(drift_rows)
-    )
-    std_pts = " ".join(
-        f"{pt_x(i):.1f},{pt_y(r['standard_total']):.1f}"
-        for i, r in enumerate(drift_rows)
-    )
-
-    lines: list[str] = [
-        f'<svg viewBox="0 0 {width} {height}" role="img" '
-        'aria-label="Actual versus standard total net worth over 2026">',
-        f'<rect x="{pad_l}" y="{pad_t}" width="{plot_w}" height="{plot_h}" '
-        'fill="#242424" rx="4"/>',
-    ]
-
-    for i in range(5):
-        frac = i / 4
-        val = y_min + y_span * frac
-        y = pad_t + plot_h - frac * plot_h
-        lines.append(
-            f'<line x1="{pad_l}" y1="{y:.1f}" x2="{pad_l + plot_w}" '
-            f'y2="{y:.1f}" stroke="#3a3a3a" stroke-width="1"/>'
-        )
-        lines.append(
-            f'<text x="{pad_l - 8}" y="{y + 4:.1f}" text-anchor="end" '
-            f'fill="#a6a6a6" font-size="11">${val / 1_000_000:.2f}M</text>'
-        )
-
-    lines.append(
-        f'<polyline fill="none" stroke="#ef5350" stroke-width="2" '
-        f'stroke-dasharray="5,4" points="{std_pts}"/>'
-    )
-    lines.append(
-        f'<polyline fill="none" stroke="#4a9eff" stroke-width="2.5" '
-        f'points="{actual_pts}"/>'
-    )
-
-    # Label every other date to stay crisp at split-screen widths.
-    step = max(1, len(drift_rows) // 6)
-    for i, row in enumerate(drift_rows):
-        if i % step == 0 or i == len(drift_rows) - 1:
-            x = pt_x(i)
-            short_date = row["date"][:7]
-            lines.append(
-                f'<text x="{x:.1f}" y="{pad_t + plot_h + 18}" '
-                f'text-anchor="middle" fill="#a6a6a6" font-size="11">'
-                f"{_esc(short_date)}</text>"
-            )
-
-    lines.append("</svg>")
-    return "\n".join(lines)
-
-
-def _render_shell(title: str, active: str, body_html: str) -> str:
+def _render_shell(title: str, active: str, body_html: str, extra_nav: str = "", include_js: bool = False) -> str:
     demo_cls = ' class="active"' if active == "demo" else ""
     install_cls = ' class="active"' if active == "install" else ""
+    script_tag = '\n  <script src="/static/app.js" defer></script>' if include_js else ""
     return f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{_esc(title)} — Retirement Portfolio</title>
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/style.css">{script_tag}
 </head>
 <body>
   <div class="shell">
     <aside class="sidebar" aria-label="Primary navigation">
       <div>
         <div class="brand">Retirement Portfolio</div>
-        <div class="brand-sub">Live web demo</div>
+        <div class="brand-sub">A Muse app &middot; live demo</div>
       </div>
       <nav class="nav">
-        <a href="/"{demo_cls}>Demo Overview</a>
-        <a href="/install"{install_cls}>Install on Windows</a>
+        <a href="/"{demo_cls}>Overview</a>
+        {extra_nav}
+        <a href="/install"{install_cls}>How it works / Install</a>
       </nav>
       <div class="sidebar-foot">
-        Read-only sample computed by <code>portfolio_calc.py</code>.<br>
-        No accounts, uploads, or cookies.<br>
+        Synthetic <strong>{_esc(SAMPLE_LABEL)}</strong> sample computed by
+        <code>portfolio_calc.py</code>.<br>
+        Edits stay in your browser session only &mdash; no accounts or database.<br>
         <a href="{_esc(REPO_URL)}" target="_blank" rel="noopener noreferrer">GitHub repository</a>
       </div>
     </aside>
     <main class="content">
       <div class="demo-banner" role="note">
-        <strong>SAMPLE DATA — {_esc(SAMPLE_LABEL).upper()}:</strong>
-        All figures below are fictional and computed from static bundled files.
-        This v1 demo is read-only (no inputs, uploads, or stored data).
-        To track your own portfolio privately on your PC, see
-        <a href="/install">Install on Windows</a>.
+        <strong>SAMPLE DATA &mdash; {_esc(SAMPLE_LABEL).upper()}:</strong>
+        Fictional portfolio for demo purposes. Your edits live in this browser
+        session only and reset on reload. Your real portfolio belongs in your own
+        private Muse Space &mdash; see <a href="/install">How it works</a>.
       </div>
+      <div id="status-stack" class="status-stack" aria-live="polite"></div>
       {body_html}
     </main>
   </div>
@@ -353,253 +802,86 @@ def _render_shell(title: str, active: str, body_html: str) -> str:
 """
 
 
-def render_demo_page(state: dict[str, Any]) -> str:
-    """Render the fixed computed Overview demo page."""
-    computed = state["computed"]
-    spending = state["spending"]
-    drift = computed["drift"]
-    profile = state["profile"]
-    liquidity = state["liquidity"]
-
-    tnw_txt = pc.fmt_usd(computed["tnw"])
-    liquid_txt = pc.fmt_usd(computed["liquid"])
-    home_txt = pc.fmt_usd(state["home_value"])
-
-    # Value cards: Net worth + Liquid + overview_cards()
-    cards_html = [
-        _card_html(
-            "Liquid total",
-            liquid_txt,
-            f"home {home_txt} · net worth {tnw_txt}",
-        )
-    ]
-    for card in state["cards"]:
-        cards_html.append(
-            _card_html(card["title"], card["value"], card["detail"])
-        )
-
-    # Spending summary line
-    before65 = pc.fmt_usd(spending["before65"])
-    under65 = pc.fmt_usd(spending["under65"])
-    div_yrs = spending["div_years"] if spending["div_years"] is not None else "--"
-    after65_base = pc.fmt_usd(spending["after65_base"])
-    ira_txt = pc.fmt_usd(spending["ira"])
-    after65_allin = pc.fmt_usd(spending["after65_allin"])
-    realizable = pc.fmt_usd(spending["realizable"])
-    real_cash = pc.fmt_usd(spending["real_cash"])
-    turns65 = spending["turns65"]
-
-    ss_monthly = (
-        float(profile.get("ss_owner_monthly") or 0)
-        + float(profile.get("ss_spouse_monthly") or 0)
+def render_demo_page(bundle: dict[str, Any]) -> str:
+    """Render interactive v2 demo page with initial server-computed payload."""
+    initial = compute_view_payload(
+        bundle["lots"],
+        bundle["prices"],
+        bundle["home_value"],
+        bundle,
+        bundle["price_as_of"],
     )
-    ss_annual_txt = pc.fmt_usd(ss_monthly * 12)
+    payload_json = _safe_json_for_script(initial)
 
-    magi_txt = pc.fmt_usd(spending["magi"])
-    ceiling_txt = pc.fmt_usd(spending["ceiling"])
-    magi_status = spending["magi_status"]
-    if magi_status == "within":
-        magi_badge = '<span class="ok">WITHIN</span>'
-    elif magi_status == "over":
-        magi_badge = '<span class="neg">OVER</span>'
-    else:
-        magi_badge = f'<span class="muted">{_esc(magi_status.upper())}</span>'
+    extra_nav = """
+        <a class="nav-sub" href="#sec-allocation">Allocation</a>
+        <a class="nav-sub" href="#sec-drift">Drift</a>
+        <a class="nav-sub" href="#sec-spending">Spending</a>
+        <a class="nav-sub" href="#sec-gains">Gains &amp; MAGI</a>
+        <a class="nav-sub" href="#sec-liquidity">Liquidity</a>
+        <a class="nav-sub" href="#sec-holdings">Holdings</a>
+    """
 
-    # Allocation vs STANDARD table
-    alloc_rows: list[str] = []
-    for row in computed["view3"]:
-        actual_txt = pc.fmt_usd(row["actual"])
-        actual_pct = pc.fmt_pct(row["actual_pct"])
-        target_pct = pc.fmt_pct(row["target_pct"])
-        target_txt = pc.fmt_usd(row["target_dollar"])
-        dev_txt = pc.fmt_pp(row["deviation_pp"])
-        reb_txt = pc.fmt_usd(row["rebalance"])
-        alloc_rows.append(
-            "<tr>"
-            f"<td>{_esc(row['bucket'])}</td>"
-            f'<td class="{_num_class(actual_txt)}">{_esc(actual_txt)}</td>'
-            f'<td class="{_num_class(actual_pct)}">{_esc(actual_pct)}</td>'
-            f'<td class="{_num_class(target_pct)}">{_esc(target_pct)}</td>'
-            f'<td class="{_num_class(target_txt)}">{_esc(target_txt)}</td>'
-            f'<td class="{_num_class(dev_txt)}">{_esc(dev_txt)}</td>'
-            f'<td class="{_num_class(reb_txt)}">{_esc(reb_txt)}</td>'
-            "</tr>"
-        )
-
-    # Drift table
-    base_total_txt = pc.fmt_usd(drift["baseline_total"])
-    std_total_txt = pc.fmt_usd(drift["standard_total"])
-    actual_ytd_txt = pc.fmt_pct(drift["actual_ytd"])
-    std_ytd_txt = pc.fmt_pct(drift["standard_ytd"])
-    drift_dollar_txt = pc.fmt_usd(drift["drift_dollar"])
-    drift_pp = drift["drift_pp"]
-    if drift_pp is None:
-        drift_pp_txt = "--"
-    elif drift_pp == 0:
-        drift_pp_txt = "-"
-    elif drift_pp < 0:
-        drift_pp_txt = f"({abs(drift_pp) * 100:.1f}pp)"
-    else:
-        drift_pp_txt = f"+{drift_pp * 100:.1f}pp"
-
-    # Liquidity by bank/account table
-    liq_rows: list[str] = []
-    tot_under = 0.0
-    tot_over = 0.0
-    for key in sorted(liquidity.keys()):
-        bank = liquidity[key]
-        tot_under += bank["under65"]
-        tot_over += bank["over65"]
-        u_txt = pc.fmt_usd(bank["under65"])
-        o_txt = pc.fmt_usd(bank["over65"])
-        t_txt = pc.fmt_usd(bank["total"])
-        liq_rows.append(
-            '<tr class="bank-row">'
-            f"<td>{_esc(bank['display'])}</td>"
-            f'<td class="{_num_class(u_txt)}">{_esc(u_txt)}</td>'
-            f'<td class="{_num_class(o_txt)}">{_esc(o_txt)}</td>'
-            f'<td class="{_num_class(t_txt)}">{_esc(t_txt)}</td>'
-            "</tr>"
-        )
-        for acct_name in sorted(bank["accounts"].keys()):
-            acct = bank["accounts"][acct_name]
-            au_txt = pc.fmt_usd(acct["under"])
-            ao_txt = pc.fmt_usd(acct["over"])
-            at_txt = pc.fmt_usd(acct["under"] + acct["over"])
-            liq_rows.append(
-                '<tr class="acct-row">'
-                f"<td>{_esc(acct_name)}</td>"
-                f'<td class="{_num_class(au_txt)}">{_esc(au_txt)}</td>'
-                f'<td class="{_num_class(ao_txt)}">{_esc(ao_txt)}</td>'
-                f'<td class="{_num_class(at_txt)}">{_esc(at_txt)}</td>'
-                "</tr>"
-            )
-
-    tot_under_txt = pc.fmt_usd(tot_under)
-    tot_over_txt = pc.fmt_usd(tot_over)
-    tot_liq_txt = pc.fmt_usd(tot_under + tot_over)
-
-    years_covered = (
-        f"{tot_under / spending['before65']:.1f} yrs"
-        if spending["before65"] and spending["before65"] > 0
-        else "--"
+    acct_options = "".join(
+        f'<option value="{_esc(a["account"])}">'
+        f'{_esc(a["bank"])} &mdash; {_esc(a["account"])} ({_esc(a["account_type"])})'
+        "</option>"
+        for a in bundle["accounts"]
     )
+    ticker_hints = ", ".join(sorted(bundle["allowed_tickers"]) + ["CASH_USD"])
 
+    # Section order matches Space & v2 spec Item 1:
+    # Overview -> Allocation vs STANDARD -> Drift -> Spending capacity ->
+    # Gains headroom + MAGI -> Liquidity -> Holdings -> How this works / Install.
     body = f"""
-      <div class="page-header">
-        <h1>Overview</h1>
-        <span class="header-net-worth">Total net worth: {_esc(tnw_txt)}</span>
+      <div class="page-header" id="sec-overview">
+        <div class="page-header-left">
+          <h1>Overview</h1>
+          <span class="header-net-worth" id="hdr-tnw">Total net worth: {_esc(initial['tnw_fmt'])}</span>
+        </div>
+        <div class="action-bar">
+          <button type="button" class="btn btn-primary" id="btn-refresh">Refresh quotes</button>
+          <button type="button" class="btn" id="btn-home-est">Fetch home estimate</button>
+          <button type="button" class="btn btn-ghost" id="btn-reset">Reset to sample</button>
+        </div>
       </div>
-      <p class="header-sub">
-        Sample profile: {_esc(SAMPLE_LABEL)} · Snapshot {_esc(SNAPSHOT_DATE.isoformat())} ·
-        Static sample prices as of {_esc(state['as_of'])} (no live fetch) ·
+      <p class="header-sub" id="hdr-sub">
+        Sample profile: {_esc(SAMPLE_LABEL)} &middot;
+        Liquid {_esc(initial['liquid_fmt'])} &middot;
+        Home {_esc(initial['home_value_fmt'])} &middot;
+        Snapshot {_esc(SNAPSHOT_DATE.isoformat())} &middot;
         Record-keeping view only (never executes trades).
       </p>
 
-      <section class="cards" aria-label="Key figures">
-        {''.join(cards_html)}
-      </section>
-
-      <section class="panel" aria-label="Spending radar">
-        <h2>Spending Capacity &amp; Gains Headroom</h2>
-        <p class="panel-note">
-          Computed by <code>portfolio_calc.spending_capacity()</code> as of
-          {_esc(SNAPSHOT_DATE.isoformat())}. Before-65 uses non-IRA accounts divided by
-          whole years to 65 ({_esc(turns65)}); after-65 divides IRAs by 20 years (65 to 85).
-        </p>
-        <div class="summary-lines">
-          <p>
-            <strong>Allowed spending:</strong>
-            {_esc(before65)}/yr before 65 (pool {_esc(under65)} &divide; {_esc(div_yrs)} yrs)
-            &middot; {_esc(after65_base)}/yr after 65 (IRAs {_esc(ira_txt)} &divide; 20;
-            + Social Security {_esc(ss_annual_txt)}/yr = <strong>{_esc(after65_allin)}/yr</strong>).
-          </p>
-          <p>
-            <strong>Realizable this year (within gains headroom):</strong>
-            {_esc(realizable)} (cash on hand {_esc(real_cash)} plus sales staying under the derived cap).
-          </p>
-          <p>
-            <strong>MAGI status:</strong>
-            {magi_badge} &mdash; {_esc(magi_txt)} vs {_esc(ceiling_txt)} ceiling
-            (other income {_esc(pc.fmt_usd(spending['other']))} + realized gains
-            {_esc(pc.fmt_usd(spending['realized']))}).
-          </p>
+      <section class="cards" id="cards-grid" aria-label="Key figures">
+        <div class="card">
+          <div class="card-title">Liquid total</div>
+          <div class="card-value">{_esc(initial['liquid_fmt'])}</div>
+          <div class="card-detail">home {_esc(initial['home_value_fmt'])} &middot; net worth {_esc(initial['tnw_fmt'])}</div>
+        </div>
+        <div class="card">
+          <div class="card-title">Home value</div>
+          <div class="card-value">{_esc(initial['home_value_fmt'])}</div>
+          <div class="card-detail">{_esc(bundle['home_address'])}</div>
+        </div>
+        <div class="card">
+          <div class="card-title">Gains headroom</div>
+          <div class="card-value">{_esc(initial['spending']['headroom_fmt'])}</div>
+          <div class="card-detail">of the {_esc(initial['spending']['cap_fmt'])} cap</div>
         </div>
       </section>
 
-      <div class="two-col">
-        <section class="panel" aria-label="Gains headroom breakdown">
-          <h2>Gains Headroom</h2>
-          <p class="panel-note">
-            Annual net-gains cap is derived (MAGI ceiling minus other annual income), never hardcoded.
-          </p>
-          <dl class="kv">
-            <dt>MAGI ceiling (annual)</dt>
-            <dd>{_esc(ceiling_txt)}</dd>
-            <dt>Other annual income</dt>
-            <dd>{_esc(pc.fmt_usd(spending['other']))}</dd>
-            <dt>Derived net-gains cap</dt>
-            <dd>{_esc(pc.fmt_usd(state['cap']))}</dd>
-            <dt>Realized gains ({SNAPSHOT_YEAR} YTD)</dt>
-            <dd>{_esc(pc.fmt_usd(spending['realized']))}</dd>
-            <dt>Remaining headroom</dt>
-            <dd class="{_val_class(pc.fmt_usd(spending['headroom']))}">{_esc(pc.fmt_usd(spending['headroom']))}</dd>
-          </dl>
-        </section>
-
-        <section class="panel" aria-label="Drift summary">
-          <h2>Drift vs STANDARD ({SNAPSHOT_YEAR} YTD)</h2>
-          <p class="panel-note">
-            Baseline from the first row of the bundled {SNAPSHOT_YEAR} drift log
-            ({_esc((state['drift_baseline'] or {}).get('date', '--'))}).
-          </p>
-          <dl class="kv">
-            <dt>Year-start baseline total</dt>
-            <dd>{_esc(base_total_txt)}</dd>
-            <dt>Current actual total</dt>
-            <dd>{_esc(tnw_txt)}</dd>
-            <dt>Current STANDARD total</dt>
-            <dd>{_esc(std_total_txt)}</dd>
-            <dt>Actual YTD / STANDARD YTD</dt>
-            <dd>{_esc(actual_ytd_txt)} / {_esc(std_ytd_txt)}</dd>
-            <dt>Drift (pp / $)</dt>
-            <dd class="{_val_class(drift_pp_txt)}">{_esc(drift_pp_txt)} ({_esc(drift_dollar_txt)})</dd>
-          </dl>
-        </section>
-      </div>
-
-      <section class="panel" aria-label="Drift chart">
-        <h2>Actual vs STANDARD ({SNAPSHOT_YEAR} Sample Closes)</h2>
-        <div class="chart-legend">
-          <span class="legend-item">
-            <span class="swatch-line" style="background:#4a9eff;"></span> Actual total
-          </span>
-          <span class="legend-item">
-            <span class="swatch-line" style="background:#ef5350;"></span> STANDARD benchmark (dashed)
-          </span>
-        </div>
-        <div class="chart-wrap">
-          {_render_drift_svg(state['drift_rows'])}
-        </div>
-      </section>
-
-      <section class="panel" aria-label="Allocation vs standard">
+      <section class="panel" id="sec-allocation" aria-label="Allocation vs standard">
         <h2>Allocation vs STANDARD (15 / 15 / 35 / 15 / 20)</h2>
         <p class="panel-note">
-          Positive rebalance values are underweight (room to add); parenthesized red values are overweight.
-          Display only &mdash; this app never places orders.
+          Positive rebalance values are underweight (room to add); parenthesized red values are
+          overweight. Display only &mdash; never places orders.
         </p>
         <div class="chart-legend">
-          <span class="legend-item">
-            <span class="swatch" style="background:#6b7280;"></span> Target %
-          </span>
-          <span class="legend-item">
-            <span class="swatch" style="background:#60a5fa;"></span> Actual %
-          </span>
+          <span class="legend-item"><span class="swatch" style="background:#6b7280;"></span> Target %</span>
+          <span class="legend-item"><span class="swatch" style="background:#60a5fa;"></span> Actual %</span>
         </div>
-        <div class="chart-wrap">
-          {_render_allocation_svg(computed['view3'])}
-        </div>
+        <div class="chart-wrap" id="alloc-chart"></div>
         <div class="table-wrap">
           <table>
             <thead>
@@ -613,29 +895,59 @@ def render_demo_page(state: dict[str, Any]) -> str:
                 <th class="num">Rebalance $</th>
               </tr>
             </thead>
-            <tbody>
-              {''.join(alloc_rows)}
-            </tbody>
-            <tfoot>
-              <tr>
-                <td>TOTAL</td>
-                <td class="num">{_esc(tnw_txt)}</td>
-                <td class="num">100.0%</td>
-                <td class="num">100.0%</td>
-                <td class="num">{_esc(tnw_txt)}</td>
-                <td class="num">-</td>
-                <td class="num">-</td>
-              </tr>
-            </tfoot>
+            <tbody id="alloc-tbody"></tbody>
+            <tfoot id="alloc-tfoot"></tfoot>
           </table>
         </div>
       </section>
 
-      <section class="panel" aria-label="Liquidity by bank and account">
+      <section class="panel" id="sec-drift" aria-label="Drift line graph">
+        <div class="panel-head-row">
+          <h2>Drift vs STANDARD ({SNAPSHOT_YEAR} YTD)</h2>
+          <label class="toggle-label">
+            <input type="checkbox" id="toggle-standard" checked>
+            <span>Show standard</span>
+          </label>
+        </div>
+        <p class="panel-note" id="drift-note">
+          Baseline from the first row of the bundled {SNAPSHOT_YEAR} drift log.
+          Today&rsquo;s point updates live from your edits.
+        </p>
+        <div class="chart-legend">
+          <span class="legend-item"><span class="swatch-line" style="background:#4a9eff;"></span> Actual total $</span>
+          <span class="legend-item"><span class="swatch-line" style="background:#ef5350;"></span> Standard total $ (dashed)</span>
+        </div>
+        <div class="chart-wrap" id="drift-chart"></div>
+        <dl class="kv kv-inline" id="drift-kv"></dl>
+      </section>
+
+      <div class="two-col">
+        <section class="panel" id="sec-spending" aria-label="Spending capacity">
+          <h2>Spending Capacity</h2>
+          <p class="panel-note">
+            Computed by <code>portfolio_calc.spending_capacity()</code>. Before-65 divides
+            non-IRA accounts by whole years to 65; after-65 divides IRAs by 20 years (65 to 85).
+          </p>
+          <div class="summary-lines" id="spending-body">
+            <p>Allowed spending: {_esc(initial['spending']['before65_fmt'])}/yr before 65.</p>
+          </div>
+        </section>
+
+        <section class="panel" id="sec-gains" aria-label="Gains headroom and MAGI status">
+          <h2>Gains Headroom &amp; MAGI Status</h2>
+          <p class="panel-note">
+            Annual net-gains cap is derived (MAGI ceiling minus other annual income), never hardcoded.
+          </p>
+          <dl class="kv" id="gains-kv"></dl>
+          <p class="footer-note" id="magi-line"></p>
+        </section>
+      </div>
+
+      <section class="panel" id="sec-liquidity" aria-label="Liquidity by bank and account">
         <h2>Liquidity by Bank &amp; Account</h2>
-        <p class="panel-note">
-          Grouped by true access age: Cash, Taxable, and HSA are available now; Traditional and Roth
-          IRAs unlock at 59&frac12; ({_esc(state['unlock_59_half'])}).
+        <p class="panel-note" id="liq-note">
+          Grouped by true access age: Cash, Taxable, and HSA are available now; Traditional and
+          Roth IRAs unlock at 59&frac12; ({_esc(initial['liquidity']['unlock_59_half'])}).
         </p>
         <div class="table-wrap">
           <table>
@@ -643,152 +955,217 @@ def render_demo_page(state: dict[str, Any]) -> str:
               <tr>
                 <th>Institution / Account</th>
                 <th class="num">Available now</th>
-                <th class="num">Unlocks at 59&frac12; ({_esc(state['unlock_59_half'])})</th>
+                <th class="num" id="liq-unlock-hdr">Unlocks at 59&frac12;</th>
                 <th class="num">Total</th>
               </tr>
             </thead>
-            <tbody>
-              {''.join(liq_rows)}
+            <tbody id="liq-tbody">
+              <tr class="bank-row"><td>Harbor Brokerage</td><td class="num">&mdash;</td><td class="num">&mdash;</td><td class="num">&mdash;</td></tr>
             </tbody>
-            <tfoot>
-              <tr>
-                <td>TOTAL LIQUID</td>
-                <td class="num">{_esc(tot_under_txt)}</td>
-                <td class="num">{_esc(tot_over_txt)}</td>
-                <td class="num">{_esc(tot_liq_txt)}</td>
-              </tr>
-            </tfoot>
+            <tfoot id="liq-tfoot"></tfoot>
           </table>
         </div>
-        <p class="footer-note">
-          Liquid total {_esc(liquid_txt)} + home {_esc(home_txt)} = net worth {_esc(tnw_txt)}.
-          Available-now pool covers {_esc(years_covered)} of before-65 spending.
-        </p>
+        <p class="footer-note" id="liq-foot"></p>
       </section>
+
+      <section class="panel" id="sec-holdings" aria-label="Editable holdings">
+        <div class="panel-head-row">
+          <h2>Holdings &amp; Home Value (Editable)</h2>
+          <span class="muted small-text">Changes stay in this browser session only.</span>
+        </div>
+        <p class="panel-note">
+          Edit share quantities, cash amounts, or home value to recompute every view live via
+          <code>portfolio_calc</code>. Negative or non-numeric values are rejected without losing
+          your last good numbers.
+        </p>
+
+        <div class="home-edit-row">
+          <label for="input-home-value">
+            <strong>Home value ($)</strong>
+            <span class="muted small-text">({_esc(bundle['home_address'])})</span>
+          </label>
+          <div class="home-edit-controls">
+            <input type="text" inputmode="decimal" id="input-home-value"
+                   value="{initial['home_value']:.0f}" aria-label="Sample home value in dollars">
+            <button type="button" class="btn btn-sm" id="btn-apply-home">Apply</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Ticker</th>
+                <th>Account</th>
+                <th>Type</th>
+                <th class="num">Shares / Amt ($)</th>
+                <th class="num">Price</th>
+                <th>As of</th>
+                <th class="num">Value $</th>
+                <th class="num">Action</th>
+              </tr>
+            </thead>
+            <tbody id="holdings-tbody"></tbody>
+          </table>
+        </div>
+
+        <div class="add-holding-box" aria-label="Add a sample holding">
+          <h3>Add a holding</h3>
+          <div class="add-grid">
+            <label>
+              <span>Ticker</span>
+              <input type="text" id="add-ticker" placeholder="e.g. VTI" maxlength="12" autocomplete="off">
+            </label>
+            <label>
+              <span>Shares / Amount ($)</span>
+              <input type="text" inputmode="decimal" id="add-shares" placeholder="e.g. 50" autocomplete="off">
+            </label>
+            <label>
+              <span>Account</span>
+              <select id="add-account">{acct_options}</select>
+            </label>
+            <div class="add-btn-cell">
+              <button type="button" class="btn btn-primary" id="btn-add-holding">Add</button>
+            </div>
+          </div>
+          <p class="footer-note">
+            Sample tickers with live quote support: <code>{_esc(ticker_hints)}</code>.
+          </p>
+        </div>
+      </section>
+
+      <section class="panel" id="sec-how" aria-label="How this works">
+        <h2>How This Works</h2>
+        <p>
+          <strong>Retirement Portfolio is a Muse app.</strong> This public page is its interactive
+          shop window running on synthetic sample data. To use it with your own portfolio, fork
+          and clone the repository in Muse and ask Muse to render it as your own private Space.
+        </p>
+        <a class="cta-link" href="/install">Read the 3-step Muse setup</a>
+      </section>
+
+      <script id="initial-state" type="application/json">{payload_json}</script>
     """
-    return _render_shell("Overview", "demo", body)
-
-
-def _card_html(title: str, value: str, detail: str) -> str:
-    cls = "card-value neg" if pc.is_negative_figure(value) else "card-value"
-    return (
-        '<div class="card">'
-        f'<div class="card-title">{_esc(title)}</div>'
-        f'<div class="{cls}">{_esc(value)}</div>'
-        f'<div class="card-detail">{_esc(detail)}</div>'
-        "</div>"
-    )
+    return _render_shell("Overview", "demo", body, extra_nav=extra_nav, include_js=True)
 
 
 def render_install_page() -> str:
-    """Render the plain Windows installation walkthrough page."""
+    """Render the Muse app framing / how-it-works page (no Windows steps)."""
     body = f"""
       <div class="page-header">
-        <h1>Install on Windows</h1>
+        <h1>How it works &mdash; a Muse app</h1>
       </div>
       <p class="header-sub">
-        Run the full Retirement Portfolio desktop app locally on your Windows PC.
+        Build your own private Retirement Portfolio Space in Muse from this open-source repository.
       </p>
 
-      <section class="panel" aria-label="Privacy principle">
-        <h2>Local-first &amp; private by design</h2>
-        <p>
-          Retirement Portfolio is open-source desktop software.
-          <strong>Your data never leaves your machine</strong> &mdash; there is no account,
-          no cloud database, and no telemetry. The app never executes trades and never connects
-          to a brokerage.
-        </p>
-        <ul class="pill-list">
-          <li>Open source</li>
-          <li>Local-first</li>
-          <li>Your data stays on your PC</li>
-          <li>No account required</li>
-          <li>No telemetry</li>
-        </ul>
-      </section>
-
-      <section class="panel" aria-label="Windows install steps">
-        <h2>Step-by-step walkthrough</h2>
+      <section class="panel" aria-label="Three-step setup in Muse">
+        <h2>Get your own Space &mdash; three steps</h2>
         <ol class="steps">
           <li>
-            <strong>Install Python 3.11 or newer</strong> from
-            <a href="https://www.python.org/downloads/windows/" target="_blank" rel="noopener noreferrer">python.org</a>.
-            During setup, check <em>&ldquo;Add python.exe to PATH&rdquo;</em>.
-            Confirm in Command Prompt:
-            <pre><code>python --version</code></pre>
-            <p class="panel-note" style="margin-top:6px;">
-              If an older Python prints but 3.11+ is also installed, substitute
-              <code>py -3.11</code> in the commands below.
-            </p>
+            <strong>Fork and clone</strong> the repository in Muse:
+            <a href="{_esc(REPO_URL)}" target="_blank" rel="noopener noreferrer">{_esc(REPO_URL)}</a>.
           </li>
           <li>
-            <strong>Clone the repository</strong> (or download and unzip it from GitHub):
-            <pre><code>git clone {_esc(REPO_URL)}.git
-cd portfolio-app</code></pre>
+            <strong>Ask Muse to render it as a Space</strong> for you. Muse uses the
+            same <code>portfolio_calc.py</code> computation core that powers this demo.
           </li>
           <li>
-            <strong>Install the desktop dependencies</strong>:
-            <pre><code>pip install -r requirements.txt</code></pre>
-          </li>
-          <li>
-            <strong>Launch the app</strong>:
-            <pre><code>python portfolio_app.py</code></pre>
-          </li>
-          <li>
-            <strong>Add your own data</strong>: a fresh clone starts completely empty (all
-            personal data files are gitignored). Open the <strong>Template</strong> page to
-            download the blank CSV template, fill it with your lots (or enter them directly on
-            <strong>Inputs</strong>), and upload it inside your local app. Configure your
-            settings in <strong>Settings</strong> (bottom of the sidebar) and click
-            <strong>Refresh stocks</strong> to fetch current prices directly from Yahoo Finance.
+            <strong>Answer Muse&rsquo;s questions</strong> to figure out your portfolio &mdash;
+            accounts, holdings, home value, spending, and target allocation &mdash; and ask Muse
+            to explain how the app works as a Space as you go.
           </li>
         </ol>
-      </section>
-
-      <section class="panel" aria-label="Source repository">
-        <h2>Source code &amp; documentation</h2>
-        <p>
-          View the full source code, CSV template schema, encrypted backup instructions, and
-          issue tracker on GitHub:
-        </p>
         <a class="cta-link" href="{_esc(REPO_URL)}" target="_blank" rel="noopener noreferrer">
           Open ashutoshmjain/portfolio-app on GitHub
         </a>
+      </section>
+
+      <section class="panel" aria-label="Privacy and separation">
+        <h2>Where your real data belongs</h2>
+        <p>
+          This public demo runs strictly on synthetic <strong>{_esc(SAMPLE_LABEL)}</strong> sample
+          data. Edits you make in the demo stay in your browser session and disappear when you
+          reload or reset. There is no sign-up, no account, and no database on this demo server
+          (only ordinary HTTP access logs kept by the hosting platform).
+        </p>
+        <p style="margin-top:8px;">
+          <strong>Your real portfolio belongs in your own private Space</strong> &mdash; never in
+          this repository and never on a public page. The repository is code only: no owner
+          holdings, no account data, and no API keys.
+        </p>
+        <ul class="pill-list">
+          <li>Open source</li>
+          <li>Private Muse Space for your real data</li>
+          <li>No sign-up or accounts on the demo</li>
+          <li>Never executes trades</li>
+        </ul>
+      </section>
+
+      <section class="panel" aria-label="Desktop app note">
+        <h2>Looking for the desktop app?</h2>
+        <p>
+          The original Windows desktop app is still in the repository and shares the exact same
+          <code>portfolio_calc.py</code> computation core and data model. Its setup instructions
+          are documented in the
+          <a href="{_esc(REPO_URL)}#readme" target="_blank" rel="noopener noreferrer">repository README</a>.
+        </p>
         <p class="footer-note">
-          Want to inspect the sample calculations first? Return to the
-          <a href="/">Demo Overview</a>.
+          Want to try the live calculations first? Return to the <a href="/">Overview demo</a>.
         </p>
       </section>
     """
-    return _render_shell("Install on Windows", "install", body)
+    return _render_shell("How it works", "install", body)
 
 
-def build_site(
-    sample_dir: Path = SAMPLE_DIR, static_dir: Path = STATIC_DIR
-) -> dict[str, tuple[str, bytes]]:
-    """Pre-compute and pre-render all served routes into memory at startup."""
-    state = load_sample_state(sample_dir)
-    demo_bytes = render_demo_page(state).encode("utf-8")
+# ---------------- HTTP Server ----------------
+
+
+def build_app(
+    sample_dir: Path = SAMPLE_DIR,
+    static_dir: Path = STATIC_DIR,
+    quote_fetcher: QuoteFetcher = fetch_yahoo_quote,
+) -> dict[str, Any]:
+    """Load sample bundle, static assets, and quote service once at startup."""
+    bundle = load_sample_bundle(sample_dir)
+    demo_bytes = render_demo_page(bundle).encode("utf-8")
     install_bytes = render_install_page().encode("utf-8")
     css_bytes = (static_dir / "style.css").read_bytes()
+    js_bytes = (static_dir / "app.js").read_bytes()
+    quote_service = QuoteService(
+        allowed_tickers=bundle["allowed_tickers"],
+        fetcher=quote_fetcher,
+    )
     return {
-        "/": ("text/html; charset=utf-8", demo_bytes),
-        "/demo": ("text/html; charset=utf-8", demo_bytes),
-        "/install": ("text/html; charset=utf-8", install_bytes),
-        "/static/style.css": ("text/css; charset=utf-8", css_bytes),
-        "/healthz": ("text/plain; charset=utf-8", b"ok\n"),
+        "bundle": bundle,
+        "quote_service": quote_service,
+        "static_routes": {
+            "/": ("text/html; charset=utf-8", demo_bytes),
+            "/demo": ("text/html; charset=utf-8", demo_bytes),
+            "/install": ("text/html; charset=utf-8", install_bytes),
+            "/how-it-works": ("text/html; charset=utf-8", install_bytes),
+            "/static/style.css": ("text/css; charset=utf-8", css_bytes),
+            "/static/app.js": ("application/javascript; charset=utf-8", js_bytes),
+            "/healthz": ("text/plain; charset=utf-8", b"ok\n"),
+            "/health": ("text/plain; charset=utf-8", b"ok\n"),
+        },
     }
 
 
-def make_handler(
-    routes: dict[str, tuple[str, bytes]],
-) -> type[BaseHTTPRequestHandler]:
-    """Create a request handler class backed strictly by in-memory bytes."""
-    not_found = b"Not Found\n"
-    method_not_allowed = b"Method Not Allowed\n"
+def make_handler(app: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
+    """Create a request handler backed by pre-loaded in-memory assets."""
+    static_routes: dict[str, tuple[str, bytes]] = app["static_routes"]
+    bundle: dict[str, Any] = app["bundle"]
+    quote_service: QuoteService = app["quote_service"]
 
     class DemoHandler(BaseHTTPRequestHandler):
-        server_version = "PortfolioDemo/1.0"
+        server_version = "PortfolioDemo/2.0"
+
+        def _client_ip(self) -> str:
+            xff = self.headers.get("X-Forwarded-For", "")
+            if xff:
+                return xff.split(",")[0].strip() or "unknown"
+            return self.client_address[0] if self.client_address else "unknown"
 
         def _send(
             self,
@@ -810,14 +1187,54 @@ def make_handler(
             if send_body:
                 self.wfile.write(body)
 
-        def _serve(self, send_body: bool) -> None:
+        def _send_json(
+            self,
+            status: HTTPStatus,
+            obj: Any,
+            send_body: bool = True,
+            extra_headers: dict[str, str] | None = None,
+        ) -> None:
+            data = json.dumps(obj).encode("utf-8")
+            self._send(
+                status,
+                "application/json; charset=utf-8",
+                data,
+                send_body=send_body,
+                extra_headers=extra_headers,
+            )
+
+        def _read_json_body(self) -> tuple[Any | None, str | None]:
+            raw_len = self.headers.get("Content-Length", "0")
+            try:
+                length = int(raw_len)
+            except ValueError:
+                return None, "Invalid Content-Length header."
+            if length < 0 or length > MAX_BODY_BYTES:
+                return None, f"Request body exceeds {MAX_BODY_BYTES} byte limit."
+            raw = self.rfile.read(length) if length > 0 else b"{}"
+            try:
+                return json.loads(raw.decode("utf-8")), None
+            except (UnicodeDecodeError, ValueError):
+                return None, "Request body must be valid UTF-8 JSON."
+
+        def _serve_get(self, send_body: bool) -> None:
             path = urlsplit(self.path).path
-            entry = routes.get(path)
+            if path == "/api/sample":
+                payload = compute_view_payload(
+                    bundle["lots"],
+                    bundle["prices"],
+                    bundle["home_value"],
+                    bundle,
+                    bundle["price_as_of"],
+                )
+                self._send_json(HTTPStatus.OK, payload, send_body=send_body)
+                return
+            entry = static_routes.get(path)
             if entry is None:
                 self._send(
                     HTTPStatus.NOT_FOUND,
                     "text/plain; charset=utf-8",
-                    not_found,
+                    b"Not Found\n",
                     send_body=send_body,
                 )
                 return
@@ -825,26 +1242,88 @@ def make_handler(
             self._send(HTTPStatus.OK, content_type, body, send_body=send_body)
 
         def do_GET(self) -> None:  # noqa: N802
-            self._serve(send_body=True)
+            self._serve_get(send_body=True)
 
         def do_HEAD(self) -> None:  # noqa: N802
-            self._serve(send_body=False)
+            self._serve_get(send_body=False)
 
-        def _reject_write(self) -> None:
+        def do_POST(self) -> None:  # noqa: N802
+            path = urlsplit(self.path).path
+            if path == "/api/compute":
+                payload, err = self._read_json_body()
+                if err:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": err})
+                    return
+                try:
+                    norm = validate_and_normalize_state(payload, bundle)
+                    result = compute_view_payload(
+                        norm["lots"],
+                        norm["prices"],
+                        norm["home_value"],
+                        bundle,
+                        norm["price_as_of"],
+                    )
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
+                self._send_json(HTTPStatus.OK, result)
+                return
+
+            if path == "/api/refresh-quotes":
+                payload, err = self._read_json_body()
+                if err:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": err})
+                    return
+                if not isinstance(payload, dict):
+                    payload = {}
+                raw_tickers = payload.get("tickers")
+                tickers = raw_tickers if isinstance(raw_tickers, list) else None
+                fb_prices = dict(bundle["prices"])
+                if isinstance(payload.get("prices"), dict):
+                    for k, v in payload["prices"].items():
+                        tk = str(k).upper()
+                        if isinstance(v, (int, float)) and math.isfinite(v) and v > 0:
+                            fb_prices[tk] = float(v)
+                fb_as_of = dict(bundle["price_as_of"])
+                if isinstance(payload.get("price_as_of"), dict):
+                    for k, v in payload["price_as_of"].items():
+                        if isinstance(v, str):
+                            fb_as_of[str(k).upper()] = v[:40]
+                status, res = quote_service.refresh(
+                    tickers, fb_prices, fb_as_of, self._client_ip()
+                )
+                extra = (
+                    {"Retry-After": str(res["retry_after"])}
+                    if status == HTTPStatus.TOO_MANY_REQUESTS
+                    else None
+                )
+                self._send_json(status, res, extra_headers=extra)
+                return
+
+            if path == "/api/home-estimate":
+                self._send_json(HTTPStatus.OK, home_estimate_response(bundle))
+                return
+
             self._send(
                 HTTPStatus.METHOD_NOT_ALLOWED,
                 "text/plain; charset=utf-8",
-                method_not_allowed,
+                b"Method Not Allowed\n",
                 extra_headers={"Allow": "GET, HEAD"},
             )
 
-        do_POST = _reject_write  # noqa: N815
-        do_PUT = _reject_write  # noqa: N815
-        do_PATCH = _reject_write  # noqa: N815
-        do_DELETE = _reject_write  # noqa: N815
+        def _reject_other(self) -> None:
+            self._send(
+                HTTPStatus.METHOD_NOT_ALLOWED,
+                "text/plain; charset=utf-8",
+                b"Method Not Allowed\n",
+                extra_headers={"Allow": "GET, HEAD, POST"},
+            )
+
+        do_PUT = _reject_other  # noqa: N815
+        do_PATCH = _reject_other  # noqa: N815
+        do_DELETE = _reject_other  # noqa: N815
 
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-            # Keep default stderr request logging concise and safe.
             super().log_message(format, *args)
 
     return DemoHandler
@@ -853,18 +1332,19 @@ def make_handler(
 def create_server(
     host: str = "0.0.0.0",
     port: int | None = None,
-    routes: dict[str, tuple[str, bytes]] | None = None,
+    quote_fetcher: QuoteFetcher = fetch_yahoo_quote,
+    app: dict[str, Any] | None = None,
 ) -> ThreadingHTTPServer:
-    """Build a configured ``ThreadingHTTPServer`` (no disk I/O per request)."""
+    """Build a configured ``ThreadingHTTPServer`` (stateless, no disk writes)."""
     listen_port = get_port() if port is None else port
-    table = build_site() if routes is None else routes
-    return ThreadingHTTPServer((host, listen_port), make_handler(table))
+    state_app = build_app(quote_fetcher=quote_fetcher) if app is None else app
+    return ThreadingHTTPServer((host, listen_port), make_handler(state_app))
 
 
 def run() -> None:
     port = get_port()
     server = create_server(host="0.0.0.0", port=port)
-    print(f"Portfolio web demo listening on http://0.0.0.0:{port}", flush=True)
+    print(f"Portfolio web demo v2 listening on http://0.0.0.0:{port}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
