@@ -1171,7 +1171,7 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
 
 
 MUSE_PASTE_PROMPT = (
-    f"Clone {REPO_URL} and render it as my private Retirement Portfolio Space, "
+    f"Clone {REPO_URL}, read FOR-MUSE.md, and render it as my private Retirement Portfolio Space, "
     f"matching the layout of {DEMO_URL}.\n\n"
     "Walk me through portfolio setup options:\n"
     "a) automated through Plaid accounts, or\n"

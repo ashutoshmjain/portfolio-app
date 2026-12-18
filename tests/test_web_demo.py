@@ -390,6 +390,8 @@ class TestPagesPortAndFence(unittest.TestCase):
             self.assertIn("/static/app.js", body)
             self.assertIn(web_main.REPO_URL, body)
             self.assertIn(web_main.DEMO_URL, body)
+            self.assertIn("read FOR-MUSE.md", body)
+            self.assertNotIn("portfolio-app and render it", body)
             self.assertIn("Plaid accounts", body)
             self.assertIn("screenshots of holdings", body)
             self.assertIn("without account numbers", body)
