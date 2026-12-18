@@ -131,15 +131,35 @@
     }));
   }
 
+  const MOBILE_MQ = window.matchMedia
+    ? window.matchMedia("(max-width: 700px)")
+    : null;
+
+  function isMobileView() {
+    return Boolean(MOBILE_MQ && MOBILE_MQ.matches);
+  }
+
+  const COMPACT_BUCKETS = {
+    "BTC & related": "BTC",
+    "Gold & silver": "Gold",
+    Equities: "Eq.",
+    "Cash & cash-like": "Cash",
+    "Real Estate (home)": "Home",
+    "Real Estate (home, Zillow)": "Home",
+  };
+
   function renderAllocationSvg(view3) {
-    const width = 680;
-    const height = 235;
-    const padL = 46;
-    const padR = 16;
-    const padT = 16;
-    const padB = 46;
+    const mobile = isMobileView();
+    const width = mobile ? 330 : 680;
+    const height = mobile ? 215 : 235;
+    const padL = mobile ? 36 : 46;
+    const padR = mobile ? 8 : 16;
+    const padT = mobile ? 14 : 16;
+    const padB = mobile ? 44 : 46;
     const plotW = width - padL - padR;
     const plotH = height - padT - padB;
+    const axisFont = 11;
+    const subFont = 10;
 
     const maxPct = view3.reduce(
       (acc, r) => Math.max(acc, r.target_pct || 0, r.actual_pct || 0),
@@ -152,22 +172,23 @@
       `<rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="#242424" rx="4"/>`,
     ];
 
-    for (let i = 0; i <= 5; i++) {
-      const frac = i / 5;
+    const ySteps = mobile ? 4 : 5;
+    for (let i = 0; i <= ySteps; i++) {
+      const frac = i / ySteps;
       const val = yMax * frac;
       const y = padT + plotH - frac * plotH;
       parts.push(
         `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${padL + plotW}" y2="${y.toFixed(1)}" stroke="#3a3a3a" stroke-width="1"/>`
       );
       parts.push(
-        `<text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#a6a6a6" font-size="11">${(val * 100).toFixed(0)}%</text>`
+        `<text x="${padL - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#a6a6a6" font-size="${axisFont}">${(val * 100).toFixed(0)}%</text>`
       );
     }
 
     const n = Math.max(view3.length, 1);
     const groupW = plotW / n;
-    const barW = Math.min(34, groupW * 0.3);
-    const gap = 6;
+    const barW = mobile ? Math.min(20, groupW * 0.34) : Math.min(34, groupW * 0.3);
+    const gap = mobile ? 4 : 6;
 
     view3.forEach((row, idx) => {
       const cx = padL + (idx + 0.5) * groupW;
@@ -186,12 +207,17 @@
         `<rect x="${aX.toFixed(1)}" y="${aY.toFixed(1)}" width="${barW.toFixed(1)}" height="${aH.toFixed(1)}" fill="#60a5fa" rx="2">` +
           `<title>${esc(row.bucket)} actual: ${esc(row.actual_pct_fmt)}</title></rect>`
       );
-      const label = SHORT_BUCKETS[row.bucket] || row.bucket;
+      const label = mobile
+        ? COMPACT_BUCKETS[row.bucket] || row.bucket
+        : SHORT_BUCKETS[row.bucket] || row.bucket;
       parts.push(
-        `<text x="${cx.toFixed(1)}" y="${padT + plotH + 17}" text-anchor="middle" fill="#ededed" font-size="11">${esc(label)}</text>`
+        `<text x="${cx.toFixed(1)}" y="${padT + plotH + 17}" text-anchor="middle" fill="#ededed" font-size="${axisFont}">${esc(label)}</text>`
       );
+      const subText = mobile
+        ? `${Math.round((row.actual_pct || 0) * 100)}%`
+        : `${row.actual_pct_fmt} vs ${row.target_pct_fmt}`;
       parts.push(
-        `<text x="${cx.toFixed(1)}" y="${padT + plotH + 32}" text-anchor="middle" fill="#a6a6a6" font-size="10">${esc(row.actual_pct_fmt)} vs ${esc(row.target_pct_fmt)}</text>`
+        `<text x="${cx.toFixed(1)}" y="${padT + plotH + 32}" text-anchor="middle" fill="#a6a6a6" font-size="${subFont}">${esc(subText)}</text>`
       );
     });
 
@@ -205,18 +231,28 @@
     return `$${Math.round(v)}`;
   }
 
+  function formatShortMonth(iso) {
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const parts = String(iso || "").split("-");
+    const m = Number(parts[1]);
+    if (m >= 1 && m <= 12) return months[m - 1];
+    return String(iso || "").slice(0, 7);
+  }
+
   function renderDriftSvg(series) {
     if (!series || series.length < 2) {
       return '<p class="muted">No drift data yet.</p>';
     }
-    const width = 680;
-    const height = 220;
-    const padL = 66;
-    const padR = 18;
-    const padT = 16;
-    const padB = 34;
+    const mobile = isMobileView();
+    const width = mobile ? 330 : 680;
+    const height = mobile ? 205 : 220;
+    const padL = mobile ? 56 : 66;
+    const padR = mobile ? 14 : 18;
+    const padT = mobile ? 14 : 16;
+    const padB = mobile ? 32 : 34;
     const plotW = width - padL - padR;
     const plotH = height - padT - padB;
+    const axisFont = 11;
 
     const vals = [];
     series.forEach((r) => {
@@ -245,15 +281,16 @@
       `<rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="#242424" rx="4"/>`,
     ];
 
-    for (let i = 0; i <= 4; i++) {
-      const frac = i / 4;
+    const ySteps = mobile ? 3 : 4;
+    for (let i = 0; i <= ySteps; i++) {
+      const frac = i / ySteps;
       const val = yMin + ySpan * frac;
       const y = padT + plotH - frac * plotH;
       parts.push(
         `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${padL + plotW}" y2="${y.toFixed(1)}" stroke="#3a3a3a" stroke-width="1"/>`
       );
       parts.push(
-        `<text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#a6a6a6" font-size="11">${esc(formatAxisDollars(val))}</text>`
+        `<text x="${padL - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#a6a6a6" font-size="${axisFont}">${esc(formatAxisDollars(val))}</text>`
       );
     }
 
@@ -272,15 +309,28 @@
         `<title>Live total (${esc(series[lastIdx].date)}): $${Math.round(series[lastIdx].actual_total).toLocaleString()}</title></circle>`
     );
 
-    const step = Math.max(1, Math.floor(series.length / 6));
-    series.forEach((r, i) => {
-      if (i % step === 0 || i === lastIdx) {
-        const label = r.live ? "Live" : String(r.date || "").slice(0, 7);
+    if (mobile) {
+      const midIdx = Math.floor(lastIdx / 2);
+      const tickIndices = [...new Set([0, midIdx, lastIdx])];
+      tickIndices.forEach((i) => {
+        const r = series[i];
+        const label = r.live ? "Live" : formatShortMonth(r.date);
+        const anchor = i === 0 ? "start" : i === lastIdx ? "end" : "middle";
         parts.push(
-          `<text x="${ptX(i).toFixed(1)}" y="${padT + plotH + 18}" text-anchor="middle" fill="#a6a6a6" font-size="11">${esc(label)}</text>`
+          `<text x="${ptX(i).toFixed(1)}" y="${padT + plotH + 18}" text-anchor="${anchor}" fill="#a6a6a6" font-size="${axisFont}">${esc(label)}</text>`
         );
-      }
-    });
+      });
+    } else {
+      const step = Math.max(1, Math.floor(series.length / 6));
+      series.forEach((r, i) => {
+        if (i % step === 0 || i === lastIdx) {
+          const label = r.live ? "Live" : String(r.date || "").slice(0, 7);
+          parts.push(
+            `<text x="${ptX(i).toFixed(1)}" y="${padT + plotH + 18}" text-anchor="middle" fill="#a6a6a6" font-size="${axisFont}">${esc(label)}</text>`
+          );
+        }
+      });
+    }
 
     parts.push("</svg>");
     return parts.join("");
@@ -481,14 +531,14 @@
             : `<button type="button" class="btn btn-sm btn-danger btn-del-lot" data-index="${lot.index}">Delete</button>`;
           return (
             `<tr class="${closed ? "closed-row" : ""}">` +
-            `<td><strong>${esc(lot.asset)}</strong></td>` +
-            `<td>${esc(lot.account)}</td>` +
-            `<td class="muted">${esc(lot.account_type)}</td>` +
-            `<td class="num">${qtyCell}</td>` +
-            `<td class="num">${esc(lot.price_fmt)}</td>` +
-            `<td class="muted small-text">${esc(lot.price_as_of)}</td>` +
-            `<td class="num">${esc(lot.value_fmt)}</td>` +
-            `<td class="num">${delBtn}</td>` +
+            `<td class="cell-asset" data-label="Ticker"><strong>${esc(lot.asset)}</strong></td>` +
+            `<td class="cell-account" data-label="Account">${esc(lot.account)}</td>` +
+            `<td class="cell-type muted" data-label="Type">${esc(lot.account_type)}</td>` +
+            `<td class="cell-qty num" data-label="Shares / Amt ($)">${qtyCell}</td>` +
+            `<td class="cell-price num" data-label="Price">${esc(lot.price_fmt)}</td>` +
+            `<td class="cell-asof muted small-text" data-label="As of">${esc(lot.price_as_of)}</td>` +
+            `<td class="cell-value num" data-label="Value $">${esc(lot.value_fmt)}</td>` +
+            `<td class="cell-action num" data-label="Action">${delBtn}</td>` +
             `</tr>`
           );
         })
@@ -798,6 +848,7 @@
   const completedQuests = new Set();
 
   function loadQuestState() {
+    let savedHidden = null;
     try {
       const raw = window.sessionStorage.getItem(STORE_QUESTS);
       if (raw) {
@@ -808,11 +859,13 @@
           });
         }
       }
-      const hidden = window.sessionStorage.getItem(STORE_HIDDEN) === "1";
-      setGuideVisible(!hidden, false);
+      savedHidden = window.sessionStorage.getItem(STORE_HIDDEN);
     } catch {
       // sessionStorage may be unavailable in restricted contexts; stay in-memory.
     }
+    const defaultHidden = isMobileView();
+    const hidden = savedHidden === null ? defaultHidden : savedHidden === "1";
+    setGuideVisible(!hidden, false);
   }
 
   function saveQuestState() {
@@ -832,6 +885,7 @@
     if (!panel || !reopen) return;
     panel.classList.toggle("hidden", !visible);
     reopen.classList.toggle("hidden", visible);
+    reopen.setAttribute("aria-expanded", visible ? "true" : "false");
     if (persist) {
       try {
         window.sessionStorage.setItem(STORE_HIDDEN, visible ? "0" : "1");
@@ -852,6 +906,10 @@
     });
     const prog = document.getElementById("guide-progress");
     if (prog) prog.textContent = `${completedQuests.size} / ${QUEST_IDS.length} done`;
+    const reopen = document.getElementById("btn-reopen-guide");
+    if (reopen) {
+      reopen.textContent = `Live guide (${completedQuests.size} / ${QUEST_IDS.length})`;
+    }
     const finalBox = document.getElementById("quest-final");
     if (finalBox) {
       finalBox.classList.toggle("ready", completedQuests.size === QUEST_IDS.length);
@@ -904,6 +962,15 @@
   if (window.matchMedia && window.matchMedia("(max-width: 700px)").matches) {
     document.querySelectorAll("details.guide-note").forEach((el) => {
       el.removeAttribute("open");
+    });
+  }
+
+  if (MOBILE_MQ && typeof MOBILE_MQ.addEventListener === "function") {
+    MOBILE_MQ.addEventListener("change", () => {
+      const allocChart = document.getElementById("alloc-chart");
+      if (allocChart) allocChart.innerHTML = renderAllocationSvg(currentData.view3 || []);
+      const driftChart = document.getElementById("drift-chart");
+      if (driftChart) driftChart.innerHTML = renderDriftSvg(currentData.drift_series || []);
     });
   }
 

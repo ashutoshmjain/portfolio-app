@@ -529,5 +529,46 @@ class TestV3GuideAndFixes(unittest.TestCase):
             _stop_test_server(server, thread)
 
 
+class TestV5MobileAndCanonicalUrl(unittest.TestCase):
+    def test_demo_url_is_canonical_cloud_run_custom_domain(self):
+        self.assertEqual(web_main.DEMO_URL, "https://retirement-portfolio.cloud.run/")
+        self.assertIn("retirement-portfolio.cloud.run", web_main.MUSE_PASTE_PROMPT)
+        self.assertNotIn("portfolio-demo-91672859639.us-east1.run.app", web_main.MUSE_PASTE_PROMPT)
+
+    def test_mobile_css_rules_scoped_to_700px(self):
+        css = (REPO_ROOT / "web_demo" / "static" / "style.css").read_text(encoding="utf-8")
+        self.assertIn("@media (max-width: 700px)", css)
+        # Sticky first column for Allocation & Liquidity
+        self.assertIn("position: sticky;", css)
+        self.assertIn("#sec-allocation table th:first-child", css)
+        self.assertIn("#sec-liquidity table th:first-child", css)
+        # Holdings card reflow
+        self.assertIn("#sec-holdings tbody td::before", css)
+        # Tap targets >= 44px and iOS anti-zoom 16px inputs
+        self.assertIn("min-height: 44px;", css)
+        self.assertIn("font-size: 16px;", css)
+        # /install wrapping & stacking
+        self.assertIn(".cmd-pre {", css)
+        self.assertIn("white-space: pre-wrap;", css)
+        self.assertIn(".paste-actions {", css)
+
+    def test_live_guide_toggle_and_no_stale_run_app_url(self):
+        server, port, thread = _start_test_server()
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            for path in ("/", "/install"):
+                conn.request("GET", path)
+                body = conn.getresponse().read().decode("utf-8")
+                self.assertIn("https://retirement-portfolio.cloud.run/", body)
+                self.assertNotIn("portfolio-demo-91672859639.us-east1.run.app", body)
+                if path == "/":
+                    self.assertIn('id="btn-reopen-guide"', body)
+                    self.assertIn('aria-controls="guide-panel"', body)
+                    self.assertIn("Live guide", body)
+            conn.close()
+        finally:
+            _stop_test_server(server, thread)
+
+
 if __name__ == "__main__":
     unittest.main()

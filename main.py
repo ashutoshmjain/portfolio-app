@@ -34,7 +34,7 @@ SAMPLE_DIR = BASE_DIR / "web_demo" / "sample_data"
 STATIC_DIR = BASE_DIR / "web_demo" / "static"
 
 REPO_URL = "https://github.com/ashutoshmjain/portfolio-app"
-DEMO_URL = "https://portfolio-demo-91672859639.us-east1.run.app/"
+DEMO_URL = "https://retirement-portfolio.cloud.run/"
 BUCKET_DISPLAY = {"Real Estate (home, Zillow)": "Real Estate (home)"}
 DEFAULT_PORT = 8080
 SNAPSHOT_DATE = datetime.date(2026, 12, 17)
@@ -849,8 +849,9 @@ def _render_guide_panel() -> str:
           <a class="btn btn-primary btn-sm quest-final-cta" href="/install#paste-prompt">Open Meta Muse paste prompt</a>
         </div>
       </section>
-      <button type="button" class="btn btn-sm btn-reopen-guide hidden" id="btn-reopen-guide">
-        Reopen live guide
+      <button type="button" class="btn btn-sm btn-reopen-guide hidden" id="btn-reopen-guide"
+              aria-expanded="false" aria-controls="guide-panel">
+        Live guide (0 / 7)
       </button>
     """
 
