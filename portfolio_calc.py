@@ -1335,37 +1335,113 @@ def upload_result_text(total, updated, inserted, source, collapses=None):
     return full, short
 
 
+DRIFT_GAP_DAYS = 45
+
+
+def _gap_month_label(base_date_str, first_close_str, target_year):
+    """Derive a plain-language 'no closes logged Mon–Mon' label from dates."""
+    bday = datetime.date.fromisoformat(base_date_str)
+    fday = datetime.date.fromisoformat(first_close_str)
+    # If baseline is Dec Y-1, the unlogged period in year Y starts in Jan.
+    start_day = (
+        datetime.date(target_year, 1, 1)
+        if bday.year < target_year
+        else bday
+    )
+    s_mon = start_day.strftime("%b")
+    e_mon = fday.strftime("%b")
+    if s_mon == e_mon:
+        return "no closes logged in %s" % s_mon
+    return "no closes logged %s–%s" % (s_mon, e_mon)
+
+
 def drift_chart_series(log_rows, year=None, today_standard_total=None,
-                       today_date=None):
+                       today_date=None, today_actual_total=None):
     """Shape Actual vs Standard series for the drift chart (pure, testable
     without matplotlib).
 
     Chart honesty:
-    - Actual plots every logged close in date order.
+    - Actual polyline plots logged closes only (plus optional live today point).
+      Solid interpolation across an unlogged gap (>45 days between baseline and
+      first subsequent close) is banned: when a gap exists, the baseline is
+      emitted separately as `baseline_point` (rendered as a dot) and excluded
+      from the solid `actual` polyline, with `gap` carrying the derived-month
+      note (e.g. 'no closes logged Jan–Oct').
+    - Full-year logs with closes from January have no gap: continuous actual
+      line from the baseline forward, `gap` is None.
     - When a valid calendar-year baseline exists (Dec Y-1 or Jan 1..7 Y):
-      Standard is ONE segment from the baseline point
+      Standard is ONE dashed segment from the baseline dot
       (baseline["date"], baseline["actual_total"]) directly to the end point
       (today_date or last logged date, today_standard_total or last logged
-      standard_total) — no flat Jan-Oct segment, no stale logged standard
-      totals.
-    - When no valid baseline exists, Standard is empty (no fictional standard
-      line).
+      standard_total).
+    - When no valid baseline exists (drift unknown): actual closes only,
+      `baseline_point` is None, `standard` is empty, `gap` is None.
     Returns None when log_rows is empty."""
     if not log_rows:
         return None
     ordered = sorted(log_rows, key=lambda r: str(r["date"]))
-    actual_dates = [r["date"] for r in ordered]
-    actual = [r["actual_total"] for r in ordered]
     target_year = year if year is not None else int(str(ordered[-1]["date"])[:4])
     base = year_baseline(ordered, target_year)
+
+    # Optionally append live today's actual close if later than last logged close.
+    closes = [
+        {"date": str(r["date"]), "actual_total": float(r["actual_total"]),
+         "standard_total": float(r["standard_total"])}
+        for r in ordered
+    ]
+    if today_actual_total is not None and today_date:
+        td_str = str(today_date)
+        if closes[-1]["date"] == td_str:
+            closes[-1]["actual_total"] = float(today_actual_total)
+        elif td_str > closes[-1]["date"]:
+            closes.append({
+                "date": td_str,
+                "actual_total": float(today_actual_total),
+                "standard_total": (
+                    float(today_standard_total)
+                    if today_standard_total is not None
+                    else closes[-1]["standard_total"]
+                ),
+            })
+
+    baseline_point = None
+    gap = None
     std_dates = []
     standard = []
+
     if base is not None:
         base_date = str(base["date"])
-        base_total = base["actual_total"]
-        after_base = [r for r in ordered if str(r["date"]) >= base_date]
+        base_total = float(base["actual_total"])
+        baseline_point = {"date": base_date, "value": base_total}
+        after_strict = [r for r in closes if r["date"] > base_date]
+        if after_strict:
+            first_close = after_strict[0]["date"]
+            gap_days = (
+                datetime.date.fromisoformat(first_close)
+                - datetime.date.fromisoformat(base_date)
+            ).days
+            if gap_days > DRIFT_GAP_DAYS:
+                # Gap detected: baseline stays a dot only; actual polyline starts
+                # at the first logged close after the gap (no invented slope).
+                actual_dates = [r["date"] for r in after_strict]
+                actual = [r["actual_total"] for r in after_strict]
+                gap = {
+                    "start_date": base_date,
+                    "end_date": first_close,
+                    "days": gap_days,
+                    "note": _gap_month_label(base_date, first_close, target_year),
+                }
+            else:
+                actual_dates = [r["date"] for r in closes]
+                actual = [r["actual_total"] for r in closes]
+        else:
+            # Only the baseline row exists (no subsequent logged closes yet).
+            actual_dates = []
+            actual = []
+
+        after_base = [r for r in closes if r["date"] >= base_date]
         if today_standard_total is not None:
-            end_date = str(today_date or ordered[-1]["date"])
+            end_date = str(today_date or closes[-1]["date"])
             if end_date < base_date:
                 end_date = base_date
             std_dates = [base_date]
@@ -1375,14 +1451,21 @@ def drift_chart_series(log_rows, year=None, today_standard_total=None,
                 standard.append(float(today_standard_total))
         elif len(after_base) >= 2:
             end_row = after_base[-1]
-            std_dates = [base_date, str(end_row["date"])]
+            std_dates = [base_date, end_row["date"]]
             standard = [base_total, end_row["standard_total"]]
         elif len(after_base) == 1:
             std_dates = [base_date]
             standard = [base_total]
+    else:
+        # Drift unknown: logged closes only, no baseline dot, no standard line.
+        actual_dates = [r["date"] for r in closes]
+        actual = [r["actual_total"] for r in closes]
+
     return {
         "actual_dates": actual_dates,
         "actual": actual,
+        "baseline_point": baseline_point,
+        "gap": gap,
         "standard_dates": std_dates,
         "standard": standard,
         "baseline": base,
@@ -1391,7 +1474,8 @@ def drift_chart_series(log_rows, year=None, today_standard_total=None,
 
 def make_drift_chart(fig, log_rows, light=False, panel_bg=None,
                      text_color=None, year=None,
-                     today_standard_total=None, today_date=None):
+                     today_standard_total=None, today_date=None,
+                     today_actual_total=None):
     """Actual vs Standard daily close — Y axis EXACTLY 2M-5M, ticks every 100K.
 
     This is the chart the user left Google Sheets for: the old 0-5M axis
@@ -1408,19 +1492,35 @@ def make_drift_chart(fig, log_rows, light=False, panel_bg=None,
         log_rows, year=year,
         today_standard_total=today_standard_total,
         today_date=today_date,
+        today_actual_total=today_actual_total,
     )
     if series is None:
         return None
     import matplotlib.dates as mdates
-    actual_dates = [datetime.date.fromisoformat(d) for d in series["actual_dates"]]
     ax = fig.add_subplot(111)
-    ax.plot(actual_dates, series["actual"], label="Actual total $",
-            color="#4285F4", linewidth=2)
+    if series["actual_dates"]:
+        actual_dates = [datetime.date.fromisoformat(d)
+                        for d in series["actual_dates"]]
+        if len(actual_dates) == 1:
+            ax.plot(actual_dates, series["actual"], label="Actual total $",
+                    color="#4285F4", marker="o", markersize=5, linestyle="none")
+        else:
+            ax.plot(actual_dates, series["actual"], label="Actual total $",
+                    color="#4285F4", linewidth=2)
+    bp = series.get("baseline_point")
+    if bp is not None:
+        ax.plot([datetime.date.fromisoformat(bp["date"])], [bp["value"]],
+                label="Baseline (%s)" % bp["date"], color="#4285F4",
+                marker="o", markersize=6, linestyle="none")
     if series["standard_dates"]:
         std_dates = [datetime.date.fromisoformat(d)
                      for d in series["standard_dates"]]
         ax.plot(std_dates, series["standard"], label="Standard total $",
-                color="#EA4335", linewidth=2)
+                color="#EA4335", linewidth=2, linestyle="--")
+    gap = series.get("gap")
+    if gap is not None:
+        ax.text(0.5, 0.94, gap["note"], transform=ax.transAxes,
+                ha="center", va="top", fontsize=9, alpha=0.8)
     ax.set_ylim(2000000, 5000000)
     # The $100K steps stay on the axis as minor gridlines; labels every
     # $500K — 31 labels crowded the plot edge and stole a third of the

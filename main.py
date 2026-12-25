@@ -485,6 +485,13 @@ def compute_view_payload(
             "drift_dollar_fmt": pc.fmt_usd(drift["drift_dollar"]),
         },
         "drift_series": series,
+        "drift_chart": pc.drift_chart_series(
+            bundle["drift_rows"],
+            year=SNAPSHOT_YEAR,
+            today_standard_total=drift.get("standard_total"),
+            today_date=live_date,
+            today_actual_total=computed["tnw"],
+        ),
         "spending": {
             **spending,
             "ss_annual": ss_annual,

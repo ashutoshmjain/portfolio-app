@@ -288,8 +288,11 @@
     return String(iso || "").slice(0, 7);
   }
 
-  function renderDriftSvg(series) {
-    if (!series || series.length < 2) {
+  function renderDriftSvg(series, chart) {
+    const useChart = chart && (
+      (chart.actual_dates && chart.actual_dates.length) || chart.baseline_point
+    );
+    if (!useChart && (!series || series.length < 2)) {
       return '<p class="muted">No drift data yet.</p>';
     }
     const mobile = isMobileView();
@@ -303,11 +306,26 @@
     const plotH = height - padT - padB;
     const axisFont = 11;
 
-    const vals = [];
-    series.forEach((r) => {
-      if (Number.isFinite(r.actual_total)) vals.push(r.actual_total);
-      if (showStandard && Number.isFinite(r.standard_total)) vals.push(r.standard_total);
-    });
+    const actDates = useChart ? (chart.actual_dates || []) : series.map((r) => r.date);
+    const actVals = useChart ? (chart.actual || []) : series.map((r) => r.actual_total);
+    const stdDates = useChart ? (chart.standard_dates || []) : series.map((r) => r.date);
+    const stdVals = useChart ? (chart.standard || []) : series.map((r) => r.standard_total);
+    const bp = useChart ? chart.baseline_point : null;
+    const gap = useChart ? chart.gap : null;
+
+    const allDates = actDates.slice();
+    const vals = actVals.filter((v) => Number.isFinite(v));
+    if (bp) {
+      allDates.push(bp.date);
+      if (Number.isFinite(bp.value)) vals.push(bp.value);
+    }
+    if (showStandard && stdDates.length) {
+      stdDates.forEach((d) => allDates.push(d));
+      stdVals.forEach((v) => { if (Number.isFinite(v)) vals.push(v); });
+    }
+    const times = allDates.map((s) => Date.parse(`${s}T00:00:00Z`));
+    const minT = Math.min(...times);
+    const maxT = Math.max(...times) === minT ? minT + 86400000 : Math.max(...times);
     const lo = Math.min(...vals);
     const hi = Math.max(...vals);
     const span = Math.max(hi - lo, 25000);
@@ -315,14 +333,14 @@
     const yMax = hi + span * 0.15;
     const ySpan = Math.max(yMax - yMin, 1);
 
-    const ptX = (i) => padL + (i / (series.length - 1)) * plotW;
+    const ptXDate = (d) => padL + ((Date.parse(`${d}T00:00:00Z`) - minT) / (maxT - minT)) * plotW;
     const ptY = (v) => padT + plotH - ((v - yMin) / ySpan) * plotH;
 
-    const actualPts = series
-      .map((r, i) => `${ptX(i).toFixed(1)},${ptY(r.actual_total).toFixed(1)}`)
+    const actualPts = actDates
+      .map((d, i) => `${ptXDate(d).toFixed(1)},${ptY(actVals[i]).toFixed(1)}`)
       .join(" ");
-    const stdPts = series
-      .map((r, i) => `${ptX(i).toFixed(1)},${ptY(r.standard_total).toFixed(1)}`)
+    const stdPts = stdDates
+      .map((d, i) => `${ptXDate(d).toFixed(1)},${ptY(stdVals[i]).toFixed(1)}`)
       .join(" ");
 
     const parts = [
@@ -343,39 +361,57 @@
       );
     }
 
-    if (showStandard) {
+    if (showStandard && stdDates.length >= 2) {
       parts.push(
         `<polyline fill="none" stroke="var(--series-standard)" stroke-width="2" stroke-dasharray="5,4" points="${stdPts}"/>`
       );
     }
-    parts.push(
-      `<polyline fill="none" stroke="var(--series-actual)" stroke-width="2.5" points="${actualPts}"/>`
-    );
+    if (actDates.length >= 2) {
+      parts.push(
+        `<polyline fill="none" stroke="var(--series-actual)" stroke-width="2.5" points="${actualPts}"/>`
+      );
+    }
+    if (bp) {
+      parts.push(
+        `<circle class="baseline-dot" cx="${ptXDate(bp.date).toFixed(1)}" cy="${ptY(bp.value).toFixed(1)}" r="4.5" fill="var(--series-actual)" stroke="var(--text-muted)" stroke-width="1.2">` +
+          `<title>Baseline (${esc(bp.date)}): $${Math.round(bp.value).toLocaleString()}</title></circle>`
+      );
+    }
+    if (gap && gap.note) {
+      const midX = (ptXDate(gap.start_date) + ptXDate(gap.end_date)) / 2;
+      parts.push(
+        `<text class="gap-note" x="${midX.toFixed(1)}" y="${padT + 14}" text-anchor="middle" fill="var(--text-muted)" font-size="${axisFont}">${esc(gap.note)}</text>`
+      );
+    }
 
-    const lastIdx = series.length - 1;
-    parts.push(
-      `<circle cx="${ptX(lastIdx).toFixed(1)}" cy="${ptY(series[lastIdx].actual_total).toFixed(1)}" r="4" fill="var(--series-actual)">` +
-        `<title>Live total (${esc(series[lastIdx].date)}): $${Math.round(series[lastIdx].actual_total).toLocaleString()}</title></circle>`
-    );
+    if (actDates.length) {
+      const lastIdx = actDates.length - 1;
+      parts.push(
+        `<circle cx="${ptXDate(actDates[lastIdx]).toFixed(1)}" cy="${ptY(actVals[lastIdx]).toFixed(1)}" r="4" fill="var(--series-actual)">` +
+          `<title>Live total (${esc(actDates[lastIdx])}): $${Math.round(actVals[lastIdx]).toLocaleString()}</title></circle>`
+      );
+    }
 
+    const sortedDates = [...new Set(allDates)].sort();
+    const lastDIdx = sortedDates.length - 1;
     if (mobile) {
-      const midIdx = Math.floor(lastIdx / 2);
-      const tickIndices = [...new Set([0, midIdx, lastIdx])];
+      const midIdx = Math.floor(lastDIdx / 2);
+      const tickIndices = [...new Set([0, midIdx, lastDIdx])];
       tickIndices.forEach((i) => {
-        const r = series[i];
-        const label = r.live ? "Live" : formatShortMonth(r.date);
-        const anchor = i === 0 ? "start" : i === lastIdx ? "end" : "middle";
+        const d = sortedDates[i];
+        const label = i === lastDIdx ? "Live" : formatShortMonth(d);
+        const anchor = i === 0 ? "start" : i === lastDIdx ? "end" : "middle";
         parts.push(
-          `<text x="${ptX(i).toFixed(1)}" y="${padT + plotH + 18}" text-anchor="${anchor}" fill="var(--text-muted)" font-size="${axisFont}">${esc(label)}</text>`
+          `<text x="${ptXDate(d).toFixed(1)}" y="${padT + plotH + 18}" text-anchor="${anchor}" fill="var(--text-muted)" font-size="${axisFont}">${esc(label)}</text>`
         );
       });
     } else {
-      const step = Math.max(1, Math.floor(series.length / 6));
-      series.forEach((r, i) => {
-        if (i % step === 0 || i === lastIdx) {
-          const label = r.live ? "Live" : String(r.date || "").slice(0, 7);
+      const step = Math.max(1, Math.floor(sortedDates.length / 6));
+      sortedDates.forEach((d, i) => {
+        if (i % step === 0 || i === lastDIdx) {
+          const label = i === lastDIdx ? "Live" : String(d || "").slice(0, 7);
           parts.push(
-            `<text x="${ptX(i).toFixed(1)}" y="${padT + plotH + 18}" text-anchor="middle" fill="var(--text-muted)" font-size="${axisFont}">${esc(label)}</text>`
+            `<text x="${ptXDate(d).toFixed(1)}" y="${padT + plotH + 18}" text-anchor="middle" fill="var(--text-muted)" font-size="${axisFont}">${esc(label)}</text>`
           );
         }
       });
@@ -463,7 +499,7 @@
 
     // Drift chart & summary
     const driftChart = document.getElementById("drift-chart");
-    if (driftChart) driftChart.innerHTML = renderDriftSvg(data.drift_series || []);
+    if (driftChart) driftChart.innerHTML = renderDriftSvg(data.drift_series || [], data.drift_chart);
     const driftNote = document.getElementById("drift-note");
     if (driftNote && data.drift) {
       driftNote.textContent =
@@ -694,7 +730,7 @@
     toggleStd.addEventListener("change", () => {
       showStandard = toggleStd.checked;
       const driftChart = document.getElementById("drift-chart");
-      if (driftChart) driftChart.innerHTML = renderDriftSvg(currentData.drift_series || []);
+      if (driftChart) driftChart.innerHTML = renderDriftSvg(currentData.drift_series || [], currentData.drift_chart);
       completeQuest("q-drift");
     });
   }
@@ -1019,7 +1055,7 @@
       const allocChart = document.getElementById("alloc-chart");
       if (allocChart) allocChart.innerHTML = renderAllocationSvg(currentData.view3 || []);
       const driftChart = document.getElementById("drift-chart");
-      if (driftChart) driftChart.innerHTML = renderDriftSvg(currentData.drift_series || []);
+      if (driftChart) driftChart.innerHTML = renderDriftSvg(currentData.drift_series || [], currentData.drift_chart);
     });
   }
 

@@ -412,18 +412,22 @@ class LocalStore:
                     "rebal_fmt": pc.fmt_usd(row["rebalance"]),
                 })
 
-            # Drift chart series: standard = ONE segment (Jan-1 baseline -> today)
+            # Drift chart series: actual = logged closes + today (gap-honest);
+            # baseline = distinct dot; standard = ONE dashed segment (Jan-1 -> today).
             drift = comp["drift"]
             chart = pc.drift_chart_series(
                 drift_rows,
                 year=year,
                 today_standard_total=drift.get("standard_total"),
                 today_date=today.isoformat(),
+                today_actual_total=comp["tnw"],
             )
             if chart is None:
                 chart = {
                     "actual_dates": [],
                     "actual": [],
+                    "baseline_point": None,
+                    "gap": None,
                     "standard_dates": [],
                     "standard": [],
                     "baseline": base,

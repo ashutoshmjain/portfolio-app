@@ -144,11 +144,20 @@ seed from the user's records or start from today and say so.
   (`date`, `liquid`, `home`) as data — in the desktop app under
   **Danger Zone → Drift baseline** — writing a dated row to
   `drift_log.csv` (carried by backup/restore, never hardcoded).
-- **Chart honesty:** Actual = logged closes; Standard = one segment
-  from the Jan-1 (or Dec `Y-1`) baseline total on the baseline date
-  to today's standard total (no flat Jan–Oct segment, no stale logged
-  standard totals). Do not plot a standard line when no valid
-  baseline row exists.
+- **Chart honesty (no invented slopes):**
+  - Actual polyline runs over logged closes only (plus today's live
+    point). Render the baseline as a distinct dot at its date/total;
+    never connect the baseline dot to a mid-year first logged close
+    with a solid line (solid interpolation across unlogged gaps is
+    banned).
+  - When an unlogged gap (>45 days) exists between the baseline and
+    the first logged close, leave the gap empty and show a chart note
+    with the derived months (e.g. `"no closes logged Jan–Oct"`).
+    Full-year logs with closes from January plot a continuous actual
+    line with no gap note.
+  - Standard is one dashed segment anchored at the baseline dot to
+    today's standard total (omitted when drift is unknown, along with
+    any baseline dot).
 
 ### Spending capacity
 Computed, not entered. Before 65: reachable money (non-IRA)

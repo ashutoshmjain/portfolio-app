@@ -1821,6 +1821,9 @@ class App(ctk.CTk):
         fig = Figure(figsize=(10, 2.5), dpi=100)
         if pc.make_drift_chart(fig, pc.load_drift_log(DRIFT_LOG),
                                year=datetime.date.today().year,
+                               today_standard_total=d.get("standard_total"),
+                               today_date=datetime.date.today().isoformat(),
+                               today_actual_total=d.get("today_total"),
                                **self._chart_style(body)):
             panel = ctk.CTkFrame(body, fg_color=card_bg)
             panel.pack(fill="x", padx=10, pady=6)
@@ -2856,6 +2859,9 @@ class App(ctk.CTk):
         fig2 = Figure(figsize=(10, 6.0), dpi=100)
         if pc.make_drift_chart(fig2, pc.load_drift_log(DRIFT_LOG),
                                year=datetime.date.today().year,
+                               today_standard_total=d.get("standard_total"),
+                               today_date=datetime.date.today().isoformat(),
+                               today_actual_total=d.get("today_total"),
                                **self._chart_style(body)):
             self._chart_canvas(body, fig2)
         else:

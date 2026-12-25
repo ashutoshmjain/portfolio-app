@@ -417,14 +417,24 @@
     var box = el("drift-chart-box");
     if (!box) return;
     var ch = dr && dr.chart;
-    if (!ch || !ch.actual_dates || !ch.actual_dates.length) {
+    var hasAct = ch && ch.actual_dates && ch.actual_dates.length > 0;
+    var bp = ch && ch.baseline_point;
+    if (!ch || (!hasAct && !bp)) {
       box.innerHTML = '<p class="sub">No drift closes logged yet.</p>';
       return;
     }
     var W = 680, H = 230, padL = 62, padR = 18, padT = 18, padB = 34;
     var plotW = W - padL - padR, plotH = H - padT - padB;
-    var allDates = ch.actual_dates.concat(state.showStandard ? (ch.standard_dates || []) : []);
-    var allVals = ch.actual.concat(state.showStandard ? (ch.standard || []) : []);
+    var allDates = (ch.actual_dates || []).slice();
+    var allVals = (ch.actual || []).slice();
+    if (bp) {
+      allDates.push(bp.date);
+      allVals.push(bp.value);
+    }
+    if (state.showStandard && ch.standard_dates && ch.standard_dates.length) {
+      allDates = allDates.concat(ch.standard_dates);
+      allVals = allVals.concat(ch.standard || []);
+    }
     var times = allDates.map(function (s) { return Date.parse(s + "T00:00:00Z"); });
     var minT = Math.min.apply(null, times);
     var maxT = Math.max.apply(null, times);
@@ -460,9 +470,30 @@
       parts.push('<line x1="' + padL + '" y1="' + y.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + y.toFixed(1) + '" stroke="' + cGrid + '"/>');
       parts.push('<text x="' + (padL - 6) + '" y="' + (y + 4).toFixed(1) + '" text-anchor="end" font-size="11" fill="' + cLbl + '">$' + (v / 1e6).toFixed(2) + "M</text>");
     }
-    parts.push('<polyline fill="none" stroke="' + cAct + '" stroke-width="2.5" points="' + poly(ch.actual_dates, ch.actual) + '"/>');
+    // Standard segment: dashed, anchored at baseline dot -> today's standard total
     if (state.showStandard && ch.standard_dates && ch.standard_dates.length >= 2) {
       parts.push('<polyline fill="none" stroke="' + cStd + '" stroke-width="2.2" stroke-dasharray="6 4" points="' + poly(ch.standard_dates, ch.standard) + '"/>');
+    }
+    // Actual polyline: logged closes only (no solid interpolation across an unlogged gap)
+    if (ch.actual_dates && ch.actual_dates.length >= 2) {
+      parts.push('<polyline fill="none" stroke="' + cAct + '" stroke-width="2.5" points="' + poly(ch.actual_dates, ch.actual) + '"/>');
+    } else if (ch.actual_dates && ch.actual_dates.length === 1) {
+      parts.push('<circle cx="' + sx(ch.actual_dates[0]).toFixed(1) + '" cy="' + sy(ch.actual[0]).toFixed(1) + '" r="4.5" fill="' + cAct + '"/>');
+    }
+    // Baseline dot: distinct marker at baseline date/total
+    if (bp) {
+      parts.push(
+        '<circle class="baseline-dot" cx="' + sx(bp.date).toFixed(1) + '" cy="' + sy(bp.value).toFixed(1) + '" r="5" fill="' + cAct + '" stroke="' + cLbl + '" stroke-width="1.5">' +
+        "<title>Baseline (" + esc(bp.date) + "): $" + Math.round(bp.value).toLocaleString() + "</title></circle>"
+      );
+    }
+    // Gap note (derived from data) — empty gap, solid interpolation banned
+    if (ch.gap && ch.gap.note) {
+      var midX = (sx(ch.gap.start_date) + sx(ch.gap.end_date)) / 2;
+      parts.push(
+        '<text class="gap-note" x="' + midX.toFixed(1) + '" y="' + (padT + 14) + '" text-anchor="middle" font-size="11" fill="' + cLbl + '" opacity="0.85">' +
+        esc(ch.gap.note) + "</text>"
+      );
     }
     var firstD = allDates.slice().sort()[0];
     var lastD = allDates.slice().sort().slice(-1)[0];
