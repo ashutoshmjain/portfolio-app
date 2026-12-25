@@ -1,0 +1,56 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Retirement Portfolio — local web UI mock (sample data)</title>
+<style>body{margin:0;font-family:system-ui,sans-serif;background:#1a1a1a;color:#eee;display:flex}
+nav{width:204px;position:sticky;top:0;height:100vh;background:#141414;padding:16px;box-sizing:border-box}
+nav b{display:block;margin-bottom:16px}nav a{display:block;color:#ccc;text-decoration:none;padding:8px;border-radius:6px}
+nav a.on{background:#1f6feb;color:#fff}main{flex:1;padding:24px;max-width:1100px}
+section{background:#2b2b2b;border-radius:10px;padding:18px;margin-bottom:18px}
+h1{font-size:22px}h2{font-size:17px;margin-top:0}table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{padding:6px;border-bottom:1px solid #444;text-align:right}td:first-child,th:first-child{text-align:left}
+.cards{display:flex;gap:12px;flex-wrap:wrap}.card{background:#333;border-radius:8px;padding:12px;min-width:160px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}.warn{background:#5a3b00;border:1px solid #c98a00;padding:10px;border-radius:8px}
+button{background:#1f6feb;color:#fff;border:0;padding:9px 14px;border-radius:6px}input{background:#222;color:#eee;border:1px solid #555;padding:7px;border-radius:6px}
+small{color:#aaa}</style></head><body>
+<nav><b>Retirement Portfolio</b>
+<a class="on" href="#overview">Overview</a><a href="#spending">Spending</a><a href="#liquidity">Liquidity</a>
+<a href="#holdings">Holdings</a><a href="#allocation">Allocation</a><a href="#drift">Drift</a>
+<a href="#backup">Backup</a><a href="#how">How it works</a>
+<p><small>Theme: Auto ▾</small></p><button>Refresh quotes</button>
+<p><small>Local only · 127.0.0.1</small></p></nav>
+<main>
+<section id="overview"><h1>Overview — $1,598,000 <small>sample</small></h1>
+<div class="cards"><div class="card">Liquid<br><b>$1,248,000</b></div><div class="card">Home<br><b>$350,000</b></div>
+<div class="card">Drift YTD<br><b>+1.2pp</b></div><div class="card">Gains headroom<br><b>$15,000</b></div></div></section>
+<section id="spending"><h2>Spending</h2><div class="two">
+<div><b>Spending capacity</b><p>$84,750/yr before 65</p></div>
+<div><b>Gains Headroom &amp; MAGI</b><p>$15,000 of $19,000 cap · WITHIN</p></div></div></section>
+<section id="liquidity"><h2>Liquidity by Bank &amp; Account</h2>
+<table><tr><th>Bank / Account</th><th>Available</th><th>Unlocks 59½</th></tr>
+<tr><td><b>Harbor Brokerage</b></td><td>$420,000</td><td>$380,000</td></tr>
+<tr><td>&nbsp;&nbsp;Taxable</td><td>$420,000</td><td>—</td></tr>
+<tr><td>&nbsp;&nbsp;IRA</td><td>—</td><td>$380,000</td></tr></table></section>
+<section id="holdings"><h2>Holdings &amp; Home Value (Editable)</h2>
+<table><tr><th>Ticker ↕</th><th>Shares</th><th>Price</th><th>Day % ↕</th><th>Avg purchase</th><th>Value</th><th></th></tr>
+<tr><td>▸ VTI</td><td>1,200</td><td>$300</td><td>+0.4%</td><td>?</td><td>$360,000</td><td>Expand</td></tr>
+<tr><td>▸ CASH_USD</td><td>85,000</td><td>$1</td><td>—</td><td>—</td><td>$85,000</td><td>Expand</td></tr></table>
+<p><small>Cash is a balance per account — editing overwrites, never adds a second row.</small></p></section>
+<section id="allocation"><h2>Allocation vs STANDARD 15/15/35/15/20</h2>
+<table><tr><th>Bucket</th><th>Actual</th><th>Standard</th><th>Rebalance $</th></tr>
+<tr><td>Equities</td><td>38%</td><td>35%</td><td>−$47,940</td></tr></table></section>
+<section id="drift"><h2>Drift vs STANDARD</h2>
+<p>Actual −2.0% vs standard −3.2% · <b>+1.2pp</b></p>
+<p><small>Chart: actual logged closes; standard = Jan-1 baseline → today, one segment.
+Missing baseline → drift unknown + notice, never first-row anchoring.</small></p></section>
+<section id="backup"><h2>Backup</h2>
+<p>Google Drive folder: <input value="portfolio_hub"> <button>Save folder</button></p>
+<p>Last backup: sample-backup-20261225.csv</p>
+<p class="warn">Plaintext CSV download is <b>not encrypted, not passphrase-protected</b> —
+anyone with the file sees the holdings. Encrypted backup (passphrase) is the safe default.</p>
+<button>Run encrypted backup</button> <button>Restore backup</button> <button>Download backup CSV</button></section>
+<section id="how"><h2>How This Works</h2>
+<p>Family size and home address are one-time setup questions. MAGI ceiling is derived
+from family size; home value is live-searched / applied manually. Setup values are
+edited here — there is no Settings panel.</p>
+<p>Setup: family size <input value="2" size="3"> · MAGI ceiling <input value="29864">
+· other income <input value="0"> · home address <input value="123 Maple Street, Anytown, USA 00000">
+· applied home $ <input value="350000"> <button>Save setup</button></p></section>
+</main></body></html>
