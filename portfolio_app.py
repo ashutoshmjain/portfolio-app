@@ -534,7 +534,13 @@ class App(ctk.CTk):
         super().__init__()
         self.title("Retirement Portfolio")
         self.geometry("1240x860")
-        self.lots = pc.load_portfolio(PORTFOLIO_CSV)
+        self.lots, cash_collapses = pc.load_portfolio_with_notices(
+            PORTFOLIO_CSV)
+        cash_note = ""
+        if cash_collapses:
+            pc.save_portfolio(PORTFOLIO_CSV, self.lots)
+            cash_note = pc.format_cash_collapse_notice(
+                cash_collapses, mode="load")
         self.profile = pc.load_profile(PROFILE_JSON)
         self._migrate_watchlist()
         key_note = self._migrate_rentcast_key()
@@ -565,7 +571,11 @@ class App(ctk.CTk):
         self._refreshing = False
         self.status_var = tk.StringVar(
             value="Ready — pick a page in the sidebar.")
-        if key_note:
+        if cash_note:
+            self.status_var.set(cash_note)
+            self.after(200, lambda msg=cash_note: self._notify(
+                "Cash rows consolidated", msg))
+        elif key_note:
             self.status_var.set(key_note)
 
         # ---- Sidebar shell (the tutorial's layout as-is) ----
@@ -3613,6 +3623,21 @@ class App(ctk.CTk):
                             cand.get("account_type"):
                         row["account_type"] = cand["account_type"]
                         break
+            if pc.is_cash_row(row) and row.get("account"):
+                dup = next(
+                    (r for r in self.cov_lots
+                     if r["_rid"] != rid
+                     and r.get("account") == row.get("account")
+                     and pc.lot_status(r) == "Open"
+                     and pc.is_cash_row(r)),
+                    None)
+                if dup is not None and getattr(self, "cov_warn", None) is not None:
+                    self.cov_warn.configure(
+                        text="%s already has a cash balance (%s). Cash is one "
+                             "balance per account — edit the existing cash "
+                             "row instead of adding a second one."
+                             % (row.get("account"),
+                                pc.fmt_usd(dup.get("shares"))))
         self._cov_paint_row(rid)
         self._cov_refresh_chrome()
 
@@ -4072,9 +4097,26 @@ class App(ctk.CTk):
         atype = self._cov_account_type(
             [r for r in self.cov_lots if r.get("account") == acct])
         is_cash_acct = atype == "Cash"
+        existing_cash = next(
+            (r for r in self.cov_lots
+             if r.get("account") == acct and pc.lot_status(r) == "Open"
+             and pc.is_cash_row(r)),
+            None)
+        if is_cash_acct and existing_cash is not None:
+            existing_cash["_locked"] = False
+            self.build_data_coverage()
+            self._cov_scroll_to_row(existing_cash["_rid"])
+            msg = ("%s already has a cash balance (%s). Cash is one balance "
+                   "per account — edit the existing cash row instead of "
+                   "adding a second one."
+                   % (acct, pc.fmt_usd(existing_cash.get("shares"))))
+            if getattr(self, "cov_warn", None) is not None:
+                self.cov_warn.configure(text=msg)
+            self.status_var.set(msg)
+            return
         row = {"bank": bank, "account": acct, "account_type": atype,
-               "asset": "CASH_USD" if is_cash_acct else "",
-               "shares": None, "cost": 1.0 if is_cash_acct else None,
+               "asset": pc.CASH_ASSET if is_cash_acct else "",
+               "shares": None, "cost": None,
                "acquired": "",
                "sold_date": "", "sale_price": None,
                "_rid": self.cov_next_rid, "_orig": None, "_locked": False}
@@ -4674,16 +4716,18 @@ class App(ctk.CTk):
             if len(errors) > 12:
                 shown += "\n… and %d more" % (len(errors) - 12)
             return "REJECTED — nothing changed:\n%s" % shown
-        merged, ins, derrs = pc.merge_upload(self.lots, rows)
+        merged, ins, derrs, collapses = pc.merge_upload_detailed(
+            self.lots, rows)
         if derrs:
             return "REJECTED — nothing changed:\n%s" % "\n".join(derrs)
         updated = len(rows) - len(ins)
         self.lots = merged
-        # The popup carries the full detail (file + counts); the message
-        # lines keep only the short summary — the full path is what
-        # truncates the top status row, so it must not go there.
+        # The popup carries the full detail (file + counts + any collapsed
+        # legacy cash rows); the message lines keep only the short summary —
+        # the full path is what truncates the top status row, so it must not
+        # go there.
         full, short = pc.upload_result_text(len(rows), updated, len(ins),
-                                            source)
+                                            source, collapses=collapses)
         self.lots_changed_externally(short)
         # Values appear without a manual step: reuse the manual Refresh
         # worker exactly (same fetch, progress, guard, error surfacing).
@@ -4836,21 +4880,25 @@ class App(ctk.CTk):
     def _template_row_dicts(self, lots):
         """CSV-shaped string dicts — the exact template format (blanks stay
         blank). Shared by the CSV writer and the JSON backup set, so a
-        backup's lots validate and restore through the same path."""
-        return [{
-            "bank": lot.get("bank", ""),
-            "account": lot.get("account", ""),
-            "account_type": lot.get("account_type", ""),
-            "asset": lot.get("asset", ""),
-            "shares": "" if lot.get("shares") is None
-            else lot["shares"],
-            "cost_per_share": "" if lot.get("cost") is None
-            else lot["cost"],
-            "acquired_date": lot.get("acquired", ""),
-            "sold_date": lot.get("sold_date", ""),
-            "sale_price_per_share": ""
-            if lot.get("sale_price") is None else lot["sale_price"]}
-            for lot in lots]
+        backup's lots validate and restore through the same path. Cash rows
+        are normalized so cost/date/sold always export blank."""
+        out = []
+        for raw in lots:
+            lot = pc.normalize_cash_lot(raw) if pc.is_cash_row(raw) else raw
+            out.append({
+                "bank": lot.get("bank", ""),
+                "account": lot.get("account", ""),
+                "account_type": lot.get("account_type", ""),
+                "asset": lot.get("asset", ""),
+                "shares": "" if lot.get("shares") is None
+                else lot["shares"],
+                "cost_per_share": "" if lot.get("cost") is None
+                else lot["cost"],
+                "acquired_date": lot.get("acquired", ""),
+                "sold_date": lot.get("sold_date", ""),
+                "sale_price_per_share": ""
+                if lot.get("sale_price") is None else lot["sale_price"]})
+        return out
 
     def _ask_passphrase(self, title, confirm=False):
         """Masked passphrase prompt. Never stored, never logged, never in
@@ -5153,7 +5201,13 @@ class App(ctk.CTk):
             return
         # Reload in-memory state from the restored files (same files the
         # features themselves read), then rebuild everything.
-        self.lots = [pc.row_to_lot(r) for r in data["lots"]]
+        self.lots, cash_collapses = pc.collapse_cash_rows(
+            [pc.row_to_lot(r) for r in data["lots"]])
+        cash_note = ""
+        if cash_collapses:
+            pc.save_portfolio(PORTFOLIO_CSV, self.lots)
+            cash_note = pc.format_cash_collapse_notice(
+                cash_collapses, mode="load")
         self.profile = prof
         self.accounts = pc.load_accounts(ACCOUNTS_JSON)
         self.prices = pc.load_price_cache(CACHE)
@@ -5167,11 +5221,16 @@ class App(ctk.CTk):
         self.recompute()
         self.build_all()
         self.refresh_data_window()
-        self.danger_msg.configure(
-            text="Restored %s: %s + settings + drift + prices + "
-                 "registry. Verify the numbers, then Refresh stocks."
-                 % (setname, _n(len(self.lots), "row")))
-        self.status_var.set("Restored backup %s." % setname)
+        restore_msg = (
+            "Restored %s: %s + settings + drift + prices + "
+            "registry. Verify the numbers, then Refresh stocks."
+            % (setname, _n(len(self.lots), "row")))
+        if cash_note:
+            restore_msg = "%s\n%s" % (restore_msg, cash_note)
+            self._notify("Cash rows consolidated", cash_note)
+        self.danger_msg.configure(text=restore_msg)
+        self.status_var.set(
+            cash_note or ("Restored backup %s." % setname))
 
     def download_account_template(self, account):
         path = filedialog.asksaveasfilename(

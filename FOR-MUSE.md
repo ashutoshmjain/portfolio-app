@@ -68,15 +68,31 @@ chat. Your job, in order:
 
 ## Data model
 
-One row per lot: bank/institution, account, account type, asset
-(ticker or cash), shares/amount, cost per share, acquired date,
-sold date, sale price per share. Status (open/sold) derives from
-sold date. Account types (taxable, Traditional IRA, Roth IRA,
-HSA, savings, crypto, etc.) drive tax treatment, liquidity
-unlocks, and MAGI inclusion. The demo's sample data under
-`web_demo/sample_data/` shows the exact shape. Cash is a holding
-like any other; a cash-like security stays a security even when
-the allocation standard buckets it with cash.
+One row per lot for securities: bank/institution, account, account type,
+asset (ticker or `CASH_USD`), shares/amount, cost per share, acquired
+date, sold date, sale price per share. Status (open/sold) derives from
+sold date. Account types (taxable, Traditional IRA, Roth IRA, HSA,
+savings, crypto, etc.) drive tax treatment, liquidity unlocks, and MAGI
+inclusion. The demo's sample data under `web_demo/sample_data/` shows
+the exact shape.
+
+**Cash is a balance, not a lot:**
+- At most **one** `CASH_USD` row per account. The dollar balance lives
+  in `shares`; `cost_per_share`, `acquired_date`, `sold_date`, and
+  `sale_price_per_share` are always blank/ignored.
+- Uploading or updating cash for an account **overwrites** that
+  account's cash balance — never inserts a second cash row and never
+  adds to the prior balance.
+- In inputs/edits, never create a second `CASH_USD` row in an account
+  that already has one (edit the existing cash row instead). Deleting
+  the cash row removes it (balance `$0` / row gone).
+- If legacy data contains multiple cash rows in the same account,
+  collapse them into one row (summing on load so totals never silently
+  change; replacing with the uploaded balance on upload) and surface a
+  persistent, copyable notice naming the account and amount.
+- Cash-like securities (such as `STRC` or money-market tickers) remain
+  lots keyed by `(account, asset, acquired_date, cost_per_share)` even
+  when the allocation standard buckets them with cash.
 
 ## The method (explain it this way)
 

@@ -1207,7 +1207,7 @@ def make_allocation_chart(fig, view3, light=False, panel_bg=None,
     return ax
 
 
-def upload_result_text(total, updated, inserted, source):
+def upload_result_text(total, updated, inserted, source, collapses=None):
     """(popup_text, short_summary) for a completed ingest. The popup
     carries the full detail in plain words; the short summary keeps the
     file path out of the top status row, which truncates it."""
@@ -1218,6 +1218,10 @@ def upload_result_text(total, updated, inserted, source):
         full += "\nNothing new — all %s already exist." % rows
     short = ("Ingested %s: %d updated, %d inserted."
              % (rows, updated, inserted))
+    if collapses:
+        note = format_cash_collapse_notice(collapses, mode="upload")
+        full += "\n" + note
+        short += " " + note
     return full, short
 
 
@@ -1290,16 +1294,92 @@ def _s(x):
     return "" if x is None else str(x).strip()
 
 
-def load_portfolio(path):
-    """Return [lot] in file order. Lot keys: bank, account, account_type,
-    asset, shares, cost, acquired, sold_date, sale_price. Missing file
-    (fresh clone — data files are gitignored) yields []."""
-    lots = []
+def normalize_cash_lot(lot):
+    """Return a copy of `lot`. Cash is a balance, not a lot: amount lives in
+    `shares`, and cost/date/sold fields are always blank/ignored."""
+    out = dict(lot)
+    if is_cash_row(out):
+        if not out.get("asset"):
+            out["asset"] = CASH_ASSET
+        out["cost"] = None
+        out["acquired"] = ""
+        out["sold_date"] = ""
+        out["sale_price"] = None
+    return out
+
+
+def collapse_cash_rows(lots):
+    """Collapse legacy duplicate open cash rows within each account by summing
+    their balances into one row (totals unchanged). Normalizes all open cash
+    rows (cost/date/sold blank). Returns (collapsed_lots, collapses) where each
+    collapse dict has {account, count, parts, total}."""
+    first_idx = {}
+    parts_by_acct = {}
+    out = []
+    for raw in lots:
+        lot = dict(raw)
+        if lot_status(lot) == "Open" and is_cash_row(lot):
+            lot = normalize_cash_lot(lot)
+            acct = lot.get("account", "")
+            amt = lot.get("shares") or 0.0
+            if acct not in first_idx:
+                first_idx[acct] = len(out)
+                parts_by_acct[acct] = [amt]
+                out.append(lot)
+            else:
+                parts_by_acct[acct].append(amt)
+                target = out[first_idx[acct]]
+                target["shares"] = (target.get("shares") or 0.0) + amt
+                if not target.get("bank") and lot.get("bank"):
+                    target["bank"] = lot["bank"]
+                if not target.get("account_type") and lot.get("account_type"):
+                    target["account_type"] = lot["account_type"]
+        else:
+            out.append(lot)
+    collapses = []
+    for acct, parts in parts_by_acct.items():
+        if len(parts) > 1:
+            collapses.append({
+                "account": acct,
+                "count": len(parts),
+                "parts": list(parts),
+                "total": sum(parts),
+            })
+    return out, collapses
+
+
+def format_cash_collapse_notice(collapses, mode="load"):
+    """Plain-language copyable notice for collapsed legacy cash rows."""
+    if not collapses:
+        return ""
+    bits = []
+    for c in collapses:
+        acct = c.get("account") or "(unnamed account)"
+        n = c.get("count", 2)
+        if mode == "upload":
+            bits.append("%s (%d legacy rows replaced by %s)"
+                        % (acct, n, fmt_usd(c.get("replaced_by"))))
+        else:
+            parts = " + ".join(fmt_usd(p) for p in c.get("parts") or [])
+            bits.append("%s (%d rows: %s → %s)"
+                        % (acct, n, parts, fmt_usd(c.get("total"))))
+    if mode == "upload":
+        return ("Collapsed legacy duplicate cash rows on upload: %s."
+                % "; ".join(bits))
+    return ("Collapsed duplicate cash rows into one balance per account "
+            "(totals unchanged): %s." % "; ".join(bits))
+
+
+def load_portfolio_with_notices(path):
+    """Return (lots, collapses) in file order. Legacy duplicate open cash rows
+    in the same account are summed into one balance row (totals unchanged) and
+    reported in `collapses`."""
+    raw_lots = []
     if not os.path.exists(path):
-        return lots
+        return raw_lots, []
     with open(path, newline="") as f:
         for row in csv.DictReader(f):
-            lots.append({
+            raw_lots.append({
                 "bank": _s(row.get("bank")),
                 "account": _s(row.get("account")),
                 "account_type": _s(row.get("account_type")),
@@ -1310,6 +1390,15 @@ def load_portfolio(path):
                 "sold_date": _s(row.get("sold_date")),
                 "sale_price": _fnum(row.get("sale_price_per_share")),
             })
+    return collapse_cash_rows(raw_lots)
+
+
+def load_portfolio(path):
+    """Return [lot] in file order. Lot keys: bank, account, account_type,
+    asset, shares, cost, acquired, sold_date, sale_price. Missing file
+    (fresh clone — data files are gitignored) yields []. Legacy duplicate open
+    cash rows in the same account are summed into one balance row."""
+    lots, _collapses = load_portfolio_with_notices(path)
     return lots
 
 
@@ -1317,7 +1406,8 @@ def save_portfolio(path, lots):
     with open(path, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=LOT_FIELDS)
         w.writeheader()
-        for lot in lots:
+        for raw in lots:
+            lot = normalize_cash_lot(raw) if is_cash_row(raw) else raw
             w.writerow({
                 "bank": lot.get("bank", ""),
                 "account": lot.get("account", ""),
@@ -1482,7 +1572,9 @@ def _is_cash_pos(acct, pos):
 def validate_lot_rows(rows, existing=None, today=None):
     """Validate uploaded template rows (raw CSV dicts). Returns [errors];
     empty means safe to merge. Checks `existing` lots for type conflicts
-    but never mutates anything."""
+    but never mutates anything. Cash rows (CASH_USD / Cash account) are
+    balances: cost/date/sold fields are ignored and at most one cash row
+    per account may appear in an upload."""
     today = today or datetime.date.today()
     errors = []
     known = set(LOT_FIELDS)
@@ -1492,32 +1584,35 @@ def validate_lot_rows(rows, existing=None, today=None):
     types = {}
     for lino, r in enumerate(rows, start=2):
         acct = _s(r.get("account"))
-        if not acct or not _s(r.get("asset")):
+        asset = _s(r.get("asset"))
+        atype = _s(r.get("account_type"))
+        cash_row = (asset == CASH_ASSET or atype == "Cash")
+        if not acct or not asset:
             errors.append("line %d: account and asset are required" % lino)
         shares = _fnum(r.get("shares"))
         if shares is None or shares <= 0:
             errors.append("line %d: shares must be a positive number" % lino)
-        if _s(r.get("cost_per_share")) and _fnum(r.get("cost_per_share")) is None:
-            errors.append("line %d: cost_per_share must be numeric" % lino)
-        for field in ("acquired_date", "sold_date"):
-            if _s(r.get(field)):
-                try:
-                    datetime.date.fromisoformat(_s(r.get(field)))
-                except ValueError:
-                    errors.append("line %d: %s must be YYYY-MM-DD" % (lino, field))
-        if _s(r.get("sale_price_per_share")) and \
-                _fnum(r.get("sale_price_per_share")) is None:
-            errors.append("line %d: sale_price_per_share must be numeric"
-                          % lino)
-        if bool(_s(r.get("sold_date"))) != bool(_s(r.get("sale_price_per_share"))):
-            errors.append("line %d: sold_date and sale_price_per_share go "
-                          "together" % lino)
-        if _s(r.get("acquired_date")) and _s(r.get("sold_date")) and \
-                _s(r.get("sold_date")) < _s(r.get("acquired_date")):
-            errors.append("line %d: sold_date precedes acquired_date" % lino)
-        if _s(r.get("acquired_date")) > today.isoformat():
-            errors.append("line %d: acquired_date is in the future" % lino)
-        atype = _s(r.get("account_type"))
+        if not cash_row:
+            if _s(r.get("cost_per_share")) and _fnum(r.get("cost_per_share")) is None:
+                errors.append("line %d: cost_per_share must be numeric" % lino)
+            for field in ("acquired_date", "sold_date"):
+                if _s(r.get(field)):
+                    try:
+                        datetime.date.fromisoformat(_s(r.get(field)))
+                    except ValueError:
+                        errors.append("line %d: %s must be YYYY-MM-DD" % (lino, field))
+            if _s(r.get("sale_price_per_share")) and \
+                    _fnum(r.get("sale_price_per_share")) is None:
+                errors.append("line %d: sale_price_per_share must be numeric"
+                              % lino)
+            if bool(_s(r.get("sold_date"))) != bool(_s(r.get("sale_price_per_share"))):
+                errors.append("line %d: sold_date and sale_price_per_share go "
+                              "together" % lino)
+            if _s(r.get("acquired_date")) and _s(r.get("sold_date")) and \
+                    _s(r.get("sold_date")) < _s(r.get("acquired_date")):
+                errors.append("line %d: sold_date precedes acquired_date" % lino)
+            if _s(r.get("acquired_date")) > today.isoformat():
+                errors.append("line %d: acquired_date is in the future" % lino)
         if atype and atype not in ACCOUNT_TYPES:
             errors.append("line %d: account_type must be one of %s"
                           % (lino, ", ".join(ACCOUNT_TYPES)))
@@ -1529,20 +1624,29 @@ def validate_lot_rows(rows, existing=None, today=None):
                           % (acct, sorted(ts)))
     seen = {}
     for lino, r in enumerate(rows, start=2):
+        asset = _s(r.get("asset"))
+        atype = _s(r.get("account_type"))
+        cash_row = (asset == CASH_ASSET or atype == "Cash")
         try:
-            key = lot_key_of(r.get("account"), r.get("asset"),
+            key = lot_key_of(r.get("account"),
+                             CASH_ASSET if cash_row else asset,
                              r.get("acquired_date"), r.get("cost_per_share"))
         except Exception:  # noqa: BLE001 - malformed cells already errored
             continue
-        # Closed rows are history and may share a key with their open
+        # Closed non-cash rows are history and may share a key with their open
         # residual (a normal post-split state); only two OPEN rows sharing
-        # a key are ambiguous and must be combined.
-        if _s(r.get("sold_date")):
+        # a key are ambiguous and must be combined. Cash is never closed.
+        if not cash_row and _s(r.get("sold_date")):
             continue
         if key in seen:
-            errors.append("line %d duplicates line %d (same account, asset, "
-                          "acquired date and cost) — combine them first"
-                          % (lino, seen[key]))
+            if cash_row:
+                errors.append("line %d duplicates line %d (cash is one "
+                              "balance per account — combine them first)"
+                              % (lino, seen[key]))
+            else:
+                errors.append("line %d duplicates line %d (same account, asset, "
+                              "acquired date and cost) — combine them first"
+                              % (lino, seen[key]))
         else:
             seen[key] = lino
     if existing:
@@ -1561,22 +1665,27 @@ def validate_lot_rows(rows, existing=None, today=None):
 
 def lot_key_of(account, asset, acquired, cost):
     """Lot identity: (account, asset, acquired_date, cost_per_share).
+    Cash (CASH_USD) is a balance keyed solely by (account, CASH_USD, "", None).
     Cost normalizes so 10 and 10.0 are the same key."""
+    asset_s = _s(asset)
+    if asset_s == CASH_ASSET:
+        return (_s(account), CASH_ASSET, "", None)
     try:
         cost = None if cost is None or str(cost).strip() == "" \
             else float(cost)
     except (ValueError, TypeError):
         cost = str(cost)
-    return (_s(account), _s(asset), _s(acquired), cost)
+    return (_s(account), asset_s, _s(acquired), cost)
 
 
 def lot_key(lot):
-    return lot_key_of(lot.get("account"), lot.get("asset"),
+    asset = CASH_ASSET if is_cash_row(lot) else lot.get("asset")
+    return lot_key_of(lot.get("account"), asset,
                       lot.get("acquired"), lot.get("cost"))
 
 
 def row_to_lot(r):
-    return {
+    return normalize_cash_lot({
         "bank": _s(r.get("bank")),
         "account": _s(r.get("account")),
         "account_type": _s(r.get("account_type")),
@@ -1586,22 +1695,61 @@ def row_to_lot(r):
         "acquired": _s(r.get("acquired_date")),
         "sold_date": _s(r.get("sold_date")),
         "sale_price": _fnum(r.get("sale_price_per_share")),
-    }
+    })
 
 
-def merge_lots(existing, uploaded_rows):
-    """Lot-key UPSERT into a new list; inputs untouched. A matching
-    (account, asset, acquired_date, cost_per_share) key replaces the
-    mutable fields (shares, sold_date, sale_price, bank, account_type);
-    anything else inserts. NEVER deletes rows — deletions happen only via
-    the Delete-lot action. Returns (merged, inserted_keys)."""
+def merge_lots_detailed(existing, uploaded_rows):
+    """Lot-key UPSERT into a new list; inputs untouched.
+
+    Equities/securities: matching (account, asset, acquired_date,
+    cost_per_share) replaces mutable fields (shares, sold_date, sale_price,
+    bank, account_type); anything else inserts. NEVER deletes rows.
+
+    Cash (CASH_USD / Cash account): cash is a balance, not a lot. An uploaded
+    cash row replaces that account's cash balance (never inserts a second cash
+    row, never adds). If the account has >1 legacy cash rows, collapses them
+    into one row with the uploaded balance and reports the collapse.
+
+    Returns (merged, inserted_keys, collapses)."""
     merged = [dict(l) for l in existing]
     index = {}
     for l in merged:
-        index[lot_key(l)] = l
+        if not is_cash_row(l):
+            index[lot_key(l)] = l
     inserted = []
+    collapses = []
     for r in uploaded_rows:
         new = row_to_lot(r)
+        if is_cash_row(new):
+            new = normalize_cash_lot(new)
+            acct = new.get("account", "")
+            matches = [l for l in merged
+                       if lot_status(l) == "Open" and is_cash_row(l)
+                       and l.get("account", "") == acct]
+            if matches:
+                keep = matches[0]
+                if new.get("bank"):
+                    keep["bank"] = new["bank"]
+                if new.get("account_type"):
+                    keep["account_type"] = new["account_type"]
+                keep["asset"] = CASH_ASSET
+                keep["shares"] = new["shares"]
+                keep["cost"] = None
+                keep["acquired"] = ""
+                keep["sold_date"] = ""
+                keep["sale_price"] = None
+                if len(matches) > 1:
+                    extras = {id(m) for m in matches[1:]}
+                    merged = [l for l in merged if id(l) not in extras]
+                    collapses.append({
+                        "account": acct,
+                        "count": len(matches),
+                        "replaced_by": new["shares"],
+                    })
+            else:
+                merged.append(new)
+                inserted.append(lot_key(new))
+            continue
         key = lot_key(new)
         if key in index:
             old = index[key]
@@ -1612,6 +1760,13 @@ def merge_lots(existing, uploaded_rows):
             merged.append(new)
             index[key] = new
             inserted.append(key)
+    return merged, inserted, collapses
+
+
+def merge_lots(existing, uploaded_rows):
+    """Lot-key UPSERT into a new list; inputs untouched. Returns
+    (merged, inserted_keys). See merge_lots_detailed for cash collapse info."""
+    merged, inserted, _collapses = merge_lots_detailed(existing, uploaded_rows)
     return merged, inserted
 
 
@@ -1701,15 +1856,24 @@ def _fmt_shares(x):
     return ("%g" % x)
 
 
+def merge_upload_detailed(existing, uploaded_rows):
+    """Atomic upload merge: lot-key upsert (with cash balance overwrite and
+    legacy duplicate collapse) + dateless drawdown on a copy.
+    Returns (merged_or_None, inserted, errors, collapses)."""
+    merged, inserted, collapses = merge_lots_detailed(existing, uploaded_rows)
+    errors = drawdown_dated(merged, inserted)
+    if errors:
+        return None, [], errors, []
+    return merged, inserted, [], collapses
+
+
 def merge_upload(existing, uploaded_rows):
     """Atomic upload merge: lot-key upsert + dateless drawdown on a copy.
     Returns (merged_or_None, inserted, errors) — on errors NOTHING commits,
     so callers assign only when errors is empty."""
-    merged, inserted = merge_lots(existing, uploaded_rows)
-    errors = drawdown_dated(merged, inserted)
-    if errors:
-        return None, [], errors
-    return merged, inserted, []
+    merged, inserted, errors, _collapses = merge_upload_detailed(
+        existing, uploaded_rows)
+    return merged, inserted, errors
 
 
 def split_for_sale(lot, qty, sold_date, sale_price, cost=None):

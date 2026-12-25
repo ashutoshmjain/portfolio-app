@@ -82,8 +82,12 @@ time; daily use is ordinary software.
 - **Holdings** — editable quantities, quote refresh with as-of
   times, home value.
 
-Data model: one row per lot (bank, account, account type, asset,
-shares, cost, dates). Account types drive tax treatment. The demo's
+Data model: one row per security lot (bank, account, account type,
+asset, shares, cost, dates), and **one `CASH_USD` balance row per
+account** (amount in `shares`, cost/dates blank; uploading cash
+overwrites the account's cash balance rather than adding a second row;
+deleting removes the row for a `$0` balance; cash-like securities like
+`STRC` remain lots). Account types drive tax treatment. The demo's
 sample data shows the exact shape.
 
 ## Safety
