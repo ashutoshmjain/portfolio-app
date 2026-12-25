@@ -131,6 +131,23 @@ toggle hides the standard line. Log one point per day (weekday
 quote refresh logs that day's close); never fabricate history —
 seed from the user's records or start from today and say so.
 
+**Calendar-year baseline rule (never first-available row):**
+- The drift baseline for year `Y` is (a) the last drift-log row of
+  December `Y-1`, else (b) a drift-log row dated within Jan 1–7 of
+  `Y`, else (c) **none — drift unknown (`--`)** with a persistent,
+  copyable notice naming the missing Jan-1 baseline. Never fall back
+  to the first available mid-year log row.
+- Both actual YTD and standard YTD must measure from the same
+  calendar-year start line; if either leg lacks its start (no valid
+  baseline row or missing year-start prices), drift is unknown.
+- **Seed path:** let the user enter or edit the Jan-1 baseline row
+  (`date`, `liquid`, `home`) as data — in the desktop app under
+  **Danger Zone → Drift baseline** — writing a dated row to
+  `drift_log.csv` (carried by backup/restore, never hardcoded).
+- **Chart honesty:** anchor the standard line at the baseline total
+  on the baseline date, and do not plot a standard line when no
+  valid baseline row exists.
+
 ### Spending capacity
 Computed, not entered. Before 65: reachable money (non-IRA)
 divided by whole years to 65. After 65: IRAs spread over 65 to

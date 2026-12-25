@@ -248,18 +248,45 @@ def ensure_year_start(cache_path, year):
 
 
 def year_baseline(rows, year):
-    """Drift baseline from the log, never from code: the first row of the
-    year, else the last row of the prior December (covers Jan 1 before any
-    row is logged). None with an empty log — a fresh copy measures
-    against nothing, never against a previous owner's numbers."""
-    jan1 = "%d-01-01" % year
-    cur = [r for r in rows if r["date"] >= jan1]
-    if cur:
-        return cur[0]
-    prior = [r for r in rows if r["date"] < jan1]
-    if prior:
-        return prior[-1]
+    """Drift baseline for `year` from the drift log — never from code and
+    never an arbitrary first-available row:
+      (a) the last log row of December (year - 1), else
+      (b) the earliest log row dated within Jan 1..Jan 7 of `year`, else
+      (c) None (drift unknown)."""
+    ordered = sorted(
+        (r for r in (rows or []) if r and r.get("date")),
+        key=lambda r: str(r["date"]),
+    )
+    dec_prefix = "%04d-12-" % (year - 1)
+    dec_rows = [r for r in ordered if str(r["date"]).startswith(dec_prefix)]
+    if dec_rows:
+        return dec_rows[-1]
+    jan1 = "%04d-01-01" % year
+    jan7 = "%04d-01-07" % year
+    jan_rows = [r for r in ordered if jan1 <= str(r["date"]) <= jan7]
+    if jan_rows:
+        return jan_rows[0]
     return None
+
+
+def drift_baseline_notice(year, baseline, drift_start=None):
+    """Persistent, copyable plain-language notice when drift is unknown
+    because the Jan-1 baseline or year-start prices are missing."""
+    if not baseline:
+        return (
+            "Drift unknown: missing Jan-1 %d baseline row in drift_log.csv "
+            "(expected a Dec %d row or a Jan 1–7, %d row). Seed the Jan-1 "
+            "baseline in Danger Zone → Drift baseline."
+            % (year, year - 1, year)
+        )
+    start = drift_start or {}
+    missing = [t for t in STD_START_TICKERS if start.get(t) in (None, 0)]
+    if missing:
+        return (
+            "Drift unknown: missing %d year-start prices for %s — press "
+            "Refresh stocks to fetch them." % (year, ", ".join(missing))
+        )
+    return ""
 
 
 def fetch_prices(tickers, cache_path, on_done=None):
@@ -864,15 +891,15 @@ def rebalance_account(positions, sells, acct_types=None):
 
 
 def compute(positions, prices, home_value, cost_basis=None, accounts=None,
-            drift_start=None, drift_baseline=None):
+            drift_start=None, drift_baseline=None, as_of=None):
     """Compute all views. prices: {ticker: price}; missing -> value None.
     accounts: ordered [(bank, account, type)] union of the registry and the
     lots (built by the caller); None derives names from positions.
     drift_start: {ticker: year-start price} for the standard YTD (from the
     price cache — Yahoo history, fetched once per year on Refresh).
-    drift_baseline: the drift log's year-start row (first row of the year,
-    else last row of the prior December). Missing inputs mean unknown
-    drift ("--") — never hardcoded owner constants."""
+    drift_baseline: the drift log's baseline row (last row of Dec Y-1, else
+    a Jan 1-7 row of Y). Missing inputs mean unknown drift ("--") — never
+    an arbitrary first-available row or hardcoded constants."""
     cost_basis = cost_basis or {}
     # Position values.
     for p in positions:
@@ -1013,7 +1040,7 @@ def compute(positions, prices, home_value, cost_basis=None, accounts=None,
         r.setdefault("rank", None)
 
     # Drift — calendar-year baseline (sheet's drift block).
-    today = datetime.date.today()
+    today = as_of or datetime.date.today()
     jan1 = datetime.date(today.year, 1, 1)
     days = max((today - jan1).days, 0)
 
@@ -1021,8 +1048,11 @@ def compute(positions, prices, home_value, cost_basis=None, accounts=None,
         return None if (now is None or base in (None, 0)) else (now - base) / base
 
     # Drift inputs derive, never hardcode: year-start prices from the cache,
-    # baseline totals from the log row. Missing -> unknown, not stale data.
+    # baseline totals from a valid Jan-1/Dec Y-1 log row. Both actual and
+    # standard legs require the same baseline; if either leg lacks its start,
+    # drift is unknown ("--") with a persistent notice.
     start = drift_start or {}
+    base_date = (drift_baseline or {}).get("date")
     base_total = (drift_baseline or {}).get("actual_total")
     base_liquid = (drift_baseline or {}).get("liquid")
     base_home = (drift_baseline or {}).get("home")
@@ -1033,23 +1063,26 @@ def compute(positions, prices, home_value, cost_basis=None, accounts=None,
         "MSTR": ret(prices.get("MSTR"), start.get("MSTR")),
         "RE": ret(home_value, base_home),
     }
-    if all(v is not None for v in rets.values()):
+    if drift_baseline and all(v is not None for v in rets.values()):
         std_ytd = (0.15 * (0.6 * rets["BTC"] + 0.4 * rets["MSTR"])
                    + 0.15 * rets["GLD"] + 0.35 * rets["VTI"]
                    + 0.15 * (0.05 * days / 365) + 0.20 * rets["RE"])
     else:
         std_ytd = None
     actual_ytd = ((tnw - base_total) / base_total
-                  if (tnw and base_total) else None)
+                  if (drift_baseline and tnw and base_total) else None)
     drift_pp = None if (actual_ytd is None or std_ytd is None) \
         else actual_ytd - std_ytd
     drift = {
+        "baseline_date": base_date,
+        "baseline_notice": drift_baseline_notice(
+            today.year, drift_baseline, start),
         "baseline_total": base_total, "today_total": tnw,
         "baseline_liquid": base_liquid, "baseline_home": base_home,
         "actual_ytd": actual_ytd, "standard_ytd": std_ytd,
         "drift_pp": drift_pp,
         "drift_dollar": None if drift_pp is None else drift_pp * base_total,
-        "standard_total": None if std_ytd is None
+        "standard_total": None if (std_ytd is None or base_total is None)
         else base_total * (1 + std_ytd),
         "returns": rets, "days": days,
     }
@@ -1120,6 +1153,55 @@ def append_close(path, liquid, home, actual_total, standard_total):
         w.writerows(rows)
     return "logged %s: liquid %s, total %s" % (iso, fmt_usd(liquid),
                                               fmt_usd(actual_total))
+
+
+def seed_drift_baseline(path, date_str, liquid, home, as_of=None):
+    """Upsert a calendar-year baseline row (date, liquid, home) into
+    drift_log.csv so backup/restore carries it. Date must be a December
+    date (Dec Y-1) or within Jan 1..Jan 7 (Jan Y). Sets actual_total and
+    standard_total both to round(liquid + home).
+    Returns (row, message) on success, or (None, error_message) on error."""
+    today = as_of or datetime.date.today()
+    try:
+        day = datetime.date.fromisoformat(str(date_str or "").strip())
+    except ValueError:
+        return None, "Baseline date must be YYYY-MM-DD (e.g. %d-01-01)." % today.year
+    if day < datetime.date(2000, 1, 1) or day > today:
+        return None, "Baseline date must be between 2000-01-01 and %s." % today.isoformat()
+    if not (day.month == 12 or (day.month == 1 and 1 <= day.day <= 7)):
+        return None, (
+            "Baseline date must be in December (prior year-end) or Jan 1–7 "
+            "(got %s)." % day.isoformat()
+        )
+    liq = _fnum(liquid)
+    hm = _fnum(home)
+    if liq is None or liq < 0:
+        return None, "Liquid baseline must be a non-negative number."
+    if hm is None or hm < 0:
+        return None, "Home baseline must be a non-negative number."
+    total = round(liq + hm)
+    if total <= 0:
+        return None, "Baseline total (liquid + home) must be positive."
+    iso = day.isoformat()
+    row = {
+        "date": iso,
+        "liquid": round(liq),
+        "home": round(hm),
+        "actual_total": total,
+        "standard_total": total,
+    }
+    rows = [r for r in load_drift_log(path) if r["date"] != iso] + [row]
+    rows.sort(key=lambda r: r["date"])
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=["date", "liquid", "home",
+                                          "actual_total", "standard_total"])
+        w.writeheader()
+        w.writerows(rows)
+    return row, (
+        "Saved drift baseline %s: liquid %s + home %s = %s."
+        % (iso, fmt_usd(row["liquid"]), fmt_usd(row["home"]),
+           fmt_usd(row["actual_total"]))
+    )
 
 
 # ================= charts =================
@@ -1225,8 +1307,47 @@ def upload_result_text(total, updated, inserted, source, collapses=None):
     return full, short
 
 
+def drift_chart_series(log_rows, year=None):
+    """Shape Actual vs Standard series for the drift chart (pure, testable
+    without matplotlib).
+
+    Chart honesty:
+    - Actual plots every logged row in date order.
+    - When a valid calendar-year baseline exists (Dec Y-1 or Jan 1..7 Y),
+      Standard starts at the baseline date anchored at baseline["actual_total"]
+      and continues through subsequent logged rows.
+    - When no valid baseline exists, Standard is empty (no fictional standard
+      line before/without a baseline).
+    Returns None when log_rows is empty."""
+    if not log_rows:
+        return None
+    ordered = sorted(log_rows, key=lambda r: str(r["date"]))
+    actual_dates = [r["date"] for r in ordered]
+    actual = [r["actual_total"] for r in ordered]
+    target_year = year if year is not None else int(str(ordered[-1]["date"])[:4])
+    base = year_baseline(ordered, target_year)
+    std_dates = []
+    standard = []
+    if base is not None:
+        base_date = str(base["date"])
+        base_total = base["actual_total"]
+        for r in ordered:
+            d = str(r["date"])
+            if d < base_date:
+                continue
+            std_dates.append(d)
+            standard.append(base_total if d == base_date else r["standard_total"])
+    return {
+        "actual_dates": actual_dates,
+        "actual": actual,
+        "standard_dates": std_dates,
+        "standard": standard,
+        "baseline": base,
+    }
+
+
 def make_drift_chart(fig, log_rows, light=False, panel_bg=None,
-                     text_color=None):
+                     text_color=None, year=None):
     """Actual vs Standard daily close — Y axis EXACTLY 2M-5M, ticks every 100K.
 
     This is the chart the user left Google Sheets for: the old 0-5M axis
@@ -1239,17 +1360,19 @@ def make_drift_chart(fig, log_rows, light=False, panel_bg=None,
     matplotlib's epoch-zero (1969/1970) default ticks, which read as real
     data; returning None keeps both copies honest.
     """
-    if not log_rows:
+    series = drift_chart_series(log_rows, year=year)
+    if series is None:
         return None
     import matplotlib.dates as mdates
-    dates = [datetime.date.fromisoformat(r["date"]) for r in log_rows]
-    actual = [r["actual_total"] for r in log_rows]
-    standard = [r["standard_total"] for r in log_rows]
+    actual_dates = [datetime.date.fromisoformat(d) for d in series["actual_dates"]]
     ax = fig.add_subplot(111)
-    ax.plot(dates, actual, label="Actual total $", color="#4285F4",
-            linewidth=2)
-    ax.plot(dates, standard, label="Standard total $", color="#EA4335",
-            linewidth=2)
+    ax.plot(actual_dates, series["actual"], label="Actual total $",
+            color="#4285F4", linewidth=2)
+    if series["standard_dates"]:
+        std_dates = [datetime.date.fromisoformat(d)
+                     for d in series["standard_dates"]]
+        ax.plot(std_dates, series["standard"], label="Standard total $",
+                color="#EA4335", linewidth=2)
     ax.set_ylim(2000000, 5000000)
     # The $100K steps stay on the axis as minor gridlines; labels every
     # $500K — 31 labels crowded the plot edge and stole a third of the

@@ -72,7 +72,10 @@ time; daily use is ordinary software.
 - **Overview** — net worth, liquid vs home, allocation vs
   STANDARD with rebalance dollars.
 - **Drift** — actual total vs standard total over time, with a
-  Show-standard toggle.
+  Show-standard toggle. Calendar-year drift requires a Dec Y−1 or
+  Jan 1–7 baseline row in `drift_log.csv` (never the first-available
+  mid-year row); without one, drift reads `--` with a notice until
+  seeded in **Danger Zone → Drift baseline**.
 - **Spending capacity** — computed from the portfolio, before and
   after 65.
 - **Gains headroom & MAGI status** — how much more gain fits this

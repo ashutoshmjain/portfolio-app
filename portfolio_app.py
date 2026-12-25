@@ -1809,6 +1809,9 @@ class App(ctk.CTk):
         # on the Holdings tab, not here.
         self._overview_cards(body, pc.overview_cards(
             d, sp, cap, cap_note, proj, med_figures), card_bg)
+        if d.get("baseline_notice"):
+            self._selectable_note(
+                body, d["baseline_notice"], padx=10, pady=(2, 4), fill="x")
         # Primary visual: the Actual-vs-Standard daily-close LINE chart —
         # the same shared implementation (and values) as Diversification.
         # The allocation bar chart lives in Diversification only.
@@ -1817,6 +1820,7 @@ class App(ctk.CTk):
         from matplotlib.figure import Figure
         fig = Figure(figsize=(10, 2.5), dpi=100)
         if pc.make_drift_chart(fig, pc.load_drift_log(DRIFT_LOG),
+                               year=datetime.date.today().year,
                                **self._chart_style(body)):
             panel = ctk.CTkFrame(body, fg_color=card_bg)
             panel.pack(fill="x", padx=10, pady=6)
@@ -2846,8 +2850,12 @@ class App(ctk.CTk):
                pct(d["standard_ytd"]), pct(d["drift_pp"]),
                money(d["drift_dollar"]), money(d["standard_total"])))
         self._selectable_note(body, drift_txt, padx=6, pady=6, fill="x")
+        if d.get("baseline_notice"):
+            self._selectable_note(
+                body, d["baseline_notice"], padx=6, pady=(0, 6), fill="x")
         fig2 = Figure(figsize=(10, 6.0), dpi=100)
         if pc.make_drift_chart(fig2, pc.load_drift_log(DRIFT_LOG),
+                               year=datetime.date.today().year,
                                **self._chart_style(body)):
             self._chart_canvas(body, fig2)
         else:
@@ -5669,6 +5677,68 @@ class App(ctk.CTk):
         ctk.CTkButton(restore_row, text="Restore Backup", width=200,
                       command=self.restore_backup).pack(side="left",
                                                         padx=4)
+        # ---- Drift baseline seed (Jan-1 / Dec Y-1 row in drift_log.csv) ----
+        year = datetime.date.today().year
+        cur_base = pc.year_baseline(pc.load_drift_log(DRIFT_LOG), year)
+        SelectableMsg(
+            f, text="Drift baseline (Jan-1 seed)",
+            font=ctk.CTkFont(size=FS_HEAD, weight="bold")).pack(
+                padx=8, pady=(14, 2), anchor="w", fill="x")
+        self._selectable_note(
+            f, "Drift for %d requires a baseline row from December %d or "
+               "Jan 1–7, %d in drift_log.csv (never the first-available log "
+               "row). Enter or edit your baseline here — it writes a dated "
+               "row to drift_log.csv and travels with encrypted backups."
+               % (year, year - 1, year),
+            padx=8, pady=4, fill="x")
+        status_txt = (
+            "Current %d baseline: %s (liquid %s + home %s = %s)"
+            % (year, cur_base["date"], money(cur_base["liquid"]),
+               money(cur_base["home"]), money(cur_base["actual_total"]))
+            if cur_base else
+            "Current %d baseline: missing — drift reads \"--\" until seeded."
+            % year)
+        SelectableMsg(f, text=status_txt).pack(
+            padx=8, pady=(2, 4), anchor="w", fill="x")
+        seed_row = ctk.CTkFrame(f, fg_color="transparent")
+        seed_row.pack(fill="x", padx=8, pady=4)
+        ctk.CTkLabel(seed_row, text="Date (YYYY-MM-DD):").pack(
+            side="left", padx=(4, 2))
+        b_date = ctk.CTkEntry(seed_row, width=110)
+        b_date.insert(0, cur_base["date"] if cur_base else ("%d-01-01" % year))
+        b_date.pack(side="left", padx=4)
+        ctk.CTkLabel(seed_row, text="Liquid $:").pack(side="left", padx=(8, 2))
+        b_liq = ctk.CTkEntry(seed_row, width=120)
+        if cur_base is not None:
+            b_liq.insert(0, str(int(round(cur_base["liquid"]))))
+        b_liq.pack(side="left", padx=4)
+        ctk.CTkLabel(seed_row, text="Home $:").pack(side="left", padx=(8, 2))
+        b_home = ctk.CTkEntry(seed_row, width=120)
+        if cur_base is not None:
+            b_home.insert(0, str(int(round(cur_base["home"]))))
+        b_home.pack(side="left", padx=4)
+        ctk.CTkButton(
+            seed_row, text="Save baseline", width=150,
+            command=lambda: self._save_drift_baseline(
+                b_date.get(), b_liq.get(), b_home.get())).pack(
+                    side="left", padx=8)
+        self.baseline_msg = SelectableMsg(f, text="")
+        self.baseline_msg.pack(padx=8, pady=(2, 6), anchor="w", fill="x")
+
+    def _save_drift_baseline(self, date_str, liquid_str, home_str):
+        row, msg = pc.seed_drift_baseline(
+            DRIFT_LOG, date_str, liquid_str, home_str)
+        if row is None:
+            if getattr(self, "baseline_msg", None) is not None:
+                self.baseline_msg.configure(text=msg)
+            self.status_var.set(msg)
+            return
+        self.recompute()
+        self.build_all()
+        self.refresh_data_window()
+        if getattr(self, "baseline_msg", None) is not None:
+            self.baseline_msg.configure(text=msg)
+        self.status_var.set(msg)
 
     def _danger_arm(self, text):
         try:
