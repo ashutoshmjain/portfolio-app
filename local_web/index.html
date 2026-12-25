@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="portfolio-token" content="__PORTFOLIO_TOKEN__">
+  <title>Retirement Portfolio — Local</title>
+  <script>
+    (function () {
+      var saved = "auto";
+      try { saved = localStorage.getItem("rp_local_theme") || "auto"; } catch (e) {}
+      if (saved !== "light" && saved !== "dark" && saved !== "auto") saved = "auto";
+      var dark = saved === "dark" || (saved === "auto" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+      document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+      document.documentElement.setAttribute("data-theme-pref", saved);
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="shell">
+    <nav class="sidebar" aria-label="Primary navigation">
+      <div class="brand">
+        <strong>Retirement Portfolio</strong>
+        <span class="badge-local">Local only · 127.0.0.1</span>
+      </div>
+      <div class="nav-links" id="nav-links">
+        <a href="#overview" class="on" data-section="overview">Overview</a>
+        <a href="#spending" data-section="spending">Spending</a>
+        <a href="#liquidity" data-section="liquidity">Liquidity</a>
+        <a href="#holdings" data-section="holdings">Holdings</a>
+        <a href="#allocation" data-section="allocation">Allocation</a>
+        <a href="#drift" data-section="drift">Drift</a>
+        <a href="#backup" data-section="backup">Backup</a>
+        <a href="#how" data-section="how">How This Works</a>
+      </div>
+      <div class="nav-controls">
+        <label class="theme-wrap" for="theme-select">
+          <span>Theme</span>
+          <select id="theme-select" aria-label="Theme">
+            <option value="auto">Auto</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
+        <button type="button" id="btn-refresh" class="btn primary full">Refresh quotes</button>
+        <div class="meta-asof" id="nav-asof">Quotes: —</div>
+      </div>
+    </nav>
+
+    <main class="main" id="main-content">
+      <div id="message-banner" class="banner hidden" role="status" aria-live="polite">
+        <pre id="message-text" class="banner-text"></pre>
+        <div class="banner-actions">
+          <button type="button" id="btn-copy-msg" class="btn secondary sm">Copy</button>
+          <button type="button" id="btn-dismiss-msg" class="btn secondary sm">Dismiss</button>
+        </div>
+      </div>
+
+      <section id="overview" class="panel" data-panel="overview">
+        <div class="panel-head">
+          <h1>Overview — <span id="ov-tnw">--</span></h1>
+          <span class="sub" id="ov-split">Liquid -- · Home --</span>
+        </div>
+        <div id="ov-notices" class="notices"></div>
+        <div id="ov-cards" class="cards"></div>
+      </section>
+
+      <section id="spending" class="panel" data-panel="spending">
+        <h2>Spending</h2>
+        <div class="two-col">
+          <div class="subcard">
+            <h3>Spending capacity</h3>
+            <div id="sp-capacity" class="kv-list"></div>
+          </div>
+          <div class="subcard">
+            <h3>Gains Headroom &amp; MAGI</h3>
+            <div id="sp-magi" class="kv-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="liquidity" class="panel" data-panel="liquidity">
+        <div class="panel-head">
+          <h2>Liquidity by Bank &amp; Account</h2>
+          <span class="sub" id="liq-summary">Available -- · Unlocks 59½ --</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table sticky-first" id="liq-table">
+            <thead>
+              <tr>
+                <th>Bank / Account</th>
+                <th>Available now</th>
+                <th>Unlocks 59½</th>
+                <th>Total</th>
+              </tr>
+            </thead>
+            <tbody id="liq-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="holdings" class="panel" data-panel="holdings">
+        <div class="panel-head">
+          <h2>Holdings &amp; Home Value</h2>
+          <span class="sub" id="hold-total">Total --</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table sticky-first" id="hold-table">
+            <thead>
+              <tr>
+                <th><button type="button" class="sort-btn" data-sort="asset">Ticker ↕</button></th>
+                <th>Shares</th>
+                <th>Price</th>
+                <th><button type="button" class="sort-btn" data-sort="day_pct">Day % ↕</button></th>
+                <th>Avg purchase</th>
+                <th>Value</th>
+                <th>Lots</th>
+              </tr>
+            </thead>
+            <tbody id="hold-body"></tbody>
+          </table>
+        </div>
+        <p class="hint">Cash is one balance per account — editing overwrites, never adds a second row. Deleting a cash row removes it ($0 balance). "?" means one or more lots lack cost basis.</p>
+
+        <div class="action-grid">
+          <form id="form-add-holding" class="subcard form-card">
+            <h3>Add holding / cash balance</h3>
+            <div class="form-row">
+              <label>Bank <input type="text" name="bank" placeholder="Schwab"></label>
+              <label>Account <input type="text" name="account" list="acct-datalist" placeholder="Trust" required></label>
+              <datalist id="acct-datalist"></datalist>
+              <label>Account type
+                <select name="account_type" id="add-acct-type">
+                  <option value="Taxable">Taxable</option>
+                  <option value="Traditional IRA">Traditional IRA</option>
+                  <option value="Roth IRA">Roth IRA</option>
+                  <option value="HSA">HSA</option>
+                  <option value="Cash">Cash</option>
+                </select>
+              </label>
+            </div>
+            <div class="form-row">
+              <label>Asset / ticker <input type="text" name="asset" placeholder="VTI or CASH_USD" required></label>
+              <label>Shares / $ amount <input type="number" step="any" name="shares" required></label>
+              <label>Cost/share (blank for cash) <input type="number" step="any" name="cost_per_share"></label>
+              <label>Acquired (YYYY-MM-DD) <input type="text" name="acquired_date" placeholder="YYYY-MM-DD"></label>
+            </div>
+            <button type="submit" class="btn primary">Add row</button>
+          </form>
+
+          <form id="form-home" class="subcard form-card">
+            <h3>Home value</h3>
+            <div class="form-row">
+              <label>Home address <input type="text" name="address" id="home-addr-input" placeholder="123 Main St"></label>
+              <label>Applied home value ($) <input type="number" step="any" name="applied_value" id="home-val-input" required></label>
+            </div>
+            <button type="submit" class="btn primary">Save home value</button>
+          </form>
+        </div>
+
+        <div class="action-grid">
+          <form id="form-add-account" class="subcard form-card">
+            <h3>Register new account</h3>
+            <div class="form-row">
+              <label>Bank <input type="text" name="bank" required placeholder="Vanguard"></label>
+              <label>Account <input type="text" name="account" required placeholder="Roth IRA"></label>
+              <label>Type
+                <select name="account_type">
+                  <option value="Taxable">Taxable</option>
+                  <option value="Traditional IRA">Traditional IRA</option>
+                  <option value="Roth IRA">Roth IRA</option>
+                  <option value="HSA">HSA</option>
+                  <option value="Cash">Cash</option>
+                </select>
+              </label>
+            </div>
+            <button type="submit" class="btn secondary">Add account</button>
+          </form>
+
+          <form id="form-upload-csv" class="subcard form-card">
+            <h3>Upload template CSV</h3>
+            <p class="hint">Upserts equities by lot key and overwrites each account's CASH_USD balance (never inserts a duplicate cash row).</p>
+            <div class="form-row">
+              <label>Template CSV file <input type="file" id="csv-file-input" accept=".csv,text/csv"></label>
+            </div>
+            <button type="submit" class="btn secondary">Upload &amp; merge CSV</button>
+          </form>
+        </div>
+      </section>
+
+      <section id="allocation" class="panel" data-panel="allocation">
+        <div class="panel-head">
+          <h2>Allocation vs STANDARD 15/15/35/15/20</h2>
+          <span class="sub" id="alloc-total">Total --</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table sticky-first" id="alloc-table">
+            <thead>
+              <tr>
+                <th>Bucket</th>
+                <th>Actual $</th>
+                <th>Actual %</th>
+                <th>Standard %</th>
+                <th>Deviation</th>
+                <th>Rebalance $</th>
+              </tr>
+            </thead>
+            <tbody id="alloc-body"></tbody>
+          </table>
+        </div>
+        <div class="chart-box" id="alloc-chart-box"></div>
+      </section>
+
+      <section id="drift" class="panel" data-panel="drift">
+        <div class="panel-head">
+          <h2>Drift vs STANDARD</h2>
+          <div class="inline-controls">
+            <label class="check-label"><input type="checkbox" id="chk-show-std" checked> Show standard</label>
+            <button type="button" id="btn-log-close" class="btn secondary sm">Log today's close</button>
+          </div>
+        </div>
+        <div id="drift-summary" class="drift-summary"></div>
+        <div id="drift-notice-box"></div>
+        <div class="chart-box" id="drift-chart-box"></div>
+        <p class="hint">Chart: Actual = logged closes; Standard = one segment from the Jan-1 (or Dec Y−1) baseline point to today's standard total. Missing baseline reads unknown ("--") — never anchored to a mid-year first row.</p>
+
+        <form id="form-seed-drift" class="subcard form-card">
+          <h3>Seed / edit Jan-1 drift baseline</h3>
+          <div class="form-row">
+            <label>Date (Dec Y−1 or Jan 1–7) <input type="text" name="date" id="seed-date" required placeholder="2026-01-01"></label>
+            <label>Liquid ($) <input type="number" step="any" name="liquid" id="seed-liquid" required></label>
+            <label>Home ($) <input type="number" step="any" name="home" id="seed-home" required></label>
+          </div>
+          <button type="submit" class="btn secondary">Save baseline row</button>
+        </form>
+      </section>
+
+      <section id="backup" class="panel" data-panel="backup">
+        <h2>Backup</h2>
+        <form id="form-backup-folder" class="form-inline">
+          <label>Cloud-synced backup folder (Google Drive / OneDrive / Dropbox)
+            <input type="text" id="backup-folder-input" name="folder" placeholder="C:\Users\...\Google Drive\portfolio_hub">
+          </label>
+          <button type="submit" class="btn secondary">Save folder</button>
+        </form>
+        <p class="sub" id="backup-last">Last backup: never</p>
+
+        <div class="action-grid">
+          <form id="form-backup-run" class="subcard form-card">
+            <h3>Run encrypted backup</h3>
+            <p class="hint">Encrypts all 5 data files with AES-256-GCM + scrypt (same format as desktop). Passphrase is never stored or logged.</p>
+            <div class="form-row">
+              <label>Passphrase <input type="password" name="passphrase" autocomplete="new-password" required></label>
+              <label>Confirm passphrase <input type="password" name="confirm_passphrase" autocomplete="new-password" required></label>
+            </div>
+            <button type="submit" class="btn primary">Run encrypted backup</button>
+          </form>
+
+          <form id="form-backup-restore" class="subcard form-card">
+            <h3>Restore encrypted backup</h3>
+            <div class="form-row">
+              <label>Backup set
+                <select name="set_name" id="backup-set-select"></select>
+              </label>
+              <label>Passphrase <input type="password" name="passphrase" autocomplete="current-password" required></label>
+            </div>
+            <button type="submit" class="btn secondary">Restore backup</button>
+          </form>
+        </div>
+
+        <div class="warn-box" role="note">
+          <strong>Plaintext CSV download is not encrypted and not passphrase-protected</strong> — anyone with the file can read your holdings. Encrypted backup above is the safe default.
+          <div class="warn-actions">
+            <a id="btn-download-csv" class="btn secondary" href="#">Download backup CSV (plaintext)</a>
+          </div>
+        </div>
+      </section>
+
+      <section id="how" class="panel" data-panel="how">
+        <h2>How This Works</h2>
+        <p>Every figure on this page is computed deterministically in <code>portfolio_calc.py</code> from your local files beside the app (<code>portfolio.csv</code>, <code>profile.json</code>, <code>drift_log.csv</code>, <code>prices_cache.json</code>, <code>accounts.json</code>). Data stays on your machine; this server binds <code>127.0.0.1</code> only and requires your per-launch token on every API call.</p>
+        <p><strong>One-time setup questions:</strong> Family size derives your annual MAGI ceiling (138% FPL), and home address / applied home value feed Real Estate in net worth, allocation, and drift. There is no separate Settings panel — edit setup values here and they save directly to <code>profile.json</code>.</p>
+
+        <form id="form-setup" class="subcard form-card">
+          <h3>Setup values (saved in profile.json)</h3>
+          <div class="form-row">
+            <label>Family size <input type="number" min="1" step="1" name="family_size" id="setup-family-size"></label>
+            <label>MAGI ceiling ($/yr) <input type="number" step="any" name="magi_ceiling_annual" id="setup-magi-ceiling"></label>
+            <label class="check-label"><input type="checkbox" name="derive_magi_ceiling" id="setup-derive-magi"> Derive MAGI ceiling from family size</label>
+          </div>
+          <div class="form-row">
+            <label>Other annual income ($) <input type="number" step="any" name="other_annual_income" id="setup-other-income"></label>
+            <label>Other realized gains YTD ($) <input type="number" step="any" name="other_realized_gains_current_year" id="setup-other-gains"></label>
+            <label>Date of birth (YYYY-MM) <input type="text" name="date_of_birth" id="setup-dob" placeholder="1968-05"></label>
+          </div>
+          <div class="form-row">
+            <label>Owner SS ($/mo) <input type="number" step="any" name="ss_owner_monthly" id="setup-ss-owner"></label>
+            <label>Spouse SS ($/mo) <input type="number" step="any" name="ss_spouse_monthly" id="setup-ss-spouse"></label>
+            <label>After-65 AGI threshold ($/yr) <input type="number" step="any" name="after65_agi_threshold" id="setup-agi-thresh"></label>
+          </div>
+          <div class="form-row">
+            <label>Home address <input type="text" name="home_address" id="setup-home-addr"></label>
+            <label>Applied home value ($) <input type="number" step="any" name="home_applied_value" id="setup-home-val"></label>
+            <label>Home purchase price ($) <input type="number" step="any" name="home_purchase_price" id="setup-home-cost"></label>
+          </div>
+          <div class="form-row">
+            <label>Gains cap note <input type="text" name="cap_note" id="setup-cap-note" placeholder="e.g. Medi-Cal"></label>
+            <label class="check-label"><input type="checkbox" name="employer_medical_cover" id="setup-emp-cover"> Employer medical cover (MAGI N/A)</label>
+          </div>
+          <button type="submit" class="btn primary">Save setup</button>
+        </form>
+      </section>
+    </main>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

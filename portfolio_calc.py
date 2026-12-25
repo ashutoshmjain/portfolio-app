@@ -168,20 +168,48 @@ def load_price_cache(path):
     return {}
 
 
-def save_price_cache(path, prices, as_of):
-    # Preserve the watchlist section — a price refresh must not wipe it.
+def load_price_cache_meta(path):
+    """Return {as_of, day_pct} from prices_cache.json (empty defaults if absent)."""
+    if os.path.exists(path):
+        try:
+            with open(path) as f:
+                d = json.load(f)
+            if isinstance(d, dict):
+                dp = d.get("day_pct")
+                return {
+                    "as_of": str(d.get("as_of") or ""),
+                    "day_pct": {
+                        k: float(v) for k, v in dp.items()
+                        if isinstance(v, (int, float))
+                    } if isinstance(dp, dict) else {},
+                }
+        except (ValueError, OSError):
+            pass
+    return {"as_of": "", "day_pct": {}}
+
+
+def save_price_cache(path, prices, as_of, day_pct=None):
+    # Preserve the watchlist, year_start, and day_pct sections — a price
+    # refresh must not wipe them.
     d = {}
     try:
         with open(path) as f:
             old = json.load(f)
-        if isinstance(old, dict) and isinstance(old.get("watchlist"), dict):
-            d["watchlist"] = old["watchlist"]
-        # Year-start prices accumulate per-year the same way: a refresh
-        # must never wipe a prior year's cached starts.
-        if isinstance(old, dict) and isinstance(old.get("year_start"), dict):
-            d["year_start"] = old["year_start"]
+        if isinstance(old, dict):
+            if isinstance(old.get("watchlist"), dict):
+                d["watchlist"] = old["watchlist"]
+            if isinstance(old.get("year_start"), dict):
+                d["year_start"] = old["year_start"]
+            if isinstance(old.get("day_pct"), dict):
+                d["day_pct"] = dict(old["day_pct"])
     except (ValueError, OSError):
         pass
+    if isinstance(day_pct, dict):
+        merged_dp = dict(d.get("day_pct") or {})
+        for k, v in day_pct.items():
+            if isinstance(v, (int, float)):
+                merged_dp[k] = round(float(v), 6)
+        d["day_pct"] = merged_dp
     d.update({k: v for k, v in prices.items()
               if isinstance(v, (int, float))})
     d["as_of"] = as_of
@@ -1307,17 +1335,21 @@ def upload_result_text(total, updated, inserted, source, collapses=None):
     return full, short
 
 
-def drift_chart_series(log_rows, year=None):
+def drift_chart_series(log_rows, year=None, today_standard_total=None,
+                       today_date=None):
     """Shape Actual vs Standard series for the drift chart (pure, testable
     without matplotlib).
 
     Chart honesty:
-    - Actual plots every logged row in date order.
-    - When a valid calendar-year baseline exists (Dec Y-1 or Jan 1..7 Y),
-      Standard starts at the baseline date anchored at baseline["actual_total"]
-      and continues through subsequent logged rows.
+    - Actual plots every logged close in date order.
+    - When a valid calendar-year baseline exists (Dec Y-1 or Jan 1..7 Y):
+      Standard is ONE segment from the baseline point
+      (baseline["date"], baseline["actual_total"]) directly to the end point
+      (today_date or last logged date, today_standard_total or last logged
+      standard_total) — no flat Jan-Oct segment, no stale logged standard
+      totals.
     - When no valid baseline exists, Standard is empty (no fictional standard
-      line before/without a baseline).
+      line).
     Returns None when log_rows is empty."""
     if not log_rows:
         return None
@@ -1331,12 +1363,23 @@ def drift_chart_series(log_rows, year=None):
     if base is not None:
         base_date = str(base["date"])
         base_total = base["actual_total"]
-        for r in ordered:
-            d = str(r["date"])
-            if d < base_date:
-                continue
-            std_dates.append(d)
-            standard.append(base_total if d == base_date else r["standard_total"])
+        after_base = [r for r in ordered if str(r["date"]) >= base_date]
+        if today_standard_total is not None:
+            end_date = str(today_date or ordered[-1]["date"])
+            if end_date < base_date:
+                end_date = base_date
+            std_dates = [base_date]
+            standard = [base_total]
+            if end_date > base_date:
+                std_dates.append(end_date)
+                standard.append(float(today_standard_total))
+        elif len(after_base) >= 2:
+            end_row = after_base[-1]
+            std_dates = [base_date, str(end_row["date"])]
+            standard = [base_total, end_row["standard_total"]]
+        elif len(after_base) == 1:
+            std_dates = [base_date]
+            standard = [base_total]
     return {
         "actual_dates": actual_dates,
         "actual": actual,
@@ -1347,7 +1390,8 @@ def drift_chart_series(log_rows, year=None):
 
 
 def make_drift_chart(fig, log_rows, light=False, panel_bg=None,
-                     text_color=None, year=None):
+                     text_color=None, year=None,
+                     today_standard_total=None, today_date=None):
     """Actual vs Standard daily close — Y axis EXACTLY 2M-5M, ticks every 100K.
 
     This is the chart the user left Google Sheets for: the old 0-5M axis
@@ -1360,7 +1404,11 @@ def make_drift_chart(fig, log_rows, light=False, panel_bg=None,
     matplotlib's epoch-zero (1969/1970) default ticks, which read as real
     data; returning None keeps both copies honest.
     """
-    series = drift_chart_series(log_rows, year=year)
+    series = drift_chart_series(
+        log_rows, year=year,
+        today_standard_total=today_standard_total,
+        today_date=today_date,
+    )
     if series is None:
         return None
     import matplotlib.dates as mdates
@@ -2293,6 +2341,9 @@ PROFILE_DEFAULTS = {
     "other_realized_gains_note": "",
     # Spending figures are COMPUTED from live values (spending_capacity),
     # never entered. Settings hold only the policy inputs below.
+    # Household size (optional one-time setup question used to derive the
+    # 138% FPL MAGI ceiling; blank preserves magi_ceiling_annual directly).
+    "family_size": "",
     # Medi-Cal MAGI ceiling $/yr (program rule, not personal data).
     "magi_ceiling_annual": 25000,
     # Other annual income $/yr (W-2/pension). Blank/zero for none.
@@ -2351,6 +2402,20 @@ def load_profile(path):
 def save_profile(path, prof):
     with open(path, "w") as f:
         json.dump(prof, f, indent=1, sort_keys=True)
+
+
+def magi_ceiling_for_family_size(family_size):
+    """Derive 138% FPL annual MAGI ceiling (48 contiguous states, 2026 FPL:
+    $15,960 for 1 + $5,680 per additional person). Returns int or None."""
+    try:
+        n = int(str(family_size).strip())
+    except (ValueError, TypeError):
+        return None
+    if n < 1:
+        return None
+    import math
+    fpl = 15960 + 5680 * (n - 1)
+    return int(math.ceil(fpl * 1.38))
 
 
 # ================= plugin utilities (framework) =================

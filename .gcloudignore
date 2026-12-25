@@ -23,6 +23,8 @@ prompts/
 tests/
 plugins/
 portfolio_app.py
+local_app.py
+local_web/
 requirements.txt
 README.md
 LICENSE

@@ -144,9 +144,11 @@ seed from the user's records or start from today and say so.
   (`date`, `liquid`, `home`) as data — in the desktop app under
   **Danger Zone → Drift baseline** — writing a dated row to
   `drift_log.csv` (carried by backup/restore, never hardcoded).
-- **Chart honesty:** anchor the standard line at the baseline total
-  on the baseline date, and do not plot a standard line when no
-  valid baseline row exists.
+- **Chart honesty:** Actual = logged closes; Standard = one segment
+  from the Jan-1 (or Dec `Y-1`) baseline total on the baseline date
+  to today's standard total (no flat Jan–Oct segment, no stale logged
+  standard totals). Do not plot a standard line when no valid
+  baseline row exists.
 
 ### Spending capacity
 Computed, not entered. Before 65: reachable money (non-IRA)

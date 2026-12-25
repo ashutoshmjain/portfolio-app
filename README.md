@@ -35,22 +35,18 @@ Your real portfolio belongs in your own private Space, never in
 this repo and never on a public page. This repo is code only: no
 holdings, no account data, no API keys.
 
-## Or run it as an independent Windows app
+## Or run it locally on Windows (local web UI)
 
-Same computation core, same data model, everything local on your
-PC — no Muse needed:
+Same computation core (`portfolio_calc.py`), same Space flow, same local files on your PC — no Muse needed:
 
 ```
 git clone https://github.com/ashutoshmjain/portfolio-app
 cd portfolio-app
 pip install -r requirements.txt
-python portfolio_app.py
+python local_app.py
 ```
 
-Your data lives beside the app in `portfolio.csv` and
-`profile.json` (both gitignored, never committed). Add accounts
-and holdings in the app, or upload a filled template. Encrypted
-backup to a folder you choose; restore needs your passphrase.
+`local_app.py` binds **`127.0.0.1` only** and opens a browser tab with a per-launch token (`http://127.0.0.1:<port>/?token=...`). Your data lives beside the app in `portfolio.csv`, `profile.json`, `drift_log.csv`, `prices_cache.json`, and `accounts.json` (all gitignored, never committed). Setup values (family size / MAGI ceiling, income, DOB, SS, home address & value) live in the **How This Works** section — there is no separate Settings panel. Encrypted backup to a folder you choose; restore needs your passphrase. *(Legacy Tkinter GUI `python portfolio_app.py` remains runnable during transition but is deprecated.)*
 
 ## How it works on Muse — the repo is the method
 
