@@ -111,13 +111,16 @@ def _backup_sets(folder: str) -> list[str]:
     except OSError:
         return sets
     for name in names:
-        setdir = os.path.join(folder, name)
-        if not (name.startswith("backup-") and os.path.isdir(setdir)):
+        full = os.path.join(folder, name)
+        if name.startswith("backup-") and name.endswith(".rpb") and os.path.isfile(full):
+            sets.append(name)
             continue
-        if not os.path.isfile(os.path.join(setdir, "keyparams.json")):
+        if not (name.startswith("backup-") and os.path.isdir(full)):
+            continue
+        if not os.path.isfile(os.path.join(full, "keyparams.json")):
             continue
         if all(
-            os.path.isfile(os.path.join(setdir, n + ".json.enc"))
+            os.path.isfile(os.path.join(full, n + ".json.enc"))
             for n in pc.BACKUP_DATASETS
         ):
             sets.append(name)
@@ -524,6 +527,44 @@ class LocalStore:
                 except OSError:
                     quotes_as_of = ""
 
+            exp_proj = pc.expense_projection(profile, today=today)
+            cap_proj = pc.capacity_projection(lots, prices, home_value, profile, today=today)
+            settings_v2 = pc.export_settings_v2(profile)
+            spending_obj = {
+                "before65": sp["before65"],
+                "before65_fmt": pc.fmt_usd(sp["before65"]),
+                "before65_mo_fmt": (
+                    pc.fmt_usd(sp["before65"] / 12.0)
+                    if sp["before65"] is not None else "—"
+                ),
+                "after65_base": sp["after65_base"],
+                "after65_base_fmt": pc.fmt_usd(sp["after65_base"]),
+                "after65_allin": sp["after65_allin"],
+                "after65_allin_fmt": pc.fmt_usd(sp["after65_allin"]),
+                "turns65": sp["turns65"],
+                "div_years": sp["div_years"],
+                "under65_fmt": pc.fmt_usd(sp["under65"]),
+                "ira_fmt": pc.fmt_usd(sp["ira"]),
+                "realizable": sp["realizable"],
+                "realizable_fmt": pc.fmt_usd(sp["realizable"]),
+                "real_cash_fmt": pc.fmt_usd(sp["real_cash"]),
+                "cap": sp["cap"],
+                "cap_fmt": pc.fmt_usd(sp["cap"]),
+                "cap_note": cap_note,
+                "realized": sp["realized"],
+                "realized_fmt": pc.fmt_usd(sp["realized"]),
+                "headroom": sp["headroom"],
+                "headroom_fmt": pc.fmt_usd(sp["headroom"]),
+                "magi": sp["magi"],
+                "magi_fmt": pc.fmt_usd(sp["magi"]),
+                "ceiling": sp["ceiling"],
+                "ceiling_fmt": pc.fmt_usd(sp["ceiling"]),
+                "other_fmt": pc.fmt_usd(sp["other"]),
+                "magi_status": sp["magi_status"],
+                "agi_total_fmt": pc.fmt_usd(sp["agi_total"]),
+                "agi_threshold_fmt": pc.fmt_usd(sp["agi_threshold"]),
+            }
+
             return {
                 "data_dir": str(self.data_dir),
                 "as_of": quotes_as_of,
@@ -544,6 +585,10 @@ class LocalStore:
                     "cards": cards,
                     "baseline_notice": local_notice,
                 },
+                "rough_cut": spending_obj,
+                "expenses": exp_proj,
+                "capacity": cap_proj,
+                "settings_v2": settings_v2,
                 "spending": {
                     "before65": sp["before65"],
                     "before65_fmt": pc.fmt_usd(sp["before65"]),
@@ -1067,6 +1112,55 @@ class LocalStore:
             pc.save_profile(str(self.profile_json), profile)
             return self.build_dashboard(), f"Backup folder saved: {folder}"
 
+    def export_settings_json_bytes(self) -> tuple[bytes, str]:
+        with self.lock:
+            profile = pc.load_profile(str(self.profile_json))
+            payload = pc.export_settings_v2(profile)
+            raw = (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
+            fname = f"portfolio-settings-{datetime.date.today().strftime('%Y%m%d')}.json"
+            return raw, fname
+
+    def upload_settings_json(self, json_text: str, filename: str = "settings.json") -> tuple[dict | None, str]:
+        with self.lock:
+            if not (json_text or "").strip():
+                return None, "Settings JSON file is empty — nothing changed."
+            try:
+                parsed = json.loads(json_text)
+            except ValueError as exc:
+                return None, f"Invalid JSON in {filename}: {exc}"
+            profile = pc.load_profile(str(self.profile_json))
+            try:
+                new_prof, summary = pc.import_settings_v2(profile, parsed)
+            except ValueError as exc:
+                return None, f"Settings import rejected: {exc}"
+            pc.save_profile(str(self.profile_json), new_prof)
+            return (
+                self.build_dashboard(),
+                f"Imported settings ({filename}, format v{summary['format_version']}, "
+                f"DOB {summary['dob'] or 'unset'}, family {summary['family_size'] or 'unset'}, "
+                f"{summary['child_count']} child DOB(s)).",
+            )
+
+    def update_v2_inputs(self, payload: dict) -> tuple[dict | None, str]:
+        with self.lock:
+            profile = pc.load_profile(str(self.profile_json))
+            try:
+                merged_data = pc.export_settings_v2(profile)
+                for key in ("expense_inputs", "tax_inputs", "growth_pct", "volatility_pct", "monte_carlo"):
+                    if isinstance(payload.get(key), dict):
+                        cur = dict(merged_data.get(key) or {})
+                        cur.update(payload[key])
+                        merged_data[key] = cur
+                if isinstance(payload.get("profile"), dict):
+                    pcur = dict(merged_data.get("profile") or {})
+                    pcur.update(payload["profile"])
+                    merged_data["profile"] = pcur
+                new_prof, _summary = pc.import_settings_v2(profile, merged_data)
+            except ValueError as exc:
+                return None, str(exc)
+            pc.save_profile(str(self.profile_json), new_prof)
+            return self.build_dashboard(), "Projection assumptions saved to profile.json."
+
     def run_encrypted_backup(self, passphrase: str, confirm: str) -> tuple[dict | None, str]:
         with self.lock:
             if not passphrase:
@@ -1089,35 +1183,31 @@ class LocalStore:
                 "drift": drift_rows,
                 "prices": _read_json(self.prices_cache, {}),
                 "accounts": _read_json(self.accounts_json, {"accounts": []}),
-                "_passphrase": passphrase,
             }
             try:
-                keyparams, enc = pc.backup_encrypt(datasets)
+                enc_bytes, manifest = pc.backup_encrypt_single(datasets, passphrase)
             except (ValueError, RuntimeError) as exc:
                 return None, f"Backup failed: {exc}"
-            finally:
-                datasets["_passphrase"] = ""
             stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M")
-            setdir = os.path.join(folder, f"backup-{stamp}")
-            if os.path.exists(setdir):
+            out_name = f"backup-{stamp}.rpb"
+            out_path = os.path.join(folder, out_name)
+            if os.path.exists(out_path):
                 stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-                setdir = os.path.join(folder, f"backup-{stamp}")
+                out_name = f"backup-{stamp}.rpb"
+                out_path = os.path.join(folder, out_name)
             try:
-                os.makedirs(setdir)
-                with open(os.path.join(setdir, "keyparams.json"), "w", encoding="utf-8") as fh:
-                    json.dump(keyparams, fh, indent=1, sort_keys=True)
-                for name in pc.BACKUP_DATASETS:
-                    with open(os.path.join(setdir, name + ".json.enc"), "wb") as fh:
-                        fh.write(enc[name])
+                with open(out_path, "wb") as fh:
+                    fh.write(enc_bytes)
             except OSError as exc:
-                shutil.rmtree(setdir, ignore_errors=True)
                 return None, f"Backup failed: {exc}"
             profile["last_backup_time"] = stamp[:8] + " " + stamp[9:13]
-            profile["last_backup_path"] = setdir
+            profile["last_backup_path"] = out_path
             pc.save_profile(str(self.profile_json), profile)
+            counts = manifest["counts"]
             return (
                 self.build_dashboard(),
-                f"Backed up {len(lots)} rows + settings + drift + prices + registry (encrypted) to {setdir}.",
+                f"Backed up {counts['lots']} rows + {counts['accounts']} accounts + settings + "
+                f"{counts['drift']} drift + {counts['prices']} prices (single-file AES-256-GCM) to {out_path}.",
             )
 
     def restore_encrypted_backup(self, set_name: str, passphrase: str) -> tuple[dict | None, str]:
@@ -1128,19 +1218,24 @@ class LocalStore:
             folder = str(profile.get("backup_folder") or "").strip()
             if not folder or not os.path.isdir(folder):
                 return None, "Set the backup folder first."
-            # Prevent path traversal: set_name must be a valid direct child set
+            # Prevent path traversal: set_name must be a valid direct child backup file or legacy set
             valid_sets = _backup_sets(folder)
             if set_name not in valid_sets:
                 return None, f"Backup set not found: {set_name}"
             setdir = os.path.join(folder, set_name)
             try:
-                with open(os.path.join(setdir, "keyparams.json"), encoding="utf-8") as fh:
-                    keyparams = json.load(fh)
-                payloads = {}
-                for name in pc.BACKUP_DATASETS:
-                    with open(os.path.join(setdir, name + ".json.enc"), "rb") as fh:
-                        payloads[name] = fh.read()
-                data = pc.backup_decrypt(keyparams, payloads, passphrase)
+                if set_name.endswith(".rpb") and os.path.isfile(setdir):
+                    with open(setdir, "rb") as fh:
+                        raw_bytes = fh.read()
+                    data, _manifest = pc.backup_decrypt_single(raw_bytes, passphrase)
+                else:
+                    with open(os.path.join(setdir, "keyparams.json"), encoding="utf-8") as fh:
+                        keyparams = json.load(fh)
+                    payloads = {}
+                    for name in pc.BACKUP_DATASETS:
+                        with open(os.path.join(setdir, name + ".json.enc"), "rb") as fh:
+                            payloads[name] = fh.read()
+                    data = pc.backup_decrypt(keyparams, payloads, passphrase)
             except (ValueError, OSError, RuntimeError) as exc:
                 return None, f"Restore failed: {exc} Current data untouched."
             problems = pc.validate_lot_rows(data.get("lots") or [])
@@ -1291,7 +1386,7 @@ def make_handler(store: LocalStore, token: str, static_dir: Path = STATIC_DIR):
             qs = urllib.parse.parse_qs(parsed.query)
 
             # Static assets (CSS/JS contain zero portfolio data)
-            if path in ("/static/style.css", "/static/app.js"):
+            if path in ("/static/style.css", "/static/app.js", "/static/mc.js"):
                 fname = path.split("/")[-1]
                 fpath = static_dir / fname
                 if not fpath.is_file():
@@ -1352,6 +1447,17 @@ def make_handler(store: LocalStore, token: str, static_dir: Path = STATIC_DIR):
                         },
                     )
                     return
+                if path == "/api/export-settings.json":
+                    data, fname = store.export_settings_json_bytes()
+                    self._send_bytes(
+                        HTTPStatus.OK,
+                        data,
+                        "application/json; charset=utf-8",
+                        extra_headers={
+                            "Content-Disposition": f'attachment; filename="{fname}"'
+                        },
+                    )
+                    return
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown endpoint."})
                 return
 
@@ -1389,6 +1495,13 @@ def make_handler(store: LocalStore, token: str, static_dir: Path = STATIC_DIR):
                 dash, msg = store.update_home(body)
             elif path == "/api/setup":
                 dash, msg = store.update_setup(body)
+            elif path == "/api/v2-inputs":
+                dash, msg = store.update_v2_inputs(body)
+            elif path == "/api/upload-settings":
+                dash, msg = store.upload_settings_json(
+                    body.get("json_text") or "",
+                    filename=pc._s(body.get("filename")) or "settings.json",
+                )
             elif path == "/api/upload-csv":
                 dash, msg, collapses = store.upload_csv(
                     body.get("csv_text") or "",

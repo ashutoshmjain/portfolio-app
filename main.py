@@ -221,7 +221,7 @@ def validate_and_normalize_state(
         else:
             bank = str(item.get("bank") or "Sample Bank").strip()[:80]
             default_atype = "Cash" if asset == "CASH_USD" else "Taxable"
-        atype = str(item.get("account_type") or default_atype).strip()
+        atype = pc.normalize_account_type(item.get("account_type") or default_atype)
         if atype not in ALLOWED_ACCOUNT_TYPES:
             raise ValueError(
                 f"Lot #{idx + 1}: unsupported account_type {atype!r}."
@@ -528,6 +528,9 @@ def compute_view_payload(
         "price_as_of": as_of_map,
         "accounts": bundle["accounts"],
         "allowed_tickers": sorted(bundle["allowed_tickers"]),
+        "expenses": pc.expense_projection(profile, today=SNAPSHOT_DATE),
+        "capacity": pc.capacity_projection(lots, prices, home_value, profile, today=SNAPSHOT_DATE),
+        "settings_v2": pc.export_settings_v2(profile),
     }
 
 
@@ -875,7 +878,11 @@ def _render_shell(
 ) -> str:
     demo_cls = ' class="active"' if active == "demo" else ""
     install_cls = ' class="active"' if active == "install" else ""
-    script_tag = '\n  <script src="/static/app.js" defer></script>' if include_js else ""
+    script_tag = (
+        '\n  <script src="/static/mc.js" defer></script>'
+        '\n  <script src="/static/app.js" defer></script>'
+        if include_js else ""
+    )
     theme_init = (
         "<script>(function(){try{"
         "var p=localStorage.getItem('portfolio_demo_theme')||'auto';"
@@ -969,7 +976,9 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
     payload_json = _safe_json_for_script(initial)
 
     extra_nav = """
-        <a class="nav-sub" href="#sec-spending">Spending</a>
+        <a class="nav-sub" href="#sec-spending">Rough Cut</a>
+        <a class="nav-sub" href="#sec-expenses">Expenses</a>
+        <a class="nav-sub" href="#sec-capacity">Capacity</a>
         <a class="nav-sub" href="#sec-liquidity">Liquidity</a>
         <a class="nav-sub" href="#sec-holdings">Holdings</a>
         <a class="nav-sub" href="#sec-allocation">Allocation</a>
@@ -1028,10 +1037,10 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
         </div>
       </section>
 
-      <div class="two-col" data-panel="spending">
-        <section class="panel" id="sec-spending" aria-label="Spending capacity">
-          <h2>Spending Capacity</h2>
-          {_guide_note_html("Spending is computed, not entered. Before 65, reachable money (non-IRA) divided by whole years to 65 (15 years for this age-50 sample persona); after 65, IRAs spread over 65 to 85 plus Social Security. Change a holding and allowed spending moves &mdash; the budget answers to the portfolio.", "spending")}
+      <div class="two-col" data-panel="rough_cut">
+        <section class="panel" id="sec-spending" aria-label="Rough Cut capacity">
+          <h2>Rough Cut</h2>
+          {_guide_note_html("Pool divided by years &mdash; no growth, tax, or inflation. Refined year-by-year projection appears in Expenses and Capacity below. Change a holding and allowed spending moves &mdash; the budget answers to the portfolio.", "spending")}
           <div class="summary-lines" id="spending-body">
             <p>Allowed spending: {_esc(initial['spending']['before65_fmt'])}/yr before 65.</p>
           </div>
@@ -1039,11 +1048,73 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
 
         <section class="panel" id="sec-gains" aria-label="Gains headroom and MAGI status">
           <h2>Gains Headroom &amp; MAGI Status</h2>
-          {_guide_note_html("Realized capital gains are the lever you control. The annual gains cap is derived &mdash; 138% FPL MAGI ceiling for a family of 2 ($29,864) minus other income &mdash; never hardcoded. Headroom is how much more gain fits this year before crossing the ceiling.", "gains")}
+          {_guide_note_html("Realized capital gains are the lever you control. The annual gains cap is derived &mdash; 138% FPL MAGI ceiling for a family of 2 ($29,864) minus other income &mdash; never hardcoded. Medi-Cal is an optional plugin concern, not a core planning pillar.", "gains")}
           <dl class="kv" id="gains-kv"></dl>
           <p class="footer-note" id="magi-line"></p>
         </section>
       </div>
+
+      <section class="panel" id="sec-expenses" data-panel="expenses" aria-label="Expense projection">
+        <h2>Expense Projection</h2>
+        <p class="panel-note" id="demo-exp-summary">
+          Four buckets (Living, Education for 2 sample children from age 18, Medical until 65/Medicare, Property tax) + informative-guess federal/CA tax gross-up, inflated 6%/yr to age 80. Age-65 row highlighted.
+        </p>
+        <div class="chart-wrap" id="demo-exp-chart"></div>
+        <div class="table-wrap" style="max-height:340px;overflow-y:auto">
+          <table>
+            <thead>
+              <tr>
+                <th>Year</th>
+                <th class="num">Age</th>
+                <th class="num">Living</th>
+                <th class="num">Education</th>
+                <th class="num">Medical</th>
+                <th class="num">Property tax</th>
+                <th class="num">Other income</th>
+                <th class="num">Tax (guess)</th>
+                <th class="num">Net total</th>
+              </tr>
+            </thead>
+            <tbody id="demo-exp-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" id="sec-capacity" data-panel="capacity" aria-label="Capacity and Monte Carlo">
+        <h2>Capacity &amp; Monte Carlo</h2>
+        <p class="panel-note">
+          Five buckets grow (BTC 8% &middot; Gold 2% &middot; Equities 6% &middot; Cash 0% &middot; Home 2%, home never drawn), yearly rebalance to STANDARD, taxable first, IRA untouched until taxable exhausted or RMD at 75.
+        </p>
+        <div class="demo-banner" id="demo-cap-verdict" role="status"></div>
+        <div class="chart-wrap" id="demo-cap-chart"></div>
+        <div class="table-wrap" style="max-height:340px;overflow-y:auto;margin-bottom:16px">
+          <table>
+            <thead>
+              <tr>
+                <th>Year</th>
+                <th class="num">Age</th>
+                <th class="num">Expenses incl tax</th>
+                <th class="num">From taxable</th>
+                <th class="num">From IRA</th>
+                <th class="num">RMD</th>
+                <th class="num">Liquid</th>
+                <th class="num">Home</th>
+                <th class="num">Net worth</th>
+              </tr>
+            </thead>
+            <tbody id="demo-cap-body"></tbody>
+          </table>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+          <h3 style="margin:0">Monte Carlo (1,000 seeded paths, client-side)</h3>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-demo-run-mc">Run 1,000 paths</button>
+        </div>
+        <div class="cards" id="demo-mc-cards" style="margin-bottom:10px"></div>
+        <div class="chart-wrap" id="demo-mc-chart"></div>
+        <p class="footer-note">
+          Assumptions: independent normal annual draws per bucket (vols BTC 50% / Gold 15% / Equities 16% / Cash 0% / Home 5%, inflation SD 2%), yearly rebalance to STANDARD, same expense/tax/taxable-first/RMD-at-75 model.
+        </p>
+      </section>
 
       <section class="panel" id="sec-liquidity" data-panel="liquidity" aria-label="Liquidity by bank and account">
         <h2>Liquidity by Bank &amp; Account</h2>
@@ -1176,14 +1247,15 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
       <section class="panel" id="sec-backup" data-panel="backup" aria-label="Backup and CSV export">
         <h2>Backup &amp; CSV</h2>
         <p class="panel-note">
-          In the local desktop app, encrypted backup (AES-256-GCM + passphrase) saves all five data files to your cloud-synced folder and template CSV upload upserts your holdings.
+          In the local desktop app, single-file encrypted backup (<code>.rpb</code>, AES-256-GCM + passphrase) saves all holdings, settings, expense/tax/growth/volatility inputs, drift log, and prices to your cloud-synced folder.
         </p>
         <div class="action-bar" style="margin-bottom:10px">
           <a class="btn btn-primary" href="/api/export.csv" id="btn-download-sample-csv">Download sample CSV (plaintext)</a>
+          <a class="btn" href="/api/export-settings.json" id="btn-download-sample-settings">Download sample settings JSON (plaintext)</a>
           <button type="button" class="btn" disabled title="Available in the local app only">Run encrypted backup (local app only)</button>
         </div>
         <p class="footer-note">
-          <strong>Demo limitation:</strong> Encrypted backup/restore and CSV upload are disabled on this stateless public demo (nothing is stored on the server). Plaintext CSV download is <strong>not encrypted</strong> &mdash; it exports the synthetic sample dataset in exact template format so you can inspect the schema.
+          <strong>Demo limitation:</strong> Encrypted backup/restore and uploads are disabled on this stateless public demo (nothing is stored on the server). Plaintext CSV and settings JSON downloads are <strong>not encrypted</strong> &mdash; they export the synthetic sample dataset in exact v2 schema so you can import both into the local desktop app and reproduce this exact dashboard.
         </p>
       </section>
 
@@ -1288,6 +1360,7 @@ def build_app(
     install_bytes = render_install_page().encode("utf-8")
     css_bytes = (static_dir / "style.css").read_bytes()
     js_bytes = (static_dir / "app.js").read_bytes()
+    mc_bytes = (static_dir / "mc.js").read_bytes()
     quote_service = QuoteService(
         allowed_tickers=bundle["allowed_tickers"],
         fetcher=quote_fetcher,
@@ -1302,6 +1375,7 @@ def build_app(
             "/how-it-works": ("text/html; charset=utf-8", install_bytes),
             "/static/style.css": ("text/css; charset=utf-8", css_bytes),
             "/static/app.js": ("application/javascript; charset=utf-8", js_bytes),
+            "/static/mc.js": ("application/javascript; charset=utf-8", mc_bytes),
             "/healthz": ("text/plain; charset=utf-8", b"ok\n"),
             "/health": ("text/plain; charset=utf-8", b"ok\n"),
         },
@@ -1375,6 +1449,20 @@ def make_handler(app: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
 
         def _serve_get(self, send_body: bool) -> None:
             path = urlsplit(self.path).path
+            if path == "/api/export-settings.json":
+                payload = pc.export_settings_v2(bundle["profile"])
+                raw = (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
+                fname = f"portfolio-sample-settings-{SNAPSHOT_DATE.strftime('%Y%m%d')}.json"
+                self._send(
+                    HTTPStatus.OK,
+                    "application/json; charset=utf-8",
+                    raw,
+                    send_body=send_body,
+                    extra_headers={
+                        "Content-Disposition": f'attachment; filename="{fname}"'
+                    },
+                )
+                return
             if path == "/api/export.csv":
                 buf = io.StringIO()
                 w = csv.DictWriter(buf, fieldnames=pc.LOT_FIELDS)

@@ -1607,8 +1607,36 @@ LOT_FIELDS = ["bank", "account", "account_type", "asset", "shares",
 ACCOUNT_TYPES = ["Traditional IRA", "Roth IRA", "Taxable", "HSA", "Cash"]
 CASH_ASSET = "CASH_USD"
 
+# Friendly / lowercase CSV aliases -> canonical ACCOUNT_TYPES
+ACCOUNT_TYPE_ALIASES = {
+    "taxable": "Taxable",
+    "brokerage": "Taxable",
+    "ira": "Traditional IRA",
+    "traditional ira": "Traditional IRA",
+    "trad ira": "Traditional IRA",
+    "roth": "Roth IRA",
+    "roth ira": "Roth IRA",
+    "hsa": "HSA",
+    "cash": "Cash",
+    "savings": "Cash",
+    "checking": "Cash",
+    "money market": "Cash",
+}
+
 # Lots needing neither cost nor dates (complete by nature).
 RETIREMENT_TYPES = {"Traditional IRA", "Roth IRA", "HSA"}
+
+
+def normalize_account_type(raw):
+    """Map canonical or friendly account_type strings (e.g. 'taxable', 'ira',
+    'savings') to canonical ACCOUNT_TYPES. Unknown non-empty strings pass
+    through unchanged so validation rejects them clearly."""
+    s = _s(raw)
+    if not s:
+        return ""
+    if s in ACCOUNT_TYPES:
+        return s
+    return ACCOUNT_TYPE_ALIASES.get(s.lower(), s)
 
 
 def _fnum(x):
@@ -1710,7 +1738,7 @@ def load_portfolio_with_notices(path):
             raw_lots.append({
                 "bank": _s(row.get("bank")),
                 "account": _s(row.get("account")),
-                "account_type": _s(row.get("account_type")),
+                "account_type": normalize_account_type(row.get("account_type")),
                 "asset": _s(row.get("asset")),
                 "shares": _fnum(row.get("shares")),
                 "cost": _fnum(row.get("cost_per_share")),
@@ -1913,7 +1941,7 @@ def validate_lot_rows(rows, existing=None, today=None):
     for lino, r in enumerate(rows, start=2):
         acct = _s(r.get("account"))
         asset = _s(r.get("asset"))
-        atype = _s(r.get("account_type"))
+        atype = normalize_account_type(r.get("account_type"))
         cash_row = (asset == CASH_ASSET or atype == "Cash")
         if not acct or not asset:
             errors.append("line %d: account and asset are required" % lino)
@@ -1953,7 +1981,7 @@ def validate_lot_rows(rows, existing=None, today=None):
     seen = {}
     for lino, r in enumerate(rows, start=2):
         asset = _s(r.get("asset"))
-        atype = _s(r.get("account_type"))
+        atype = normalize_account_type(r.get("account_type"))
         cash_row = (asset == CASH_ASSET or atype == "Cash")
         try:
             key = lot_key_of(r.get("account"),
@@ -2016,7 +2044,7 @@ def row_to_lot(r):
     return normalize_cash_lot({
         "bank": _s(r.get("bank")),
         "account": _s(r.get("account")),
-        "account_type": _s(r.get("account_type")),
+        "account_type": normalize_account_type(r.get("account_type")),
         "asset": _s(r.get("asset")),
         "shares": _fnum(r.get("shares")),
         "cost": _fnum(r.get("cost_per_share")),
@@ -2850,3 +2878,810 @@ def spending_capacity(prof, lots=None, prices=None, today=None):
             "realizable": realizable, "real_cash": cash_avail,
             "agi_threshold": agi_threshold, "agi_total": agi_total,
             "asof": today.isoformat()}
+
+
+# ================= Version 2: Expense Projection, Capacity, Settings v2, Single-File Backup =================
+
+V2_EXPENSE_DEFAULTS = {
+    "living_annual": 50000.0,
+    "child_dobs": [],
+    "education_annual_per_child": 100000.0,
+    "medical_per_person_monthly": 1000.0,
+    "medical_persons": 2,
+    "property_tax_monthly": 1000.0,
+    "inflation_pct": 6.0,
+}
+
+V2_TAX_DEFAULTS = {
+    "pension_annual": 0.0,
+    "pension_cola_pct": 3.0,
+    "dividends_annual": 0.0,
+    "wages_annual": 0.0,
+    "wages_through_year": 0,
+    "social_security_owner_annual": 0.0,
+    "social_security_spouse_annual": 0.0,
+    "ss_cola_pct": 3.0,
+    "gain_share_pct": 100.0,
+}
+
+V2_GROWTH_DEFAULTS = {
+    "bitcoin": 8.0,
+    "gold": 2.0,
+    "equities": 6.0,
+    "cash": 0.0,
+    "home": 2.0,
+}
+
+V2_VOLATILITY_DEFAULTS = {
+    "bitcoin": 50.0,
+    "gold": 15.0,
+    "equities": 16.0,
+    "cash": 0.0,
+    "home": 5.0,
+}
+
+V2_MC_DEFAULTS = {
+    "paths": 1000,
+    "inflation_sd_pct": 2.0,
+    "seed": 42,
+}
+
+# IRS Uniform Lifetime Table (SECURE 2.0: RMDs begin at age 75 for 1960+ cohorts)
+RMD_DIVISORS = {
+    75: 24.6, 76: 23.7, 77: 22.9, 78: 22.0, 79: 21.1, 80: 20.2,
+    81: 19.4, 82: 18.5, 83: 17.7, 84: 16.8, 85: 16.0, 86: 15.2,
+    87: 14.4, 88: 13.7, 89: 12.9, 90: 12.2,
+}
+
+
+def _v2_float(val, default):
+    v = _fnum(val)
+    return float(default) if v is None else float(v)
+
+
+def _v2_int(val, default):
+    v = _fnum(val)
+    return int(default) if v is None else int(round(v))
+
+
+def _parse_birth_year(dob_str):
+    s = _s(dob_str)
+    if len(s) >= 4 and s[:4].isdigit():
+        return int(s[:4])
+    return None
+
+
+def v2_settings_from_profile(prof):
+    """Extract normalized Version 2 expense, tax, growth, volatility, and MC
+    settings from a profile dict (with safe defaults)."""
+    prof = prof or {}
+    raw_exp = prof.get("expense_inputs") if isinstance(prof.get("expense_inputs"), dict) else {}
+    raw_tax = prof.get("tax_inputs") if isinstance(prof.get("tax_inputs"), dict) else {}
+    raw_gr = prof.get("growth_pct") if isinstance(prof.get("growth_pct"), dict) else {}
+    raw_vol = prof.get("volatility_pct") if isinstance(prof.get("volatility_pct"), dict) else {}
+    raw_mc = prof.get("monte_carlo") if isinstance(prof.get("monte_carlo"), dict) else {}
+
+    fam = _v2_int(prof.get("family_size"), 2)
+    if fam < 1:
+        fam = 2
+
+    raw_dobs = raw_exp.get("child_dobs")
+    if isinstance(raw_dobs, str):
+        child_dobs = [s.strip() for s in raw_dobs.split(",") if s.strip()]
+    elif isinstance(raw_dobs, list):
+        child_dobs = [_s(d) for d in raw_dobs if _s(d)]
+    else:
+        child_dobs = []
+
+    exp = {
+        "living_annual": _v2_float(raw_exp.get("living_annual"), V2_EXPENSE_DEFAULTS["living_annual"]),
+        "child_dobs": child_dobs,
+        "education_annual_per_child": _v2_float(
+            raw_exp.get("education_annual_per_child"),
+            V2_EXPENSE_DEFAULTS["education_annual_per_child"],
+        ),
+        "medical_per_person_monthly": _v2_float(
+            raw_exp.get("medical_per_person_monthly"),
+            V2_EXPENSE_DEFAULTS["medical_per_person_monthly"],
+        ),
+        "medical_persons": _v2_int(raw_exp.get("medical_persons"), fam),
+        "property_tax_monthly": _v2_float(
+            raw_exp.get("property_tax_monthly"),
+            V2_EXPENSE_DEFAULTS["property_tax_monthly"],
+        ),
+        "inflation_pct": _v2_float(raw_exp.get("inflation_pct"), V2_EXPENSE_DEFAULTS["inflation_pct"]),
+    }
+
+    ss_owner_default = _v2_float(prof.get("ss_owner_monthly"), 0.0) * 12.0
+    ss_spouse_default = _v2_float(prof.get("ss_spouse_monthly"), 0.0) * 12.0
+    tax = {
+        "pension_annual": _v2_float(raw_tax.get("pension_annual"), V2_TAX_DEFAULTS["pension_annual"]),
+        "pension_cola_pct": _v2_float(raw_tax.get("pension_cola_pct"), V2_TAX_DEFAULTS["pension_cola_pct"]),
+        "dividends_annual": _v2_float(raw_tax.get("dividends_annual"), V2_TAX_DEFAULTS["dividends_annual"]),
+        "wages_annual": _v2_float(raw_tax.get("wages_annual"), V2_TAX_DEFAULTS["wages_annual"]),
+        "wages_through_year": _v2_int(raw_tax.get("wages_through_year"), V2_TAX_DEFAULTS["wages_through_year"]),
+        "social_security_owner_annual": _v2_float(
+            raw_tax.get("social_security_owner_annual"), ss_owner_default
+        ),
+        "social_security_spouse_annual": _v2_float(
+            raw_tax.get("social_security_spouse_annual"), ss_spouse_default
+        ),
+        "ss_cola_pct": _v2_float(raw_tax.get("ss_cola_pct"), V2_TAX_DEFAULTS["ss_cola_pct"]),
+        "gain_share_pct": max(
+            0.0, min(100.0, _v2_float(raw_tax.get("gain_share_pct"), V2_TAX_DEFAULTS["gain_share_pct"]))
+        ),
+    }
+
+    growth = {
+        k: _v2_float(raw_gr.get(k), default) for k, default in V2_GROWTH_DEFAULTS.items()
+    }
+    vol = {
+        k: max(0.0, _v2_float(raw_vol.get(k), default))
+        for k, default in V2_VOLATILITY_DEFAULTS.items()
+    }
+    mc = {
+        "paths": max(100, min(5000, _v2_int(raw_mc.get("paths"), V2_MC_DEFAULTS["paths"]))),
+        "inflation_sd_pct": max(
+            0.0, _v2_float(raw_mc.get("inflation_sd_pct"), V2_MC_DEFAULTS["inflation_sd_pct"])
+        ),
+        "seed": _v2_int(raw_mc.get("seed"), V2_MC_DEFAULTS["seed"]),
+    }
+    return {
+        "expense_inputs": exp,
+        "tax_inputs": tax,
+        "growth_pct": growth,
+        "volatility_pct": vol,
+        "monte_carlo": mc,
+    }
+
+
+def export_settings_v2(prof):
+    """Export machine-readable Version 2 settings JSON (exact schema matching
+    sample-data/sample-settings.json)."""
+    prof = prof or {}
+    v2 = v2_settings_from_profile(prof)
+    props = prof.get("properties") if isinstance(prof.get("properties"), list) else []
+    primary = props[0] if props and isinstance(props[0], dict) else {}
+    home_val = _fnum(primary.get("applied_value"))
+    home_cost = _fnum(prof.get("home_purchase_price"))
+    fam = _fnum(prof.get("family_size"))
+    p_out = {
+        "dob": _s(prof.get("date_of_birth")),
+        "family_size": int(fam) if fam is not None and fam >= 1 else "",
+        "home_value": round(home_val) if home_val is not None else 0,
+        "home_purchase_price": round(home_cost) if home_cost is not None else "",
+    }
+    if primary.get("address"):
+        p_out["home_address"] = _s(primary.get("address"))
+    if prof.get("magi_ceiling_annual") not in (None, ""):
+        p_out["magi_ceiling_annual"] = round(float(prof["magi_ceiling_annual"]))
+    if prof.get("other_annual_income"):
+        p_out["other_annual_income"] = float(prof["other_annual_income"])
+    if prof.get("other_realized_gains_current_year"):
+        p_out["other_realized_gains_current_year"] = float(prof["other_realized_gains_current_year"])
+    if prof.get("after65_agi_threshold") not in (None, ""):
+        p_out["after65_agi_threshold"] = round(float(prof["after65_agi_threshold"]))
+    if prof.get("cap_note"):
+        p_out["cap_note"] = _s(prof.get("cap_note"))
+    if prof.get("employer_medical_cover"):
+        p_out["employer_medical_cover"] = True
+
+    return {
+        "format_version": 2,
+        "profile": p_out,
+        "expense_inputs": v2["expense_inputs"],
+        "tax_inputs": v2["tax_inputs"],
+        "growth_pct": v2["growth_pct"],
+        "volatility_pct": v2["volatility_pct"],
+        "monte_carlo": v2["monte_carlo"],
+    }
+
+
+def import_settings_v2(existing_prof, data):
+    """Validate and merge a Version 2 settings JSON dict into a copy of
+    `existing_prof`. Returns (new_profile, summary_dict). Raises ValueError on
+    invalid format_version or non-object payload."""
+    if not isinstance(data, dict):
+        raise ValueError("Settings JSON must be a JSON object.")
+    fv = data.get("format_version")
+    if fv != 2:
+        raise ValueError("Unsupported settings format_version %r (expected 2)." % (fv,))
+
+    prof = dict(PROFILE_DEFAULTS)
+    if isinstance(existing_prof, dict):
+        prof.update(existing_prof)
+
+    p_in = data.get("profile") if isinstance(data.get("profile"), dict) else {}
+    if "dob" in p_in or "date_of_birth" in p_in:
+        dob = _s(p_in.get("dob") if "dob" in p_in else p_in.get("date_of_birth"))
+        if dob and (len(dob) < 7 or dob[4] != "-"):
+            raise ValueError("profile.dob must be YYYY-MM or YYYY-MM-DD.")
+        prof["date_of_birth"] = dob
+    if "family_size" in p_in:
+        fs = _fnum(p_in.get("family_size"))
+        if fs is not None and fs >= 1:
+            prof["family_size"] = int(round(fs))
+            if "magi_ceiling_annual" not in p_in:
+                derived = magi_ceiling_for_family_size(prof["family_size"])
+                if derived is not None:
+                    prof["magi_ceiling_annual"] = derived
+        else:
+            prof["family_size"] = ""
+    if "magi_ceiling_annual" in p_in:
+        mc = _fnum(p_in.get("magi_ceiling_annual"))
+        prof["magi_ceiling_annual"] = "" if mc is None else round(mc)
+    if "other_annual_income" in p_in:
+        prof["other_annual_income"] = _v2_float(p_in.get("other_annual_income"), 0.0)
+    if "other_realized_gains_current_year" in p_in:
+        prof["other_realized_gains_current_year"] = _v2_float(
+            p_in.get("other_realized_gains_current_year"), 0.0
+        )
+    if "after65_agi_threshold" in p_in:
+        ag = _fnum(p_in.get("after65_agi_threshold"))
+        prof["after65_agi_threshold"] = "" if ag is None else round(ag)
+    if "cap_note" in p_in:
+        prof["cap_note"] = _s(p_in.get("cap_note"))
+    if "employer_medical_cover" in p_in:
+        prof["employer_medical_cover"] = bool(p_in.get("employer_medical_cover"))
+    if "home_purchase_price" in p_in:
+        hp = _fnum(p_in.get("home_purchase_price"))
+        prof["home_purchase_price"] = "" if hp is None else round(hp)
+    if "home_value" in p_in or "home_address" in p_in:
+        props = prof.get("properties")
+        if not isinstance(props, list) or not props:
+            props = [{"address": "", "applied_value": 0, "last_estimate": None,
+                      "last_source": "", "last_asof": ""}]
+        primary = dict(props[0]) if isinstance(props[0], dict) else {}
+        if "home_address" in p_in:
+            primary["address"] = _s(p_in.get("home_address"))
+        if "home_value" in p_in:
+            hv = _fnum(p_in.get("home_value"))
+            primary["applied_value"] = 0 if hv is None else round(max(0.0, hv))
+        props[0] = primary
+        prof["properties"] = props
+
+    for section_key in ("expense_inputs", "tax_inputs", "growth_pct", "volatility_pct", "monte_carlo"):
+        if isinstance(data.get(section_key), dict):
+            cur = dict(prof.get(section_key) or {})
+            cur.update(data[section_key])
+            prof[section_key] = cur
+
+    # Sync annual SS in tax_inputs <-> monthly SS in legacy profile fields
+    tax_in = prof.get("tax_inputs") if isinstance(prof.get("tax_inputs"), dict) else {}
+    if "social_security_owner_annual" in tax_in:
+        prof["ss_owner_monthly"] = round(_v2_float(tax_in.get("social_security_owner_annual"), 0.0) / 12.0, 2)
+    if "social_security_spouse_annual" in tax_in:
+        prof["ss_spouse_monthly"] = round(_v2_float(tax_in.get("social_security_spouse_annual"), 0.0) / 12.0, 2)
+
+    prof["setup_saved"] = True
+    normalized = v2_settings_from_profile(prof)
+    prof.update(normalized)
+    return prof, {
+        "format_version": 2,
+        "dob": prof.get("date_of_birth", ""),
+        "family_size": prof.get("family_size", ""),
+        "child_count": len(normalized["expense_inputs"]["child_dobs"]),
+    }
+
+
+def _progressive_tax(taxable_income, brackets):
+    if taxable_income <= 0:
+        return 0.0
+    tax = 0.0
+    prev = 0.0
+    for cap, rate in brackets:
+        if taxable_income <= prev:
+            break
+        slice_amt = min(taxable_income, cap) - prev
+        if slice_amt > 0:
+            tax += slice_amt * rate
+        prev = cap
+    return tax
+
+
+def compute_year_tax(ordinary_income, ltcg_income, filing_married=True, inf_factor=1.0):
+    """Informative-guess annual federal + California tax model.
+    - Federal: standard deduction, ordinary brackets, and LTCG stacked on top
+      (0% up to threshold, then 15%, then 20%).
+    - California: standard deduction + CA brackets (CA taxes LTCG as ordinary).
+    Thresholds scale by `inf_factor` so real brackets remain consistent."""
+    ord_inc = max(0.0, float(ordinary_income or 0.0))
+    cg_inc = max(0.0, float(ltcg_income or 0.0))
+    if ord_inc + cg_inc <= 0:
+        return 0.0
+    f = max(1.0, float(inf_factor or 1.0))
+
+    # Federal standard deduction (2026 baseline)
+    fed_std = (30000.0 if filing_married else 15000.0) * f
+    ord_after_ded = max(0.0, ord_inc - fed_std)
+    rem_ded = max(0.0, fed_std - ord_inc)
+    cg_taxable = max(0.0, cg_inc - rem_ded)
+
+    if filing_married:
+        fed_ord_brackets = [
+            (23850.0 * f, 0.10), (96950.0 * f, 0.12), (206700.0 * f, 0.22),
+            (394600.0 * f, 0.24), (501050.0 * f, 0.32), (751600.0 * f, 0.35),
+            (float("inf"), 0.37),
+        ]
+        ltcg_0_cap = 96700.0 * f
+        ltcg_15_cap = 600050.0 * f
+        ca_std = 11080.0 * f
+        ca_brackets = [
+            (21512.0 * f, 0.01), (50998.0 * f, 0.02), (80490.0 * f, 0.04),
+            (111732.0 * f, 0.06), (141212.0 * f, 0.08), (721314.0 * f, 0.093),
+            (865574.0 * f, 0.103), (1442628.0 * f, 0.113), (float("inf"), 0.123),
+        ]
+    else:
+        fed_ord_brackets = [
+            (11925.0 * f, 0.10), (48475.0 * f, 0.12), (103350.0 * f, 0.22),
+            (197300.0 * f, 0.24), (250525.0 * f, 0.32), (626350.0 * f, 0.35),
+            (float("inf"), 0.37),
+        ]
+        ltcg_0_cap = 48350.0 * f
+        ltcg_15_cap = 533400.0 * f
+        ca_std = 5540.0 * f
+        ca_brackets = [
+            (10756.0 * f, 0.01), (25499.0 * f, 0.02), (40245.0 * f, 0.04),
+            (55866.0 * f, 0.06), (70606.0 * f, 0.08), (360659.0 * f, 0.093),
+            (432787.0 * f, 0.103), (721314.0 * f, 0.113), (float("inf"), 0.123),
+        ]
+
+    fed_ord_tax = _progressive_tax(ord_after_ded, fed_ord_brackets)
+
+    # Federal LTCG stacked on top of taxable ordinary income
+    fed_cg_tax = 0.0
+    if cg_taxable > 0:
+        stack_start = ord_after_ded
+        stack_end = ord_after_ded + cg_taxable
+        zero_part = max(0.0, min(stack_end, ltcg_0_cap) - stack_start)
+        fifteen_start = max(stack_start, ltcg_0_cap)
+        fifteen_part = max(0.0, min(stack_end, ltcg_15_cap) - fifteen_start)
+        twenty_start = max(stack_start, ltcg_15_cap)
+        twenty_part = max(0.0, stack_end - twenty_start)
+        fed_cg_tax = zero_part * 0.0 + fifteen_part * 0.15 + twenty_part * 0.20
+
+    # California taxes both ordinary income and capital gains at ordinary brackets
+    ca_taxable = max(0.0, (ord_inc + cg_inc) - ca_std)
+    ca_tax = _progressive_tax(ca_taxable, ca_brackets)
+    return fed_ord_tax + fed_cg_tax + ca_tax
+
+
+def _other_income_for_year(tax_in, year, age, t_index):
+    """Compute annual other income components (cash credited against expenses)
+    and their ordinary vs LTCG tax character."""
+    pension = tax_in["pension_annual"] * ((1.0 + tax_in["pension_cola_pct"] / 100.0) ** t_index)
+    dividends = tax_in["dividends_annual"]
+    wages_end = tax_in["wages_through_year"]
+    wages = (
+        tax_in["wages_annual"]
+        if (tax_in["wages_annual"] > 0 and age < 65 and (not wages_end or year <= wages_end))
+        else 0.0
+    )
+    if age >= 65:
+        ss_years = age - 65
+        ss_base = tax_in["social_security_owner_annual"] + tax_in["social_security_spouse_annual"]
+        ss = ss_base * ((1.0 + tax_in["ss_cola_pct"] / 100.0) ** ss_years)
+    else:
+        ss = 0.0
+    total = pension + dividends + wages + ss
+    # Ordinary portion (85% of SS taxable federally is a conservative upper-bound guess)
+    ordinary_base = pension + wages + ss * 0.85
+    ltcg_base = dividends  # qualified dividends taxed at LTCG rates
+    return total, ordinary_base, ltcg_base, {
+        "pension": pension, "dividends": dividends, "wages": wages, "ss": ss,
+    }
+
+
+def expense_projection(prof, today=None, max_age=80):
+    """Year-by-year Expense Projection to age 80 across 4 inflated buckets +
+    grossed-up informative-guess tax line."""
+    today = today or datetime.date.today()
+    prof = prof or {}
+    v2 = v2_settings_from_profile(prof)
+    exp_in = v2["expense_inputs"]
+    tax_in = v2["tax_inputs"]
+
+    by = _parse_birth_year(prof.get("date_of_birth"))
+    dob_assumed = by is None
+    start_year = today.year
+    start_age = 50 if by is None else max(18, start_year - by)
+    if start_age > max_age:
+        max_age = start_age
+
+    fam = _v2_int(prof.get("family_size"), 2)
+    filing_married = fam >= 2
+    inf_rate = exp_in["inflation_pct"] / 100.0
+    gain_share = tax_in["gain_share_pct"] / 100.0
+    child_birth_years = [
+        y for y in (_parse_birth_year(d) for d in exp_in["child_dobs"]) if y is not None
+    ]
+
+    rows = []
+    tot_living = tot_edu = tot_med = tot_prop = tot_other = tot_tax = tot_net = 0.0
+    for t in range(0, max_age - start_age + 1):
+        year = start_year + t
+        age = start_age + t
+        inf = (1.0 + inf_rate) ** t
+
+        living = exp_in["living_annual"] * inf
+        edu_kids = sum(1 for cby in child_birth_years if 18 <= (year - cby) <= 21)
+        education = edu_kids * exp_in["education_annual_per_child"] * inf
+        medical = (
+            0.0 if age >= 65
+            else exp_in["medical_per_person_monthly"] * 12.0 * exp_in["medical_persons"] * inf
+        )
+        prop_tax = exp_in["property_tax_monthly"] * 12.0 * inf
+        buckets_total = living + education + medical + prop_tax
+
+        other_inc, ord_base, ltcg_base, _inc_parts = _other_income_for_year(tax_in, year, age, t)
+        pre_tax_need = max(0.0, buckets_total - other_inc)
+
+        # Gross-up tax assuming taxable (LTCG) withdrawal character for standalone Expense Projection
+        tax = 0.0
+        for _ in range(8):
+            gross_draw = pre_tax_need + tax
+            new_tax = compute_year_tax(
+                ord_base,
+                ltcg_base + gross_draw * gain_share,
+                filing_married=filing_married,
+                inf_factor=inf,
+            )
+            if abs(new_tax - tax) < 0.5:
+                tax = new_tax
+                break
+            tax = new_tax
+
+        net_total = buckets_total + tax
+        net_draw = max(0.0, net_total - other_inc)
+
+        tot_living += living
+        tot_edu += education
+        tot_med += medical
+        tot_prop += prop_tax
+        tot_other += other_inc
+        tot_tax += tax
+        tot_net += net_total
+
+        rows.append({
+            "year": year,
+            "age": age,
+            "is_65": age == 65,
+            "inf_factor": round(inf, 6),
+            "living": round(living),
+            "education": round(education),
+            "medical": round(medical),
+            "property_tax": round(prop_tax),
+            "buckets_total": round(buckets_total),
+            "other_income": round(other_inc),
+            "tax": round(tax),
+            "net_total": round(net_total),
+            "net_draw": round(net_draw),
+        })
+
+    return {
+        "start_year": start_year,
+        "start_age": start_age,
+        "end_age": max_age,
+        "dob_assumed": dob_assumed,
+        "filing_status": "Married Filing Jointly" if filing_married else "Single",
+        "inflation_pct": exp_in["inflation_pct"],
+        "inputs": exp_in,
+        "tax_inputs": tax_in,
+        "rows": rows,
+        "totals": {
+            "living": round(tot_living),
+            "education": round(tot_edu),
+            "medical": round(tot_med),
+            "property_tax": round(tot_prop),
+            "other_income": round(tot_other),
+            "tax": round(tot_tax),
+            "net_total": round(tot_net),
+        },
+        "first_year": rows[0] if rows else None,
+        "age_65_row": next((r for r in rows if r["is_65"]), None),
+    }
+
+
+def _pool_balances(lots, prices):
+    """Split live liquid holdings into taxable/non-IRA pool vs IRA pool."""
+    taxable = 0.0
+    ira = 0.0
+    for lot in lots or []:
+        if lot.get("sold_date"):
+            continue
+        sh = lot.get("shares") or 0.0
+        if sh <= 0:
+            continue
+        asset = lot.get("asset") or ""
+        pr = 1.0 if is_cash_row(lot) else prices.get(asset)
+        if pr is None:
+            continue
+        val = float(sh) * float(pr)
+        atype = normalize_account_type(lot.get("account_type"))
+        if atype in ("Traditional IRA", "Roth IRA"):
+            ira += val
+        else:
+            taxable += val
+    return taxable, ira
+
+
+def capacity_projection(lots, prices, home_value, prof, today=None, max_age=80):
+    """Deterministic Capacity Projection to age 80:
+    - Five buckets with editable growth (BTC 8%, Gold 2%, Equities 6%, Cash 0%,
+      Home 2%; home grows, never drawn).
+    - Yearly rebalance of liquid pool to STANDARD liquid weights (15:15:35:15
+      normalized over 80% liquid).
+    - Draw order: taxable/non-IRA first at all ages; IRA untouched until taxable
+      exhausted or RMD at age 75 (Uniform Lifetime Table; excess reinvested in
+      taxable).
+    - Verdict: liquid at 80 in nominal AND today's dollars (discounted at
+      expense inflation)."""
+    today = today or datetime.date.today()
+    prof = prof or {}
+    v2 = v2_settings_from_profile(prof)
+    exp_in = v2["expense_inputs"]
+    tax_in = v2["tax_inputs"]
+    growth = v2["growth_pct"]
+    vol = v2["volatility_pct"]
+    mc = v2["monte_carlo"]
+
+    exp_proj = expense_projection(prof, today=today, max_age=max_age)
+    taxable_pool, ira_pool = _pool_balances(lots, prices)
+    home = max(0.0, float(home_value or 0.0))
+
+    # STANDARD liquid weights (15:15:35:15 over 80% liquid)
+    liq_w = {"bitcoin": 15.0 / 80.0, "gold": 15.0 / 80.0, "equities": 35.0 / 80.0, "cash": 15.0 / 80.0}
+    blended_liq_growth = sum(liq_w[k] * (growth[k] / 100.0) for k in liq_w)
+    home_growth = growth["home"] / 100.0
+    inf_rate = exp_in["inflation_pct"] / 100.0
+    gain_share = tax_in["gain_share_pct"] / 100.0
+    fam = _v2_int(prof.get("family_size"), 2)
+    filing_married = fam >= 2
+
+    rows = []
+    depleted_age = None
+    start_taxable = taxable_pool
+    start_ira = ira_pool
+    start_home = home
+
+    for t, erow in enumerate(exp_proj["rows"]):
+        year = erow["year"]
+        age = erow["age"]
+        inf = erow["inf_factor"]
+        buckets_total = float(erow["buckets_total"])
+        other_inc, ord_base, ltcg_base, _ = _other_income_for_year(tax_in, year, age, t)
+
+        # Yearly rebalance to STANDARD liquid weights + growth
+        taxable_pool *= (1.0 + blended_liq_growth)
+        ira_pool *= (1.0 + blended_liq_growth)
+        home *= (1.0 + home_growth)
+
+        # Mandatory RMD from IRA starting at age 75
+        rmd = 0.0
+        if age >= 75 and ira_pool > 0:
+            divisor = RMD_DIVISORS.get(age, max(6.4, 20.2 - (age - 80) * 0.8))
+            rmd = min(ira_pool, ira_pool / divisor)
+
+        # Fixed-point solve for tax + draw split (taxable first, IRA only after taxable exhausted or via RMD)
+        from_taxable = 0.0
+        from_ira = rmd
+        tax = 0.0
+        for _ in range(10):
+            total_outflow = buckets_total + tax
+            net_need_after_other = total_outflow - other_inc
+            if net_need_after_other <= rmd:
+                from_ira = rmd
+                from_taxable = 0.0
+            else:
+                rem = net_need_after_other - rmd
+                from_taxable = min(taxable_pool, rem)
+                shortfall = rem - from_taxable
+                extra_ira = min(max(0.0, ira_pool - rmd), shortfall)
+                from_ira = rmd + extra_ira
+            new_tax = compute_year_tax(
+                ord_base + from_ira,
+                ltcg_base + from_taxable * gain_share,
+                filing_married=filing_married,
+                inf_factor=inf,
+            )
+            if abs(new_tax - tax) < 0.5:
+                tax = new_tax
+                break
+            tax = new_tax
+
+        # Apply draws & reinvest any surplus (other_inc + RMD exceeding expenses + tax) into taxable
+        taxable_pool = max(0.0, taxable_pool - from_taxable)
+        ira_pool = max(0.0, ira_pool - from_ira)
+        surplus = (other_inc + from_ira + from_taxable) - (buckets_total + tax)
+        if surplus > 0:
+            taxable_pool += surplus
+
+        liquid = taxable_pool + ira_pool
+        if liquid <= 0.01 and depleted_age is None:
+            depleted_age = age
+
+        rows.append({
+            "year": year,
+            "age": age,
+            "is_65": age == 65,
+            "expenses_incl_tax": round(buckets_total + tax),
+            "other_income": round(other_inc),
+            "tax": round(tax),
+            "from_taxable": round(from_taxable),
+            "from_ira": round(from_ira),
+            "rmd": round(rmd) if age >= 75 else None,
+            "taxable_end": round(taxable_pool),
+            "ira_end": round(ira_pool),
+            "liquid": round(liquid),
+            "home": round(home),
+            "net_worth": round(liquid + home),
+        })
+
+    years_span = max(0, len(rows) - 1)
+    discount = (1.0 + inf_rate) ** years_span
+    final = rows[-1] if rows else {"liquid": 0, "home": round(home), "net_worth": round(home)}
+    liq_nom = float(final["liquid"])
+    liq_real = liq_nom / discount if discount > 0 else liq_nom
+    nw_nom = float(final["net_worth"])
+    nw_real = nw_nom / discount if discount > 0 else nw_nom
+
+    return {
+        "start_liquid": round(start_taxable + start_ira),
+        "start_taxable": round(start_taxable),
+        "start_ira": round(start_ira),
+        "start_home": round(start_home),
+        "blended_liquid_growth_pct": round(blended_liq_growth * 100.0, 2),
+        "growth_pct": growth,
+        "volatility_pct": vol,
+        "monte_carlo": mc,
+        "inflation_pct": exp_in["inflation_pct"],
+        "liquid_at_80_nominal": round(liq_nom),
+        "liquid_at_80_real": round(liq_real),
+        "net_worth_at_80_nominal": round(nw_nom),
+        "net_worth_at_80_real": round(nw_real),
+        "depleted_age": depleted_age,
+        "rows": rows,
+    }
+
+
+# ================= Single-file encrypted backup (.rpb, AES-256-GCM + scrypt) =================
+SINGLE_BACKUP_FORMAT = "rpb-v2"
+SINGLE_BACKUP_VERSION = 2
+
+
+def backup_encrypt_single(datasets, passphrase):
+    """Encrypt all portfolio datasets into a single UTF-8 JSON `.rpb` bytes
+    payload using scrypt + AES-256-GCM. Includes a plaintext manifest (format
+    version, created date, row counts) and verifies SHA-256 integrity inside
+    the authenticated ciphertext. Passphrase is never stored or logged."""
+    import base64
+    import hashlib
+    import os as _os
+    if not passphrase:
+        raise ValueError("Backup needs a passphrase — type one in.")
+    try:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+    except ImportError:
+        raise RuntimeError(
+            "Backup encryption needs the 'cryptography' package — "
+            "pip install -r requirements.txt, then back up again."
+        )
+
+    created_at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    clean_payload = {
+        "lots": datasets.get("lots") or [],
+        "accounts": datasets.get("accounts") or {"accounts": []},
+        "profile": datasets.get("profile") or {},
+        "drift": datasets.get("drift") or [],
+        "prices": datasets.get("prices") or {},
+    }
+    inner_bytes = json.dumps(clean_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    digest = hashlib.sha256(inner_bytes).hexdigest()
+
+    acct_list = clean_payload["accounts"]
+    if isinstance(acct_list, dict):
+        acct_count = len(acct_list.get("accounts") or [])
+    elif isinstance(acct_list, list):
+        acct_count = len(acct_list)
+    else:
+        acct_count = 0
+
+    manifest = {
+        "format": SINGLE_BACKUP_FORMAT,
+        "format_version": SINGLE_BACKUP_VERSION,
+        "created_at": created_at,
+        "counts": {
+            "lots": len(clean_payload["lots"]),
+            "accounts": acct_count,
+            "drift": len(clean_payload["drift"]),
+            "prices": len([k for k in clean_payload["prices"].keys() if k not in ("as_of", "year_start", "day_pct")]),
+        },
+        "sha256": digest,
+    }
+
+    salt = _os.urandom(16)
+    nonce = _os.urandom(12)
+    n_param, r_param, p_param = 2 ** 15, 8, 1
+    kdf = Scrypt(salt=salt, length=32, n=n_param, r=r_param, p=p_param)
+    key = kdf.derive(str(passphrase).encode("utf-8"))
+    aad = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ct = AESGCM(key).encrypt(nonce, inner_bytes, aad)
+
+    envelope = {
+        "format": SINGLE_BACKUP_FORMAT,
+        "format_version": SINGLE_BACKUP_VERSION,
+        "created_at": created_at,
+        "kdf": {
+            "name": "scrypt",
+            "n": n_param,
+            "r": r_param,
+            "p": p_param,
+            "salt": base64.b64encode(salt).decode("ascii"),
+        },
+        "cipher": "AES-256-GCM",
+        "nonce": base64.b64encode(nonce).decode("ascii"),
+        "manifest": manifest,
+        "ciphertext": base64.b64encode(ct).decode("ascii"),
+    }
+    return json.dumps(envelope, indent=1, sort_keys=True).encode("utf-8"), manifest
+
+
+def backup_decrypt_single(raw_bytes, passphrase):
+    """Decrypt and validate a single-file `.rpb` backup. Validates format
+    version, AES-256-GCM authentication tag (with manifest AAD), and inner
+    SHA-256 checksum. Raises ValueError on wrong passphrase or corrupt file."""
+    import base64
+    import hashlib
+    if not passphrase:
+        raise ValueError("Passphrase is required to restore.")
+    try:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+    except ImportError:
+        raise RuntimeError(
+            "Backup decryption needs the 'cryptography' package — "
+            "pip install -r requirements.txt."
+        )
+    try:
+        envelope = json.loads(raw_bytes.decode("utf-8"))
+    except Exception:
+        raise ValueError("Backup file is corrupt (invalid JSON envelope). Current data untouched.")
+    if not isinstance(envelope, dict) or envelope.get("format") != SINGLE_BACKUP_FORMAT:
+        raise ValueError("Unsupported backup file format. Current data untouched.")
+    if envelope.get("format_version") != SINGLE_BACKUP_VERSION:
+        raise ValueError(
+            "Unsupported backup format_version %r. Current data untouched."
+            % (envelope.get("format_version"),)
+        )
+    manifest = envelope.get("manifest")
+    kdf_cfg = envelope.get("kdf") or {}
+    if not isinstance(manifest, dict) or kdf_cfg.get("name") != "scrypt":
+        raise ValueError("Backup file is corrupt (missing manifest/kdf). Current data untouched.")
+    try:
+        salt = base64.b64decode(kdf_cfg["salt"])
+        nonce = base64.b64decode(envelope["nonce"])
+        ct = base64.b64decode(envelope["ciphertext"])
+        kdf = Scrypt(
+            salt=salt,
+            length=32,
+            n=int(kdf_cfg["n"]),
+            r=int(kdf_cfg["r"]),
+            p=int(kdf_cfg["p"]),
+        )
+        key = kdf.derive(str(passphrase).encode("utf-8"))
+        aad = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        plain = AESGCM(key).decrypt(nonce, ct, aad)
+    except Exception:
+        raise ValueError("Wrong passphrase — or the backup file is corrupt. Current data untouched.")
+
+    actual_sha = hashlib.sha256(plain).hexdigest()
+    expected_sha = manifest.get("sha256")
+    if expected_sha and actual_sha != expected_sha:
+        raise ValueError("Backup checksum mismatch — file is corrupt. Current data untouched.")
+    try:
+        data = json.loads(plain.decode("utf-8"))
+    except Exception:
+        raise ValueError("Backup payload is corrupt. Current data untouched.")
+    return data, manifest
+

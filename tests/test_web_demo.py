@@ -168,11 +168,11 @@ class TestComputeAndValidation(unittest.TestCase):
         try:
             st, sample, _ = _request_json(port, "GET", "/api/sample")
             self.assertEqual(st, 200)
-            self.assertAlmostEqual(sample["liquid"], 1_248_000.0)
+            self.assertAlmostEqual(sample["liquid"], 755_000.0)
             self.assertAlmostEqual(sample["home_value"], 350_000.0)
-            self.assertAlmostEqual(sample["tnw"], 1_598_000.0)
-            self.assertAlmostEqual(sample["spending"]["headroom"], 19_864.0)
-            self.assertAlmostEqual(sample["spending"]["before65"], 45_200.0)
+            self.assertAlmostEqual(sample["tnw"], 1_105_000.0)
+            self.assertAlmostEqual(sample["spending"]["headroom"], 29_864.0)
+            self.assertAlmostEqual(sample["spending"]["before65"], 24_600.0)
 
             # Edit first VTI lot (+100 shares @ $280 = +$28,000) and home (+$50,000).
             edited_lots = copy.deepcopy(sample["lots"])
@@ -190,12 +190,12 @@ class TestComputeAndValidation(unittest.TestCase):
                 },
             )
             self.assertEqual(st, 200)
-            self.assertAlmostEqual(edited["liquid"], 1_276_000.0)
+            self.assertAlmostEqual(edited["liquid"], 783_000.0)
             self.assertAlmostEqual(edited["home_value"], 400_000.0)
-            self.assertAlmostEqual(edited["tnw"], 1_676_000.0)
+            self.assertAlmostEqual(edited["tnw"], 1_183_000.0)
             # Live drift point reflects edited net worth.
             self.assertAlmostEqual(
-                edited["drift_series"][-1]["actual_total"], 1_676_000.0
+                edited["drift_series"][-1]["actual_total"], 1_183_000.0
             )
             self.assertTrue(edited["drift_series"][-1]["live"])
 
@@ -211,11 +211,11 @@ class TestComputeAndValidation(unittest.TestCase):
                 port, "POST", "/api/compute", {"lots": edited_lots, "home_value": 400_000.0}
             )
             self.assertEqual(st, 200)
-            self.assertAlmostEqual(added["liquid"], 1_286_000.0)
+            self.assertAlmostEqual(added["liquid"], 793_000.0)
 
             st, sample_again, _ = _request_json(port, "GET", "/api/sample")
             self.assertEqual(st, 200)
-            self.assertAlmostEqual(sample_again["tnw"], 1_598_000.0)
+            self.assertAlmostEqual(sample_again["tnw"], 1_105_000.0)
             self.assertEqual(len(sample_again["lots"]), len(sample["lots"]))
         finally:
             _stop_test_server(server, thread)
@@ -355,21 +355,24 @@ class TestPagesPortAndFence(unittest.TestCase):
             self.assertEqual(resp.status, 200)
             self.assertIn("SAMPLE DATA", body)
             self.assertIn("JOHN DOE", body)
-            self.assertIn("$1,598,000", body)
-            self.assertIn("$1,248,000", body)
-            self.assertIn("$45,200", body)
-            self.assertIn("$19,864", body)
+            self.assertIn("$1,105,000", body)
+            self.assertIn("$755,000", body)
+            self.assertIn("$24,600", body)
+            self.assertIn("$29,864", body)
             self.assertIn("toggle-standard", body)
             self.assertIn("btn-refresh", body)
             self.assertIn("btn-home-est", body)
             self.assertIn("btn-reset", body)
             self.assertIn("/static/app.js", body)
+            self.assertIn("/static/mc.js", body)
             self.assertNotIn('type="file"', body.lower())
-            # Verify Part C demo parity section order on page.
+            # Verify Version 2 demo parity section order on page.
             order = [
                 "sec-overview",
                 "sec-spending",
                 "sec-gains",
+                "sec-expenses",
+                "sec-capacity",
                 "sec-liquidity",
                 "sec-holdings",
                 "sec-allocation",

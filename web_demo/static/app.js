@@ -486,12 +486,170 @@
     return legendHtml + parts.join("");
   }
 
+  function demoFmtUsd(n) {
+    if (n == null || Number.isNaN(Number(n))) return "—";
+    const v = Math.round(Number(n));
+    return (v < 0 ? "-$" : "$") + Math.abs(v).toLocaleString("en-US");
+  }
+
+  function demoFmtCompact(n) {
+    if (n == null || Number.isNaN(Number(n))) return "—";
+    const v = Number(n);
+    const sign = v < 0 ? "-" : "";
+    const a = Math.abs(v);
+    if (a >= 1e6) return `${sign}$${(a / 1e6).toFixed(2)}M`;
+    if (a >= 1e3) return `${sign}$${Math.round(a / 1e3)}K`;
+    return `${sign}$${Math.round(a)}`;
+  }
+
+  function renderDemoMonteCarlo(data) {
+    const cardsEl = document.getElementById("demo-mc-cards");
+    const chartEl = document.getElementById("demo-mc-chart");
+    if (!data || !data.capacity || !data.expenses || !window.PortfolioMC) return;
+    const cap = data.capacity;
+    const exp = data.expenses;
+    const mc = window.PortfolioMC.runMonteCarlo({
+      startTaxable: cap.start_taxable,
+      startIra: cap.start_ira,
+      startHome: cap.start_home,
+      startYear: exp.start_year,
+      startAge: exp.start_age,
+      endAge: exp.end_age,
+      filingMarried: exp.filing_status !== "Single",
+      expenseInputs: exp.inputs,
+      taxInputs: exp.tax_inputs,
+      growthPct: cap.growth_pct,
+      volatilityPct: cap.volatility_pct,
+      monteCarlo: cap.monte_carlo,
+    });
+    if (cardsEl) {
+      cardsEl.innerHTML = [
+        `<div class="card"><div class="card-title">Success rate (liquid &gt; $0 at 80)</div><div class="card-value">${mc.successPct.toFixed(1)}%</div><div class="card-detail">${mc.paths} seeded paths (seed ${mc.seed})</div></div>`,
+        `<div class="card"><div class="card-title">Median liquid at 80</div><div class="card-value">${demoFmtCompact(mc.medianNom)}</div><div class="card-detail">${demoFmtCompact(mc.medianReal)} in today's dollars</div></div>`,
+        `<div class="card"><div class="card-title">10th percentile at 80</div><div class="card-value">${demoFmtCompact(mc.p10Nom)}</div><div class="card-detail">${demoFmtCompact(mc.p10Real)} in today's dollars</div></div>`,
+        `<div class="card"><div class="card-title">90th percentile at 80</div><div class="card-value">${demoFmtCompact(mc.p90Nom)}</div><div class="card-detail">${demoFmtCompact(mc.p90Real)} in today's dollars</div></div>`,
+      ].join("");
+    }
+    if (chartEl) {
+      const cs = getComputedStyle(document.documentElement);
+      chartEl.innerHTML = window.PortfolioMC.renderFanChartSvg(mc, {
+        line: cs.getPropertyValue("--series-actual").trim() || "#4a9eff",
+        band: "rgba(74, 158, 255, 0.22)",
+        p10: cs.getPropertyValue("--series-standard").trim() || "#ef5350",
+        grid: cs.getPropertyValue("--chart-grid").trim() || "#3a3a3a",
+        label: cs.getPropertyValue("--text-muted").trim() || "#a6a6a6",
+      });
+    }
+  }
+
+  function renderDemoV2Panels(data) {
+    const exp = data && data.expenses;
+    if (exp && exp.rows && exp.rows.length) {
+      const expBody = document.getElementById("demo-exp-body");
+      if (expBody) {
+        expBody.innerHTML = exp.rows
+          .map((r) => {
+            const style = r.is_65 ? ' style="background:var(--warn-bg);color:var(--warn-text);font-weight:700"' : "";
+            return `<tr${style}><td>${r.year}</td><td class="num">${r.is_65 ? `${r.age} ★` : r.age}</td><td class="num">${demoFmtUsd(r.living)}</td><td class="num">${r.education ? demoFmtUsd(r.education) : "—"}</td><td class="num">${r.medical ? demoFmtUsd(r.medical) : "$0"}</td><td class="num">${demoFmtUsd(r.property_tax)}</td><td class="num">${r.other_income ? `−${demoFmtUsd(r.other_income)}` : "—"}</td><td class="num">${demoFmtUsd(r.tax)}</td><td class="num"><strong>${demoFmtUsd(r.net_total)}</strong></td></tr>`;
+          })
+          .join("");
+      }
+      const expChart = document.getElementById("demo-exp-chart");
+      if (expChart) {
+        const W = 680, H = 210, padL = 62, padR = 16, padT = 18, padB = 34;
+        const plotW = W - padL - padR, plotH = H - padT - padB;
+        const maxV = Math.max(50000, ...exp.rows.map((r) => r.net_total || 0)) * 1.08;
+        const cs = getComputedStyle(document.documentElement);
+        const cGrid = cs.getPropertyValue("--chart-grid").trim() || "#3a3a3a";
+        const cLbl = cs.getPropertyValue("--text-muted").trim() || "#a6a6a6";
+        const cols = { living: "#60a5fa", education: "#f59e0b", medical: "#f87171", property_tax: "#34d399", tax: "#a78bfa" };
+        const step = plotW / exp.rows.length;
+        const bw = Math.max(4, step * 0.72);
+        const parts = [`<div class="chart-legend" style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin-bottom:6px"><span style="color:${cols.living}">■ Living</span><span style="color:${cols.education}">■ Education</span><span style="color:${cols.medical}">■ Medical</span><span style="color:${cols.property_tax}">■ Property tax</span><span style="color:${cols.tax}">■ Tax (guess)</span></div>`];
+        parts.push(`<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" role="img" aria-label="Expense projection stacked bar chart">`);
+        for (let g = 0; g <= 3; g++) {
+          const v = maxV * (g / 3);
+          const y = padT + plotH * (1 - v / maxV);
+          parts.push(`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${cGrid}"/>`);
+          parts.push(`<text x="${padL - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="${cLbl}">${demoFmtCompact(v)}</text>`);
+        }
+        exp.rows.forEach((r, idx) => {
+          const x = padL + idx * step + (step - bw) / 2;
+          let curY = padT + plotH;
+          ["living", "education", "medical", "property_tax", "tax"].forEach((k) => {
+            const h = plotH * (Math.max(0, r[k] || 0) / maxV);
+            if (h > 0.3) {
+              curY -= h;
+              parts.push(`<rect x="${x.toFixed(1)}" y="${curY.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="${cols[k]}"/>`);
+            }
+          });
+        });
+        parts.push(`<text x="${padL}" y="${H - 8}" font-size="11" fill="${cLbl}">Age ${exp.rows[0].age} (${exp.rows[0].year})</text>`);
+        parts.push(`<text x="${W - padR}" y="${H - 8}" text-anchor="end" font-size="11" fill="${cLbl}">Age ${exp.rows[exp.rows.length - 1].age} (${exp.rows[exp.rows.length - 1].year})</text>`);
+        parts.push("</svg>");
+        expChart.innerHTML = parts.join("");
+      }
+    }
+
+    const cap = data && data.capacity;
+    if (cap && cap.rows && cap.rows.length) {
+      const verd = document.getElementById("demo-cap-verdict");
+      if (verd) {
+        verd.innerHTML =
+          `<strong>Liquid at age 80: ${demoFmtUsd(cap.liquid_at_80_nominal)} nominal = ${demoFmtUsd(cap.liquid_at_80_real)} in today's dollars</strong> ` +
+          `(blended liquid growth ${cap.blended_liquid_growth_pct}%/yr · home grows to ${demoFmtUsd(cap.net_worth_at_80_nominal - cap.liquid_at_80_nominal)}, never drawn)` +
+          (cap.depleted_age != null ? ` · Depleted at age ${cap.depleted_age}` : "");
+      }
+      const capBody = document.getElementById("demo-cap-body");
+      if (capBody) {
+        capBody.innerHTML = cap.rows
+          .map((r) => {
+            const style = r.is_65 ? ' style="background:var(--warn-bg);color:var(--warn-text);font-weight:700"' : "";
+            return `<tr${style}><td>${r.year}</td><td class="num">${r.is_65 ? `${r.age} ★` : r.age}</td><td class="num">${demoFmtUsd(r.expenses_incl_tax)}</td><td class="num">${demoFmtUsd(r.from_taxable)}</td><td class="num">${demoFmtUsd(r.from_ira)}</td><td class="num">${r.rmd != null ? demoFmtUsd(r.rmd) : "—"}</td><td class="num"><strong>${demoFmtUsd(r.liquid)}</strong></td><td class="num">${demoFmtUsd(r.home)}</td><td class="num">${demoFmtUsd(r.net_worth)}</td></tr>`;
+          })
+          .join("");
+      }
+      const capChart = document.getElementById("demo-cap-chart");
+      if (capChart) {
+        const W = 680, H = 210, padL = 62, padR = 18, padT = 18, padB = 34;
+        const plotW = W - padL - padR, plotH = H - padT - padB;
+        const n = cap.rows.length;
+        const maxV = Math.max(100000, ...cap.rows.map((r) => r.net_worth || 0)) * 1.08;
+        const cs = getComputedStyle(document.documentElement);
+        const cAct = cs.getPropertyValue("--series-actual").trim() || "#4a9eff";
+        const cNw = cs.getPropertyValue("--ok-text").trim() || "#4ade80";
+        const cGrid = cs.getPropertyValue("--chart-grid").trim() || "#3a3a3a";
+        const cLbl = cs.getPropertyValue("--text-muted").trim() || "#a6a6a6";
+        const sx = (i) => padL + (n <= 1 ? 0 : (plotW * i) / (n - 1));
+        const sy = (v) => padT + plotH * (1 - Math.max(0, v) / maxV);
+        const liqPts = cap.rows.map((r, i) => `${sx(i).toFixed(1)},${sy(r.liquid).toFixed(1)}`).join(" ");
+        const nwPts = cap.rows.map((r, i) => `${sx(i).toFixed(1)},${sy(r.net_worth).toFixed(1)}`).join(" ");
+        const parts = [`<div class="chart-legend" style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin-bottom:6px"><span style="color:${cAct}">━ Liquid portfolio</span><span style="color:${cNw}">┄ Net worth (Liquid + Home)</span></div>`];
+        parts.push(`<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" role="img" aria-label="Capacity projection chart">`);
+        for (let g = 0; g <= 3; g++) {
+          const v = maxV * (g / 3);
+          const y = sy(v);
+          parts.push(`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${cGrid}"/>`);
+          parts.push(`<text x="${padL - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="${cLbl}">${demoFmtCompact(v)}</text>`);
+        }
+        parts.push(`<polyline fill="none" stroke="${cNw}" stroke-width="2" stroke-dasharray="6 4" points="${nwPts}"/>`);
+        parts.push(`<polyline fill="none" stroke="${cAct}" stroke-width="2.6" points="${liqPts}"/>`);
+        parts.push(`<text x="${padL}" y="${H - 8}" font-size="11" fill="${cLbl}">Age ${cap.rows[0].age} (${cap.rows[0].year})</text>`);
+        parts.push(`<text x="${W - padR}" y="${H - 8}" text-anchor="end" font-size="11" fill="${cLbl}">Age ${cap.rows[n - 1].age} (${cap.rows[n - 1].year})</text>`);
+        parts.push("</svg>");
+        capChart.innerHTML = parts.join("");
+      }
+      renderDemoMonteCarlo(data);
+    }
+  }
+
   function renderAll(data) {
     currentData = data;
     editableLots = cloneLotsForRequest(data.lots || []);
     editableHome = Number(data.home_value || 0);
     currentPrices = { ...(data.prices || {}) };
     currentAsOf = { ...(data.price_as_of || {}) };
+    renderDemoV2Panels(data);
 
     // Header
     const hdrTnw = document.getElementById("hdr-tnw");
@@ -1122,6 +1280,11 @@
       const driftChart = document.getElementById("drift-chart");
       if (driftChart) driftChart.innerHTML = renderDriftSvg(currentData.drift_series || [], currentData.drift_chart);
     });
+  }
+
+  const btnDemoMc = document.getElementById("btn-demo-run-mc");
+  if (btnDemoMc) {
+    btnDemoMc.addEventListener("click", () => renderDemoMonteCarlo(currentData));
   }
 
   // Initial paint

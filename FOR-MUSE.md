@@ -166,25 +166,61 @@ seed from the user's records or start from today and say so.
     logged standard exists) and the Jan-1 baseline dot. Omit Standard
     and baseline dot when drift is unknown.
 
-### Spending capacity
-Computed, not entered. Before 65: reachable money (non-IRA)
-divided by whole years to 65. After 65: IRAs spread over 65 to
-85 plus Social Security inputs. Change a holding and allowed
-spending moves — the budget answers to the portfolio. Actual
+### Rough Cut (formerly Spending)
+Pool divided by years — no growth, no tax, no inflation. Before 65:
+reachable money (non-IRA) divided by whole years to 65. After 65: IRAs
+spread over 65 to 85 plus Social Security inputs. Change a holding and
+the rough cut moves — the budget answers to the portfolio. Actual
 spending is the user's figure to provide; compare, don't assume.
 
-### Gains headroom & MAGI status
+### Gains headroom & MAGI status (inside Rough Cut)
 Realized capital gains are the lever the user controls. The
 annual gains cap is derived — income ceiling minus other income
 — never hardcoded. Headroom = cap minus realized gains so far;
 status shows MAGI (other income + realized gains) against the
-ceiling. The ceiling is household-specific (for example a
-Medi-Cal MAGI limit by household size, with manual override);
-store ceiling, other income, and realized gains as settings with
-a source label (actual figures vs manual entry). December
-dividends and pending distributions shrink headroom — flag them
-when known. Return-of-capital distributions are not income until
-final tax characterization; note the caveat rather than guessing.
+ceiling. The ceiling is household-specific (Medi-Cal MAGI is an
+optional plugin opportunity, not a planning pillar); store ceiling,
+other income, and realized gains as settings with a source label
+(actual figures vs manual entry). December dividends and pending
+distributions shrink headroom — flag them when known. Return-of-capital
+distributions are not income until final tax characterization; note
+the caveat rather than guessing.
+
+### Expense Projection (Version 2)
+Year-by-year spending and tax model from current age to 80, rendered as
+a table (age-65 row highlighted) and a stacked SVG bar chart. Four
+inflated expense buckets (default 6%/yr, editable): Living ($50k/yr
+base), Education ($100k/yr per child for 4 college years starting at
+age 18 from editable `child_dobs`; blank = $0), Medical ($1k/person/mo
+always budgeted, $0 from 65/Medicare), and Property tax ($1k/mo).
+Other income is credited as cash (Pension with 3% COLA, Dividends flat,
+Wages flat through editable end year and never at/after 65, Social
+Security owner + spouse from 65 with COLA). Federal + CA tax is an
+informative grossed-up estimate on net draws.
+
+### Capacity & Monte Carlo (Version 2)
+Five-bucket deterministic projection to age 80 with editable annual
+growth rates (default BTC 8%, Gold 2%, Equities 6%, Cash 0%, Home 2% —
+home grows, never drawn), yearly rebalance of the liquid pool to
+STANDARD (`15:15:35:15` normalized over 80% liquid), taxable-first
+draw order, IRA untouched until taxable is exhausted or RMD starts at
+age 75 (IRS Uniform Lifetime Table divisors; excess RMD reinvested in
+taxable). Verdict reports liquid balance at age 80 in both nominal and
+today's dollars (discounted at expense inflation). Monte Carlo runs
+1,000 seeded paths client-side (`mc.js`) with normal bucket returns
+(editable vols: BTC 50 / Gold 15 / Equities 16 / Cash 0 / Home 5) and
+2% inflation SD using the same yearly rebalance, tax, draw, and RMD
+rules, reporting success % (liquid > 0 at 80), median/10th/90th
+liquid at 80 (nominal + today's dollars), and a fan chart.
+
+### Single-file encrypted backup & settings JSON (Version 2)
+Encrypted backups write a single `.rpb` file (AES-256-GCM + scrypt,
+with manifest metadata and SHA-256 checksum; lost passphrase = lost
+backup; non-destructive on wrong passphrase/corrupt file). Legacy
+multi-file `backup-YYYYMMDD-HHMM/` folders remain restorable. Settings
+and inputs export/import as machine-readable JSON (`format_version: 2`,
+matching `sample-data/sample-settings.json`, plaintext with explicit
+warning).
 
 ### Liquidity by bank & account
 Net worth is not access. Group every account by institution with

@@ -312,10 +312,14 @@ class TestPartCDemoParity(unittest.TestCase):
             panels = re.findall(r'data-panel="([^"]+)"', html)
             self.assertEqual(
                 panels,
-                ["overview", "spending", "liquidity", "holdings", "allocation", "drift", "backup", "how"],
+                [
+                    "overview", "rough_cut", "expenses", "capacity",
+                    "liquidity", "holdings", "allocation", "drift", "backup", "how",
+                ],
             )
             self.assertIn("age ~50", html)
             self.assertIn("/api/export.csv", html)
+            self.assertIn("/api/export-settings.json", html)
 
             conn.request("GET", "/api/sample")
             resp2 = conn.getresponse()
@@ -324,7 +328,7 @@ class TestPartCDemoParity(unittest.TestCase):
             self.assertEqual(sample["spending"]["age"], 50)
             self.assertEqual(sample["spending"]["div_years"], 15)
             self.assertAlmostEqual(sample["spending"]["ceiling"], 29864.0)
-            self.assertAlmostEqual(sample["spending"]["headroom"], 19864.0)
+            self.assertAlmostEqual(sample["spending"]["headroom"], 29864.0)
             self.assertEqual(sample["spending"]["magi_status"], "within")
 
             conn.request("GET", "/api/export.csv")

@@ -543,6 +543,39 @@ input[type="file"] {
 }
 .lot-edit-form input { width: 105px; padding: 5px 7px; font-size: 12px; }
 
+/* Version 2: Expenses, Capacity, Monte Carlo */
+.table-scroll-y {
+  max-height: 380px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.data-table tr.row-age-65 td {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-weight: 700;
+}
+.data-table tr.row-age-65 td:first-child {
+  background: var(--warn-bg);
+}
+.verdict-banner {
+  background: var(--subcard);
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  font-size: 14px;
+}
+.verdict-banner.warn {
+  border-color: var(--neg);
+}
+.details-summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--text);
+}
+
 /* Split-screen (~960px): tighten padding and let 2-col cards stay clean */
 @media (max-width: 1020px) {
   .main { padding: 16px; }

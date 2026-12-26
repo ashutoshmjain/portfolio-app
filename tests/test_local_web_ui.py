@@ -125,7 +125,18 @@ class TestLocalWebUI(unittest.TestCase):
         panels = re.findall(r'data-panel="([^"]+)"', html)
         self.assertEqual(
             panels,
-            ["overview", "spending", "liquidity", "holdings", "allocation", "drift", "backup", "how"],
+            [
+                "overview",
+                "rough_cut",
+                "expenses",
+                "capacity",
+                "liquidity",
+                "holdings",
+                "allocation",
+                "drift",
+                "backup",
+                "how",
+            ],
         )
         self.assertNotIn('data-panel="settings"', html)
         self.assertIn("not encrypted", html.lower())

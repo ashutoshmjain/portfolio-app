@@ -35,7 +35,9 @@
       </div>
       <div class="nav-links" id="nav-links">
         <a href="#overview" class="on" data-section="overview">Overview</a>
-        <a href="#spending" data-section="spending">Spending</a>
+        <a href="#rough-cut" data-section="rough-cut">Rough Cut</a>
+        <a href="#expenses" data-section="expenses">Expenses</a>
+        <a href="#capacity" data-section="capacity">Capacity</a>
         <a href="#liquidity" data-section="liquidity">Liquidity</a>
         <a href="#holdings" data-section="holdings">Holdings</a>
         <a href="#allocation" data-section="allocation">Allocation</a>
@@ -94,7 +96,7 @@
             <p>All data stays private on this computer. Choose how you want to start:</p>
             <div class="empty-guide-actions">
               <a class="btn primary" href="#backup">Restore encrypted backup</a>
-              <a class="btn secondary" href="#backup">Upload template CSV</a>
+              <a class="btn secondary" href="#backup">Upload holdings CSV + settings JSON</a>
               <a class="btn secondary" href="#holdings">Add first holding</a>
               <a class="btn secondary" href="#how">Complete one-time setup</a>
             </div>
@@ -103,17 +105,146 @@
           <div id="ov-cards" class="cards"></div>
         </section>
 
-        <section id="spending" class="panel" data-panel="spending">
-          <h2>Spending</h2>
+        <section id="rough-cut" class="panel" data-panel="rough_cut">
+          <div class="panel-head">
+            <h2>Rough Cut</h2>
+            <span class="sub">Pool divided by years — no growth, tax, or inflation. Refined projection below.</span>
+          </div>
           <div class="two-col">
             <div class="subcard">
-              <h3>Spending capacity</h3>
+              <h3>Rough Cut capacity</h3>
               <div id="sp-capacity" class="kv-list"></div>
             </div>
             <div class="subcard">
               <h3>Gains Headroom &amp; MAGI</h3>
               <div id="sp-magi" class="kv-list"></div>
+              <p class="hint">Medi-Cal eligibility is an optional plugin concern, not a core planning pillar.</p>
             </div>
+          </div>
+        </section>
+
+        <section id="expenses" class="panel" data-panel="expenses">
+          <div class="panel-head">
+            <h2>Expense Projection</h2>
+            <span class="sub" id="exp-summary">Four buckets + informative-guess tax, inflated to age 80</span>
+          </div>
+          <div class="chart-box" id="exp-chart-box"></div>
+          <div class="table-wrap table-scroll-y">
+            <table class="data-table sticky-first" id="exp-table">
+              <thead>
+                <tr>
+                  <th>Year</th>
+                  <th>Age</th>
+                  <th>Living</th>
+                  <th>Education</th>
+                  <th>Medical</th>
+                  <th>Property tax</th>
+                  <th>Other income</th>
+                  <th>Tax (guess)</th>
+                  <th>Net total</th>
+                </tr>
+              </thead>
+              <tbody id="exp-body"></tbody>
+            </table>
+          </div>
+          <p class="hint">Informative guess: Medical ($1,000/person/mo default) is budgeted until age 65 (Medicare); Medi-Cal is ignored in broad budgeting. Tax gross-up models federal standard deduction + 0%/15%/20% LTCG + California brackets (ordinary for IRA draws). Age-65 row is highlighted.</p>
+
+          <details class="subcard full-card" id="exp-inputs-details">
+            <summary class="details-summary">Edit expense &amp; other-income assumptions</summary>
+            <form id="form-exp-inputs" class="form-card" style="margin-top:10px" novalidate>
+              <div class="form-row">
+                <label>Living base ($/yr) <input type="number" step="any" name="living_annual" id="exp-living"></label>
+                <label>Child DOBs (comma-sep YYYY-MM-DD) <input type="text" name="child_dobs" id="exp-child-dobs" placeholder="e.g. 2012-05-01, 2015-09-01"></label>
+                <label>Education ($/yr/child) <input type="number" step="any" name="education_annual_per_child" id="exp-edu"></label>
+              </div>
+              <div class="form-row">
+                <label>Medical ($/person/mo) <input type="number" step="any" name="medical_per_person_monthly" id="exp-med-mo"></label>
+                <label>Medical persons <input type="number" min="0" step="1" name="medical_persons" id="exp-med-persons"></label>
+                <label>Property tax ($/mo) <input type="number" step="any" name="property_tax_monthly" id="exp-prop-mo"></label>
+                <label>Expense inflation (%/yr) <input type="number" step="any" name="inflation_pct" id="exp-inf"></label>
+              </div>
+              <div class="form-row">
+                <label>Pension ($/yr, 3% COLA) <input type="number" step="any" name="pension_annual" id="tax-pension"></label>
+                <label>Dividends ($/yr, flat) <input type="number" step="any" name="dividends_annual" id="tax-dividends"></label>
+                <label>Wages ($/yr, flat &lt;65) <input type="number" step="any" name="wages_annual" id="tax-wages"></label>
+                <label>Wages through year <input type="number" step="1" name="wages_through_year" id="tax-wages-end" placeholder="e.g. 2040"></label>
+              </div>
+              <div class="form-row">
+                <label>Owner SS ($/yr at 65+) <input type="number" step="any" name="social_security_owner_annual" id="tax-ss-owner"></label>
+                <label>Spouse SS ($/yr at 65+) <input type="number" step="any" name="social_security_spouse_annual" id="tax-ss-spouse"></label>
+                <label>Gain share of taxable draw (%) <input type="number" min="0" max="100" step="any" name="gain_share_pct" id="tax-gain-share"></label>
+              </div>
+              <div class="form-msg hidden" id="msg-exp-inputs" role="alert"></div>
+              <div class="card-footer">
+                <button type="submit" class="btn primary">Save expense &amp; tax assumptions</button>
+              </div>
+            </form>
+          </details>
+        </section>
+
+        <section id="capacity" class="panel" data-panel="capacity">
+          <div class="panel-head">
+            <h2>Capacity &amp; Monte Carlo</h2>
+            <span class="sub" id="cap-meta">Yearly rebalance to STANDARD · taxable first · RMD at 75 · home never drawn</span>
+          </div>
+          <div id="cap-verdict" class="verdict-banner"></div>
+          <div class="chart-box" id="cap-chart-box"></div>
+          <div class="table-wrap table-scroll-y">
+            <table class="data-table sticky-first" id="cap-table">
+              <thead>
+                <tr>
+                  <th>Year</th>
+                  <th>Age</th>
+                  <th>Expenses incl tax</th>
+                  <th>From taxable</th>
+                  <th>From IRA</th>
+                  <th>RMD</th>
+                  <th>Liquid</th>
+                  <th>Home</th>
+                  <th>Net worth</th>
+                </tr>
+              </thead>
+              <tbody id="cap-body"></tbody>
+            </table>
+          </div>
+
+          <details class="subcard full-card" id="cap-growth-details">
+            <summary class="details-summary">Edit 5-bucket growth &amp; Monte Carlo volatility assumptions</summary>
+            <form id="form-cap-inputs" class="form-card" style="margin-top:10px" novalidate>
+              <div class="form-row">
+                <label>BTC growth (%) <input type="number" step="any" name="g_bitcoin" id="gr-btc"></label>
+                <label>Gold growth (%) <input type="number" step="any" name="g_gold" id="gr-gold"></label>
+                <label>Equities growth (%) <input type="number" step="any" name="g_equities" id="gr-eq"></label>
+                <label>Cash growth (%) <input type="number" step="any" name="g_cash" id="gr-cash"></label>
+                <label>Home growth (%) <input type="number" step="any" name="g_home" id="gr-home"></label>
+              </div>
+              <div class="form-row">
+                <label>BTC vol (%) <input type="number" step="any" name="v_bitcoin" id="vol-btc"></label>
+                <label>Gold vol (%) <input type="number" step="any" name="v_gold" id="vol-gold"></label>
+                <label>Equities vol (%) <input type="number" step="any" name="v_equities" id="vol-eq"></label>
+                <label>Cash vol (%) <input type="number" step="any" name="v_cash" id="vol-cash"></label>
+                <label>Home vol (%) <input type="number" step="any" name="v_home" id="vol-home"></label>
+              </div>
+              <div class="form-row">
+                <label>Inflation SD (%) <input type="number" step="any" name="inflation_sd_pct" id="mc-inf-sd"></label>
+                <label>Paths <input type="number" min="100" max="5000" step="100" name="paths" id="mc-paths"></label>
+                <label>Random seed <input type="number" step="1" name="seed" id="mc-seed"></label>
+              </div>
+              <div class="form-msg hidden" id="msg-cap-inputs" role="alert"></div>
+              <div class="card-footer">
+                <button type="submit" class="btn primary">Save growth &amp; MC assumptions</button>
+              </div>
+            </form>
+          </details>
+
+          <div class="subcard full-card" id="mc-block">
+            <div class="panel-head">
+              <h3>Monte Carlo (seeded client-side simulation)</h3>
+              <button type="button" id="btn-run-mc" class="btn primary sm">Run 1,000 paths</button>
+            </div>
+            <div id="mc-cards" class="cards"></div>
+            <div class="chart-box" id="mc-chart-box"></div>
+            <p class="hint" id="mc-assumptions">Assumptions: independent normal annual draws per bucket around growth means (vols BTC 50 / Gold 15 / Equities 16 / Cash 0 / Home 5%, inflation SD 2%), yearly rebalance to STANDARD, same expense/tax/taxable-first/RMD-at-75 rules.</p>
           </div>
         </section>
 
@@ -301,8 +432,8 @@
           <div class="action-grid equal-cards">
             <form id="form-backup-run" class="subcard form-card backup-card" novalidate>
               <div class="backup-card-body">
-                <h3>Run encrypted backup</h3>
-                <p class="hint">Encrypts all 5 data files with AES-256-GCM + scrypt (same format as desktop). Passphrase is never stored or logged.</p>
+                <h3>Run single-file encrypted backup (.rpb)</h3>
+                <p class="hint">Encrypts lots, accounts, settings, expense/tax/growth/volatility inputs, drift log, and prices into a <strong>single `.rpb` file</strong> (AES-256-GCM + scrypt + manifest checksum). <strong>No recovery: lost passphrase = lost backup.</strong></p>
                 <div class="form-row">
                   <label>Passphrase <input type="password" name="passphrase" autocomplete="new-password" placeholder="Enter passphrase"></label>
                   <label>Confirm passphrase <input type="password" name="confirm_passphrase" autocomplete="new-password" placeholder="Retype passphrase"></label>
@@ -317,9 +448,9 @@
             <form id="form-backup-restore" class="subcard form-card backup-card" novalidate>
               <div class="backup-card-body">
                 <h3>Restore encrypted backup</h3>
-                <p class="hint">Choose a backup set from your saved backup folder and enter the passphrase used to create it.</p>
+                <p class="hint">Restores single-file <code>.rpb</code> backups and legacy folder backup sets. Validates version &amp; checksum before writing — never destructive on failure.</p>
                 <div class="form-row">
-                  <label>Backup set
+                  <label>Backup file / set
                     <select name="set_name" id="backup-set-select"></select>
                   </label>
                   <label>Passphrase <input type="password" name="passphrase" autocomplete="current-password" placeholder="Enter passphrase"></label>
@@ -335,11 +466,12 @@
           <div class="action-grid equal-cards">
             <div class="subcard warn-card backup-card" role="note">
               <div class="backup-card-body">
-                <h3>Download template / backup CSV (plaintext)</h3>
-                <p><strong>Plaintext CSV download is not encrypted and not passphrase-protected</strong> — anyone with the file can read your holdings. Encrypted backup above is the safe default. Template format (<code>bank,account,account_type,asset,shares,cost_per_share,acquired_date,sold_date,sale_price_per_share</code>), one row per lot, one <code>CASH_USD</code> balance per account.</p>
+                <h3>Download plaintext CSV &amp; settings JSON</h3>
+                <p><strong>Plaintext CSV and settings JSON downloads are not encrypted and not passphrase-protected</strong> — anyone with the files can read your holdings and assumptions. Single-file encrypted backup above is the safe default.</p>
               </div>
               <div class="backup-card-footer">
-                <a id="btn-download-csv" class="btn secondary" href="#">Download backup CSV (plaintext)</a>
+                <a id="btn-download-csv" class="btn secondary" href="#">Download holdings CSV (plaintext)</a>
+                <a id="btn-download-settings" class="btn secondary" href="#">Download settings JSON (plaintext)</a>
               </div>
             </div>
 
@@ -358,6 +490,18 @@
               </div>
             </form>
           </div>
+
+          <form id="form-upload-settings" class="subcard form-card full-card" novalidate>
+            <h3>Import settings JSON (format v2)</h3>
+            <p class="hint">Imports profile, expense buckets, child DOBs, tax/other-income components, 5-bucket growth, and Monte Carlo volatility settings (e.g. from your Muse Space or <code>sample-data/sample-settings.json</code>).</p>
+            <div class="form-row">
+              <label>Settings JSON file <input type="file" id="settings-file-input" accept=".json,application/json"></label>
+            </div>
+            <div class="form-msg hidden" id="msg-upload-settings" role="alert"></div>
+            <div class="card-footer">
+              <button type="submit" class="btn secondary">Import settings JSON</button>
+            </div>
+          </form>
         </section>
 
         <section id="how" class="panel" data-panel="how">
@@ -379,16 +523,16 @@
             <div class="form-row">
               <label>Other annual income ($) <input type="number" step="any" name="other_annual_income" id="setup-other-income" placeholder="e.g. 0"></label>
               <label>Other realized gains YTD ($) <input type="number" step="any" name="other_realized_gains_current_year" id="setup-other-gains" placeholder="e.g. 0"></label>
-              <label>Date of birth (YYYY-MM) <input type="text" name="date_of_birth" id="setup-dob" placeholder="e.g. 1974-06"></label>
+              <label>Date of birth (YYYY-MM) <input type="text" name="date_of_birth" id="setup-dob" placeholder="e.g. 1976-06-15"></label>
             </div>
             <div class="form-row">
-              <label>Owner SS ($/mo) <input type="number" step="any" name="ss_owner_monthly" id="setup-ss-owner" placeholder="e.g. 2400"></label>
-              <label>Spouse SS ($/mo) <input type="number" step="any" name="ss_spouse_monthly" id="setup-ss-spouse" placeholder="e.g. 0"></label>
+              <label>Owner SS ($/mo) <input type="number" step="any" name="ss_owner_monthly" id="setup-ss-owner" placeholder="e.g. 2000"></label>
+              <label>Spouse SS ($/mo) <input type="number" step="any" name="ss_spouse_monthly" id="setup-ss-spouse" placeholder="e.g. 1000"></label>
               <label>After-65 AGI threshold ($/yr) <input type="number" step="any" name="after65_agi_threshold" id="setup-agi-thresh" placeholder="e.g. 63000"></label>
             </div>
             <div class="form-row">
               <label>Home address <input type="text" name="home_address" id="setup-home-addr" placeholder="e.g. 123 Main St"></label>
-              <label>Applied home value ($) <input type="number" step="any" name="home_applied_value" id="setup-home-val" placeholder="e.g. 650000"></label>
+              <label>Applied home value ($) <input type="number" step="any" name="home_applied_value" id="setup-home-val" placeholder="e.g. 350000"></label>
               <label>Home purchase price ($) <input type="number" step="any" name="home_purchase_price" id="setup-home-cost" placeholder="optional"></label>
             </div>
             <div class="form-row">
@@ -404,6 +548,7 @@
       </main>
     </div>
   </div>
+  <script src="/static/mc.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>
