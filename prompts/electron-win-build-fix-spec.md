@@ -33,3 +33,21 @@ unsigned build.
 
 ## Out of scope
 - Code signing certificate, auto-update, macOS/Linux targets.
+
+---
+
+## Build summary (2026-12-25)
+
+### Implemented
+1. **Unsigned-by-design Electron build (`electron/package.json`, `electron/build_win.js`):**
+   - Set `"signAndEditExecutable": false` under `build.win` in `electron/package.json` so `electron-builder` skips extracting `winCodeSign` (eliminating the Windows symlink-privilege error for darwin dylibs on standard accounts without admin/Developer Mode).
+   - Added zero-dependency cross-platform wrapper `electron/build_win.js` wired to `"dist:win": "node build_win.js"`, baking `CSC_IDENTITY_AUTO_DISCOVERY="false"` into the build environment (no manual env var needed in PowerShell 5.1, cmd, or POSIX).
+2. **Author metadata (`electron/package.json`):**
+   - Added `"author": "Retirement Portfolio contributors"` to clear the missing-author builder warning.
+3. **PowerShell-safe README instructions (`README.md`):**
+   - Formatted the Windows build commands on separate lines (no `&&` — Windows PowerShell 5.1 safe), documented the expected output path `electron/dist/Retirement Portfolio Setup *.exe`, and retained the honest unsigned SmartScreen warning.
+
+### Verification
+- `node --check electron/build_win.js electron/main.js electron/preload.js electron/data_migration.js` — passed.
+- `env -u DISPLAY python3 -m unittest tests/test_local_app_completion.py tests/test_drift_chart_gap.py tests/test_local_web_ui.py tests/test_drift_baseline.py tests/test_cash_balance.py tests/test_web_demo.py tests/test_rebalance_account.py tests/test_refresh_progress.py -q` — **64/64 passed** (extended `test_electron_security_and_packaging_config` to assert `author`, `win.signAndEditExecutable is False`, `dist:win` → `build_win.js`, `CSC_IDENTITY_AUTO_DISCOVERY="false"`, expected installer path in README, and no `&&` in the PowerShell block).
+- Owner rebuild on Windows (`npm run dist:win` without admin/Developer Mode) is the live acceptance test; stopped after push.

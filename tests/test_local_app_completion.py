@@ -171,12 +171,19 @@ class TestPartBElectronShell(unittest.TestCase):
     def test_electron_security_and_packaging_config(self):
         pkg = json.loads((ELECTRON_DIR / "package.json").read_text(encoding="utf-8"))
         self.assertEqual(pkg["main"], "main.js")
+        self.assertTrue(str(pkg.get("author") or "").strip())
         self.assertIn("dist:win", pkg["scripts"])
+        self.assertIn("build_win.js", pkg["scripts"]["dist:win"])
+        self.assertIs(pkg["build"]["win"].get("signAndEditExecutable"), False)
         self.assertEqual(pkg["build"]["win"]["target"][0]["target"], "nsis")
         extra_froms = [e["from"] for e in pkg["build"]["extraResources"]]
         self.assertIn("../local_app.py", extra_froms)
         self.assertIn("../portfolio_calc.py", extra_froms)
         self.assertIn("../local_web", extra_froms)
+
+        build_win_js = (ELECTRON_DIR / "build_win.js").read_text(encoding="utf-8")
+        self.assertIn("CSC_IDENTITY_AUTO_DISCOVERY", build_win_js)
+        self.assertIn('"false"', build_win_js)
 
         main_js = (ELECTRON_DIR / "main.js").read_text(encoding="utf-8")
         self.assertIn("contextIsolation: true", main_js)
@@ -187,6 +194,11 @@ class TestPartBElectronShell(unittest.TestCase):
 
         icon_bytes = (ELECTRON_DIR / "assets" / "icon.png").read_bytes()
         self.assertTrue(icon_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
+
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("electron/dist/Retirement Portfolio Setup *.exe", readme)
+        ps_block = readme.split("```powershell")[1].split("```")[0]
+        self.assertNotIn("&&", ps_block)
 
 
 class TestPartCDemoParity(unittest.TestCase):

@@ -2,11 +2,12 @@
   "name": "retirement-portfolio",
   "version": "1.0.0",
   "description": "Retirement Portfolio — local desktop shell (Electron over 127.0.0.1 token-gated local_app.py)",
+  "author": "Retirement Portfolio contributors",
   "main": "main.js",
   "private": true,
   "scripts": {
     "start": "electron .",
-    "dist:win": "electron-builder --win nsis"
+    "dist:win": "node build_win.js"
   },
   "devDependencies": {
     "electron": "^33.0.0",
@@ -40,6 +41,7 @@
       }
     ],
     "win": {
+      "signAndEditExecutable": false,
       "target": [
         {
           "target": "nsis",

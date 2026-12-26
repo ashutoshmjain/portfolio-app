@@ -41,16 +41,16 @@ Same computation core (`portfolio_calc.py`), same Space flow, same local files o
 
 **Recommended — installable Electron desktop app** (no browser chrome, no visible token URL; launches the `127.0.0.1` token-gated engine internally):
 
-```
+```powershell
 git clone https://github.com/ashutoshmjain/portfolio-app
 cd portfolio-app
 pip install -r requirements.txt
 cd electron
 npm install
-npm run dist:win   # builds Windows NSIS installer in electron/dist/
-# or launch directly without building the installer:
-npm start
+npm run dist:win
 ```
+
+The installer builds unsigned (no admin or Developer Mode needed) to `electron/dist/Retirement Portfolio Setup *.exe`. To launch directly without building the installer, run `npm start` inside `electron/`.
 
 - **Where your data lives:** Electron stores `portfolio.csv`, `profile.json`, `drift_log.csv`, `prices_cache.json`, and `accounts.json` in your Windows user data folder (`%APPDATA%\Retirement Portfolio`). On first run, any existing data files next to the app are **copied** non-destructively (never moved or deleted).
 - **Unsigned installer warning:** The local NSIS build is unsigned, so Windows SmartScreen may show *"Windows protected your PC"* — choose **More info → Run anyway** if you built it yourself from this repo.
