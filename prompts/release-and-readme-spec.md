@@ -63,3 +63,33 @@ Order and content:
 ## Out of scope
 - Code signing certificate, Microsoft Store submission/MSIX
   (later spec), macOS/Linux releases, auto-update.
+
+---
+
+## Build summary (2026-12-25)
+
+### Implemented
+1. **Part A — Windows Release Workflow (`.github/workflows/release-windows.yml`, `electron/check_release_version.js`):**
+   - Triggers on `push` tags matching `v*` (publishes GitHub Release) and `workflow_dispatch` (dry run — builds, verifies installer + SHA256, and uploads workflow artifacts without publishing a release).
+   - Runs on `windows-latest` (`pwsh`) with `permissions: { contents: write }` using built-in `GITHUB_TOKEN` only (no signing or extra secrets).
+   - Steps: checkout, Python 3.12, Node.js 22, tag vs `electron/package.json` version check via `electron/check_release_version.js` (fails loudly on mismatch or missing `v` prefix), `pip install -r requirements.txt pyinstaller`, `npm ci` (or `npm install` when no lockfile), `npm run dist:win`.
+   - Verifies exactly one `Retirement Portfolio Setup *.exe` exists in `electron/dist`, computes SHA256, writes `<installer>.sha256`, generates `RELEASE_NOTES.md` (what it is, SHA256 checksum, SmartScreen *"More info → Run anyway"* unsigned note, data-stays-local privacy line, Windows 10/11 x64 system needs), and publishes via `gh release create` on `refs/tags/v*`.
+2. **Part B — User-first README rewrite (`README.md`):**
+   - Rewritten in exact door order:
+     1. Title + pitch up top (**data never leaves your computer, no ads, no in-app purchases, no account**).
+     2. **Download for Windows** (Door 1): GitHub Releases link, install steps, bundled-engine no-Python note, SmartScreen note, first-run Get Started paths, `%APPDATA%\Retirement Portfolio` + `engine.log`, encrypted backup & CSV.
+     3. **Live sample demo** (`https://retirement-portfolio.cloud.run/`, synthetic data + live guide).
+     4. **Use with Meta Muse** (Door 2): paste prompt unchanged in meaning (Plaid vs manual options, `FOR-MUSE.md`).
+     5. **Build from source** (Door 3): PowerShell-safe commands (no `&&`), prerequisites, `workflow_dispatch` dry-run + tag release docs, browser/Tkinter dev modes.
+     6. **How it works / method / STANDARD / drift**: fixed stale `"Danger Zone → Drift baseline"` → `Drift → Seed / edit Jan-1 drift baseline`, retained data model (`CASH_USD` single-balance rule), added **One layout, three widths** design note, and privacy/no-warranty section. Zero owner figures or real screenshots.
+3. **Tests (`tests/test_release_and_readme.py`, `tests/test_drift_baseline.py`):**
+   - Added `test_workflow_yaml_valid_and_complete` (YAML parse + PowerShell here-string column-0 check + triggers/permissions/SHA256/SmartScreen/GITHUB_TOKEN-only assertions).
+   - Added `test_check_release_version_script` (Node execution: exact tag match passes, mismatched tag fails loudly, missing `v` prefix fails loudly, `--check-pkg` dry run passes).
+   - Added `test_readme_doors_order_links_and_pitch` and updated `tests/test_drift_baseline.py` to assert the fixed Drift panel seed wording and absence of `"Danger Zone"`.
+
+### Verification
+- `python3 -m py_compile portfolio_calc.py portfolio_app.py main.py local_app.py`: pass.
+- `node --check electron/main.js electron/preload.js electron/data_migration.js electron/engine_spawn.js electron/build_win.js electron/check_release_version.js local_web/app.js web_demo/static/app.js`: pass.
+- Full test suite (10 test modules, including Playwright 3-width checks): **71 tests ran, all OK**.
+- Ready for owner to tag `v1.0.0` (no tag or release created by builder).
+

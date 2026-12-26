@@ -272,7 +272,8 @@ class TestDriftBaseline(unittest.TestCase):
         with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as f:
             readme_md = f.read()
         self.assertIn("Jan 1–7", readme_md)
-        self.assertIn("Danger Zone", readme_md)
+        self.assertIn("Drift → Seed / edit Jan-1 drift baseline", readme_md)
+        self.assertNotIn("Danger Zone", readme_md)
 
 
 if __name__ == "__main__":
