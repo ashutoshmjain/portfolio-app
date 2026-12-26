@@ -67,19 +67,24 @@ class TestDriftChartGap(unittest.TestCase):
             today_date="2026-12-25",
             today_actual_total=4174155.0,
         )
-        # Actual AND Standard plot logged closes Oct 13..Dec 25 (real wiggles!)
+        # Actual AND Standard plot strictly logged closes Oct 13..Dec 24 (real wiggles!)
+        # Live Dec 25 is emitted separately in today_point + trailing_gap (no solid segment).
         self.assertEqual(
             s["actual_dates"],
-            ["2026-10-13", "2026-11-15", "2026-12-24", "2026-12-25"],
+            ["2026-10-13", "2026-11-15", "2026-12-24"],
         )
         self.assertEqual(
             s["standard_dates"],
-            ["2026-10-13", "2026-11-15", "2026-12-24", "2026-12-25"],
+            ["2026-10-13", "2026-11-15", "2026-12-24"],
         )
         self.assertEqual(
             s["standard"],
-            [4400000.0, 4460000.0, 4180000.0, 4178000.0],
+            [4400000.0, 4460000.0, 4180000.0],
         )
+        self.assertEqual(s["today_point"], {"date": "2026-12-25", "actual": 4174155.0, "standard": 4178000.0})
+        self.assertIsNotNone(s["trailing_gap"])
+        self.assertEqual(s["trailing_gap"]["start_date"], "2026-12-24")
+        self.assertEqual(s["trailing_gap"]["end_date"], "2026-12-25")
         self.assertEqual(s["standard_source"], "logged")
         self.assertNotIn("2026-01-01", s["actual_dates"])
         self.assertNotIn("2026-01-01", s["standard_dates"])
@@ -139,12 +144,13 @@ class TestDriftChartGap(unittest.TestCase):
             today_actual_total=1598000.0,
         )
         self.assertEqual(s["actual_dates"][0], "2026-01-02")
-        self.assertEqual(s["actual_dates"][-1], "2026-12-25")
-        self.assertEqual(len(s["actual_dates"]), len(rows) + 1)
+        self.assertEqual(s["actual_dates"][-1], rows[-1]["date"])
+        self.assertEqual(len(s["actual_dates"]), len(rows))
         self.assertEqual(s["standard_source"], "logged")
         self.assertEqual(s["standard_dates"], s["actual_dates"])
         self.assertEqual(s["standard"][0], 1460000.0)
-        self.assertEqual(s["standard"][-1], 1580000.0)
+        self.assertEqual(s["today_point"], {"date": "2026-12-25", "actual": 1598000.0, "standard": 1580000.0})
+        self.assertIsNotNone(s["trailing_gap"])
         self.assertEqual(s["baseline_point"], {"date": "2026-01-02", "value": 1460000.0})
         self.assertIsNone(s["gap"])
 

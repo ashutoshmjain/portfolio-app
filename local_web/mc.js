@@ -105,7 +105,7 @@
   function runMonteCarlo(params) {
     var startTaxable = Math.max(0, Number(params.startTaxable || 0));
     var startIra = Math.max(0, Number(params.startIra || 0));
-    var startYear = Number(params.startYear || new Date().getFullYear());
+    var startYear = Number(params.startYear || (new Date().getFullYear() + 1));
     var startAge = Number(params.startAge || 50);
     var endAge = Math.max(startAge, Number(params.endAge || 80));
     var married = params.filingMarried !== false;
@@ -340,6 +340,15 @@
     parts.push('<polyline fill="none" stroke="' + cLine + '" stroke-width="1.4" stroke-dasharray="4 4" opacity="0.7" points="' + p90Pts.join(" ") + '"/>');
     parts.push('<polyline fill="none" stroke="' + cP10 + '" stroke-width="1.6" stroke-dasharray="5 4" points="' + p10Pts.join(" ") + '"/>');
     parts.push('<polyline fill="none" stroke="' + cLine + '" stroke-width="2.6" points="' + medPts.join(" ") + '"/>');
+    var sliceW = n > 1 ? plotW / (n - 1) : plotW;
+    for (var hi = 0; hi < n; hi++) {
+      var hx = sx(hi);
+      var tip = mc.years[hi] + " (Age " + mc.ages[hi] + ") · 90th " + fmtM(mc.p90[hi]) + " · Median " + fmtM(mc.p50[hi]) + " · 10th " + fmtM(mc.p10[hi]);
+      parts.push(
+        '<circle class="chart-hit" cx="' + hx.toFixed(1) + '" cy="' + sy(mc.p50[hi]).toFixed(1) + '" r="3.5" fill="' + cLine + '" opacity="0.01" data-tip="' + tip + '"><title>' + tip + "</title></circle>" +
+        '<rect class="chart-hit" x="' + Math.max(padL, hx - sliceW / 2).toFixed(1) + '" y="' + padT + '" width="' + Math.max(8, sliceW).toFixed(1) + '" height="' + plotH + '" fill="transparent" data-tip="' + tip + '"><title>' + tip + "</title></rect>"
+      );
+    }
     parts.push('<text x="' + padL + '" y="' + (H - 8) + '" font-size="11" fill="' + cLbl + '">Age ' + mc.ages[0] + " (" + mc.years[0] + ")</text>");
     parts.push('<text x="' + (W - padR) + '" y="' + (H - 8) + '" text-anchor="end" font-size="11" fill="' + cLbl + '">Age ' + mc.ages[n - 1] + " (" + mc.years[n - 1] + ")</text>");
     parts.push("</svg>");

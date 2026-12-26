@@ -902,7 +902,7 @@ def _render_shell(
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{_esc(title)} — Retirement Portfolio</title>
+  <title>{_esc(title)} — FI Math (FIMA)</title>
   {theme_init}
   <link rel="stylesheet" href="/static/style.css">{script_tag}
 </head>
@@ -911,8 +911,8 @@ def _render_shell(
     <aside class="sidebar" id="sidebar-nav" aria-label="Primary navigation">
       <div class="brand-row">
         <div class="brand-text">
-          <div class="brand">Retirement Portfolio</div>
-          <div class="brand-sub">A Muse app &middot; live demo</div>
+          <div class="brand">FI Math (FIMA)</div>
+          <div class="brand-sub">Financial Independence Math &middot; live demo</div>
         </div>
         <div class="theme-control">
           <label class="sr-only" for="theme-select">Color theme</label>
@@ -940,7 +940,7 @@ def _render_shell(
     <div class="content-wrap">
       <div class="collapsed-bar" id="collapsed-bar" aria-label="Collapsed navigation bar">
         <button type="button" id="btn-nav-reopen" class="btn btn-sm" aria-expanded="false" aria-controls="sidebar-nav" title="Show navigation">&#9776; Menu</button>
-        <span class="collapsed-brand">Retirement Portfolio &middot; live demo</span>
+        <span class="collapsed-brand">FI Math (FIMA) &middot; live demo</span>
         <select id="theme-select-collapsed" class="theme-select" aria-label="Color theme">
           <option value="auto" selected>Theme: Auto</option>
           <option value="light">Theme: Light</option>

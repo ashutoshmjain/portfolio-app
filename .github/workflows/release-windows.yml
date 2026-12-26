@@ -60,9 +60,9 @@ jobs:
 
       - name: Verify installer, compute SHA256, and generate release notes
         run: |
-          $installers = Get-ChildItem -Path "electron/dist" -Filter "Retirement Portfolio Setup *.exe" -File
+          $installers = Get-ChildItem -Path "electron/dist" -Filter "FI Math Setup *.exe" -File
           if (-not $installers -or $installers.Count -eq 0) {
-            Write-Error "Installer not found in electron/dist (expected 'Retirement Portfolio Setup *.exe')."
+            Write-Error "Installer not found in electron/dist (expected 'FI Math Setup *.exe')."
             exit 1
           }
           if ($installers.Count -gt 1) {
@@ -76,30 +76,31 @@ jobs:
 
           $tagLabel = if ($env:GITHUB_REF -like "refs/tags/*") { $env:GITHUB_REF_NAME } else { "dry-run" }
           $notesPath = "electron/dist/RELEASE_NOTES.md"
-          $notes = @"
-          ## Retirement Portfolio ($tagLabel) — Windows Desktop Installer
+          $notesTemplate = @'
+          ## FI Math (FIMA) (__TAG__) — Windows Desktop Installer
 
-          A private retirement-portfolio tracker on your own computer. **Your data never leaves your computer** — no ads, no in-app purchases, no account, no telemetry.
+          A private Financial Independence Math (FIMA) tracker on your own computer. **Your data never leaves your computer** — no ads, no in-app purchases, no account, no telemetry.
 
           ### What is included
-          - **$($exe.Name)** — Windows x64 installer with the Python computation engine (`portfolio_calc.py` + `cryptography`) bundled inside. **No Python or Node.js installation is required.**
-          - **$($exe.Name).sha256** — SHA256 checksum for verifying your download.
+          - **__EXE_NAME__** — Windows x64 installer with the Python computation engine (`portfolio_calc.py` + `cryptography`) bundled inside. **No Python or Node.js installation is required.**
+          - **__EXE_NAME__.sha256** — SHA256 checksum for verifying your download.
 
           ### SHA256 Checksum
           ```text
-          $hash  $($exe.Name)
+          __HASH__  __EXE_NAME__
           ```
 
           ### Windows SmartScreen note (unsigned build)
           This GitHub release installer is unsigned by design until Microsoft Store signing is set up. When you run it, Windows SmartScreen may show *"Windows protected your PC"*. To install, click **More info → Run anyway**.
 
           ### Privacy & where your data lives
-          - All portfolio files (`portfolio.csv`, `profile.json`, `drift_log.csv`, `prices_cache.json`, `accounts.json`) stay locally in `%APPDATA%\Retirement Portfolio`.
-          - Encrypted backups (AES-256-GCM + passphrase) go only to the cloud-synced folder you choose.
+          - All portfolio files (`portfolio.csv`, `profile.json`, `drift_log.csv`, `prices_cache.json`, `accounts.json`) stay locally in `%APPDATA%\FI Math` (or your existing `%APPDATA%\Retirement Portfolio` folder, read automatically so upgrades never strand data).
+          - Encrypted backups (`.rpb`, AES-256-GCM + passphrase) go only to the cloud-synced folder you choose.
 
           ### System requirements
           - Windows 10 or Windows 11 (64-bit, x64).
-          "@
+          '@
+          $notes = $notesTemplate.Replace("__TAG__", $tagLabel).Replace("__EXE_NAME__", $exe.Name).Replace("__HASH__", $hash)
           $notes | Set-Content -Path $notesPath -Encoding utf8
 
           "INSTALLER_PATH=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
@@ -114,8 +115,8 @@ jobs:
         with:
           name: windows-installer-dry-run
           path: |
-            electron/dist/Retirement Portfolio Setup *.exe
-            electron/dist/Retirement Portfolio Setup *.exe.sha256
+            electron/dist/FI Math Setup *.exe
+            electron/dist/FI Math Setup *.exe.sha256
             electron/dist/RELEASE_NOTES.md
           retention-days: 7
 
@@ -127,5 +128,5 @@ jobs:
           gh release create "$env:GITHUB_REF_NAME" `
             "$env:INSTALLER_PATH" `
             "$env:SHA256_PATH" `
-            --title "Retirement Portfolio $env:GITHUB_REF_NAME" `
+            --title "FI Math (FIMA) $env:GITHUB_REF_NAME" `
             --notes-file "$env:NOTES_PATH"

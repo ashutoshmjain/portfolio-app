@@ -524,6 +524,45 @@
     return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   }
 
+  function bindChartTooltips(box) {
+    if (!box) return;
+    box.style.position = "relative";
+    var tip = box.querySelector(".chart-tooltip");
+    if (!tip) {
+      tip = document.createElement("div");
+      tip.className = "chart-tooltip";
+      tip.setAttribute("role", "status");
+      tip.setAttribute("aria-live", "polite");
+      tip.hidden = true;
+      box.appendChild(tip);
+    }
+    var showTip = function (ev) {
+      var target = ev.target && ev.target.closest ? ev.target.closest("[data-tip]") : null;
+      if (!target) {
+        tip.hidden = true;
+        return;
+      }
+      var text = target.getAttribute("data-tip");
+      if (!text) {
+        tip.hidden = true;
+        return;
+      }
+      tip.textContent = text;
+      tip.hidden = false;
+      var rect = box.getBoundingClientRect();
+      var cx = (ev.touches && ev.touches[0] ? ev.touches[0].clientX : ev.clientX) - rect.left;
+      var cy = (ev.touches && ev.touches[0] ? ev.touches[0].clientY : ev.clientY) - rect.top;
+      var left = Math.max(8, Math.min(rect.width - tip.offsetWidth - 8, cx - tip.offsetWidth / 2));
+      var top = Math.max(4, cy - tip.offsetHeight - 12);
+      tip.style.left = left + "px";
+      tip.style.top = top + "px";
+    };
+    box.onmousemove = showTip;
+    box.onclick = showTip;
+    box.ontouchstart = showTip;
+    box.onmouseleave = function () { tip.hidden = true; };
+  }
+
   function renderAllocationChart(alloc) {
     var box = el("alloc-chart-box");
     if (!box || !alloc || !alloc.rows || !alloc.rows.length) return;
@@ -561,13 +600,20 @@
       var cx = padL + step * (i + 0.5);
       var hAct = plotH * ((r.actual_pct || 0) / maxPct);
       var hStd = plotH * ((r.target_pct || 0) / maxPct);
-      parts.push('<rect x="' + (cx - bw - 2).toFixed(1) + '" y="' + (padT + plotH - hAct).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + hAct.toFixed(1) + '" fill="' + cAct + '" rx="3"/>');
-      parts.push('<rect x="' + (cx + 2).toFixed(1) + '" y="' + (padT + plotH - hStd).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + hStd.toFixed(1) + '" fill="' + cStd + '" rx="3" opacity="0.8"/>');
+      var tip = esc(
+        r.bucket + ": Actual " + ((r.actual_pct || 0) * 100).toFixed(1) + "% (" + fmtCompactUsd(r.value || 0) +
+        ") vs Target " + ((r.target_pct || 0) * 100).toFixed(0) + "% (" +
+        (r.diff_pp >= 0 ? "+" : "") + (r.diff_pp || 0).toFixed(1) + " pp)"
+      );
+      parts.push('<rect class="chart-hit" x="' + (cx - bw - 2).toFixed(1) + '" y="' + (padT + plotH - hAct).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + hAct.toFixed(1) + '" fill="' + cAct + '" rx="3" data-tip="' + tip + '"><title>' + tip + "</title></rect>");
+      parts.push('<rect class="chart-hit" x="' + (cx + 2).toFixed(1) + '" y="' + (padT + plotH - hStd).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + hStd.toFixed(1) + '" fill="' + cStd + '" rx="3" opacity="0.8" data-tip="' + tip + '"><title>' + tip + "</title></rect>");
+      parts.push('<rect class="chart-hit" x="' + (padL + i * step).toFixed(1) + '" y="' + padT + '" width="' + step.toFixed(1) + '" height="' + plotH + '" fill="transparent" data-tip="' + tip + '"><title>' + tip + "</title></rect>");
       var shortName = String(r.bucket).split(" ")[0];
       parts.push('<text x="' + cx.toFixed(1) + '" y="' + (H - 16) + '" text-anchor="middle" font-size="11" fill="' + cLbl + '">' + esc(shortName) + "</text>");
     });
     parts.push("</svg>");
     box.innerHTML = legendHtml + parts.join("");
+    bindChartTooltips(box);
   }
 
   function renderDrift(d) {
@@ -601,8 +647,9 @@
     var ch = dr && dr.chart;
     var hasAct = ch && ch.actual_dates && ch.actual_dates.length > 0;
     var bp = ch && ch.baseline_point;
+    var tp = ch && ch.today_point;
     var capEl = el("drift-chart-caption");
-    if (!ch || (!hasAct && !bp)) {
+    if (!ch || (!hasAct && !bp && !tp)) {
       box.innerHTML = '<p class="sub">No drift closes logged yet.</p>';
       return;
     }
@@ -613,6 +660,11 @@
     if (bp) {
       allDates.push(bp.date);
       allVals.push(bp.value);
+    }
+    if (tp) {
+      allDates.push(tp.date);
+      allVals.push(tp.actual);
+      if (state.showStandard && tp.standard != null) allVals.push(tp.standard);
     }
     if (state.showStandard && ch.standard_dates && ch.standard_dates.length) {
       allDates = allDates.concat(ch.standard_dates);
@@ -659,6 +711,9 @@
     if (bp) {
       legendParts.push("<span>● Jan-1 baseline (" + esc(bp.date) + ")</span>");
     }
+    if (tp) {
+      legendParts.push("<span>○ Live (" + esc(tp.date) + ")</span>");
+    }
     var legendHtml = '<div class="chart-legend">' + legendParts.join("") + "</div>";
 
     var parts = ['<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Actual vs Standard drift chart">'];
@@ -684,6 +739,25 @@
         );
       }
     }
+    // Trailing gap from last logged close to live today (faint dotted connector, never solid)
+    if (tp && ch.trailing_gap) {
+      if (ch.actual_dates && ch.actual_dates.length) {
+        var lastIdx = ch.actual_dates.length - 1;
+        parts.push(
+          '<polyline class="trailing-gap-actual" fill="none" stroke="' + cAct + '" stroke-width="1.6" stroke-dasharray="2 6" opacity="0.5" points="' +
+          sx(ch.actual_dates[lastIdx]).toFixed(1) + "," + sy(ch.actual[lastIdx]).toFixed(1) + " " +
+          sx(tp.date).toFixed(1) + "," + sy(tp.actual).toFixed(1) + '"/>'
+        );
+      }
+      if (state.showStandard && tp.standard != null && ch.standard_source === "logged" && ch.standard_dates && ch.standard_dates.length) {
+        var lastStdIdx = ch.standard_dates.length - 1;
+        parts.push(
+          '<polyline class="trailing-gap-standard" fill="none" stroke="' + cStd + '" stroke-width="1.6" stroke-dasharray="2 6" opacity="0.5" points="' +
+          sx(ch.standard_dates[lastStdIdx]).toFixed(1) + "," + sy(ch.standard[lastStdIdx]).toFixed(1) + " " +
+          sx(tp.date).toFixed(1) + "," + sy(tp.standard).toFixed(1) + '"/>'
+        );
+      }
+    }
     if (state.showStandard && ch.standard_dates && ch.standard_dates.length >= 2) {
       parts.push('<polyline class="series-standard" fill="none" stroke="' + cStd + '" stroke-width="2.2" stroke-dasharray="7 5" points="' + poly(ch.standard_dates, ch.standard) + '"/>');
     } else if (state.showStandard && ch.standard_dates && ch.standard_dates.length === 1) {
@@ -694,10 +768,31 @@
     } else if (ch.actual_dates && ch.actual_dates.length === 1) {
       parts.push('<circle cx="' + sx(ch.actual_dates[0]).toFixed(1) + '" cy="' + sy(ch.actual[0]).toFixed(1) + '" r="4.5" fill="' + cAct + '"/>');
     }
-    if (bp) {
+    // Interactive hover/tap hit points on every logged close
+    var stdByDate = {};
+    if (ch.standard_dates && ch.standard) {
+      ch.standard_dates.forEach(function (dt, idx) { stdByDate[dt] = ch.standard[idx]; });
+    }
+    (ch.actual_dates || []).forEach(function (dt, idx) {
+      var av = ch.actual[idx];
+      var sv = stdByDate[dt];
+      var tip = esc(dt + " · Actual " + fmtUsd(av) + (sv != null ? (" · Standard " + fmtUsd(sv)) : ""));
       parts.push(
-        '<circle class="baseline-dot" cx="' + sx(bp.date).toFixed(1) + '" cy="' + sy(bp.value).toFixed(1) + '" r="5" fill="' + cAct + '" stroke="' + cLbl + '" stroke-width="1.5">' +
-        "<title>Baseline (" + esc(bp.date) + "): $" + Math.round(bp.value).toLocaleString() + "</title></circle>"
+        '<circle class="chart-hit" cx="' + sx(dt).toFixed(1) + '" cy="' + sy(av).toFixed(1) + '" r="5" fill="' + cAct + '" opacity="0.01" data-tip="' + tip + '"><title>' + tip + "</title></circle>"
+      );
+    });
+    if (bp) {
+      var bpTip = esc("Baseline (" + bp.date + "): " + fmtUsd(bp.value));
+      parts.push(
+        '<circle class="baseline-dot chart-hit" cx="' + sx(bp.date).toFixed(1) + '" cy="' + sy(bp.value).toFixed(1) + '" r="5" fill="' + cAct + '" stroke="' + cLbl + '" stroke-width="1.5" data-tip="' + bpTip + '">' +
+        "<title>" + bpTip + "</title></circle>"
+      );
+    }
+    if (tp) {
+      var tpTip = esc("Live (" + tp.date + ") · Actual " + fmtUsd(tp.actual) + (tp.standard != null ? (" · Standard " + fmtUsd(tp.standard)) : ""));
+      parts.push(
+        '<circle class="today-dot chart-hit" cx="' + sx(tp.date).toFixed(1) + '" cy="' + sy(tp.actual).toFixed(1) + '" r="4.5" fill="none" stroke="' + cAct + '" stroke-width="2" data-tip="' + tpTip + '">' +
+        "<title>" + tpTip + "</title></circle>"
       );
     }
     if (ch.gap && ch.gap.note) {
@@ -707,21 +802,28 @@
         esc(ch.gap.note) + "</text>"
       );
     }
+    if (ch.trailing_gap && ch.trailing_gap.note) {
+      var tMidX = (sx(ch.trailing_gap.start_date) + sx(ch.trailing_gap.end_date)) / 2;
+      parts.push(
+        '<text class="trailing-gap-note" x="' + tMidX.toFixed(1) + '" y="' + (padT + 28) + '" text-anchor="middle" font-size="10.5" fill="' + cLbl + '" opacity="0.85">' +
+        esc(ch.trailing_gap.note) + "</text>"
+      );
+    }
     var firstD = allDates.slice().sort()[0];
     var lastD = allDates.slice().sort().slice(-1)[0];
     parts.push('<text x="' + padL + '" y="' + (H - 8) + '" font-size="11" fill="' + cLbl + '">' + esc(firstD) + "</text>");
     parts.push('<text x="' + (W - padR) + '" y="' + (H - 8) + '" text-anchor="end" font-size="11" fill="' + cLbl + '">' + esc(lastD) + "</text>");
     parts.push("</svg>");
     box.innerHTML = legendHtml + parts.join("");
+    bindChartTooltips(box);
 
     if (capEl) {
       if (isFallback && ch.standard_caption) {
         capEl.textContent = ch.standard_caption;
       } else {
         capEl.textContent =
-          "Actual = logged closes; Standard = logged standard totals (dashed). " +
-          "Baseline dot at Jan-1; faint dotted connectors across unlogged gap only. " +
-          "Straight segment only if no logged standard totals exist.";
+          "Actual = logged closes only; Standard = logged standard totals (dashed). " +
+          "Baseline & live today shown as dots with faint dotted connectors across unlogged gaps.";
       }
     }
   }
@@ -733,7 +835,10 @@
     var rows = exp.rows;
     var W = 680, H = 220, padL = 62, padR = 16, padT = 18, padB = 34;
     var plotW = W - padL - padR, plotH = H - padT - padB;
-    var maxV = Math.max(50000, Math.max.apply(null, rows.map(function (r) { return r.net_total || 0; })) * 1.08);
+    var maxV = Math.max(
+      50000,
+      Math.max.apply(null, rows.map(function (r) { return r.gross_total || ((r.buckets_total || 0) + (r.tax || 0)) || r.net_total || 0; })) * 1.08
+    );
     var cGrid = cssVar("--chart-grid") || "#444";
     var cLbl = cssVar("--chart-label") || "#ccc";
     var colors = {
@@ -767,14 +872,24 @@
     rows.forEach(function (r, idx) {
       var x = padL + idx * step + (step - bw) / 2;
       var curY = padT + plotH;
+      var tip = esc(
+        r.year + " (Age " + r.age + ") · Net draw " + fmtUsd(r.net_total) +
+        " (Living " + fmtUsd(r.living) +
+        (r.education ? (", Edu " + fmtUsd(r.education)) : "") +
+        (r.medical ? (", Med " + fmtUsd(r.medical)) : "") +
+        ", Prop " + fmtUsd(r.property_tax) +
+        ", Tax " + fmtUsd(r.tax) +
+        (r.other_income ? (", −Income " + fmtUsd(r.other_income)) : "") + ")"
+      );
       keys.forEach(function (k) {
         var val = Math.max(0, r[k] || 0);
         var h = plotH * (val / maxV);
         if (h > 0.3) {
           curY -= h;
-          parts.push('<rect x="' + x.toFixed(1) + '" y="' + curY.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + h.toFixed(1) + '" fill="' + colors[k] + '"/>');
+          parts.push('<rect class="chart-hit" x="' + x.toFixed(1) + '" y="' + curY.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + h.toFixed(1) + '" fill="' + colors[k] + '" data-tip="' + tip + '"><title>' + tip + "</title></rect>");
         }
       });
+      parts.push('<rect class="chart-hit" x="' + (padL + idx * step).toFixed(1) + '" y="' + padT + '" width="' + step.toFixed(1) + '" height="' + plotH + '" fill="transparent" data-tip="' + tip + '"><title>' + tip + "</title></rect>");
       if (r.is_65) {
         parts.push('<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (padT + 10) + '" text-anchor="middle" font-size="10" font-weight="700" fill="' + cLbl + '">65</text>');
       }
@@ -783,6 +898,7 @@
     parts.push('<text x="' + (W - padR) + '" y="' + (H - 8) + '" text-anchor="end" font-size="11" fill="' + cLbl + '">Age ' + rows[rows.length - 1].age + " (" + rows[rows.length - 1].year + ")</text>");
     parts.push("</svg>");
     box.innerHTML = legend + parts.join("");
+    bindChartTooltips(box);
   }
 
   function renderExpenses(d) {
@@ -865,10 +981,25 @@
     }
     parts.push('<polyline fill="none" stroke="' + cStd + '" stroke-width="2" stroke-dasharray="6 4" points="' + nwPts + '"/>');
     parts.push('<polyline fill="none" stroke="' + cAct + '" stroke-width="2.6" points="' + liqPts + '"/>');
+    var sliceW = n > 1 ? plotW / (n - 1) : plotW;
+    rows.forEach(function (r, i) {
+      var hx = sx(i);
+      var draw = (r.from_taxable || 0) + (r.from_ira || 0);
+      var tip = esc(
+        r.year + " (Age " + r.age + ") · Liquid " + fmtCompactUsd(r.liquid) +
+        " · Home " + fmtCompactUsd(r.home) +
+        " · Net worth " + fmtCompactUsd(r.net_worth) +
+        " · Draw " + fmtUsd(draw)
+      );
+      parts.push(
+        '<rect class="chart-hit" x="' + Math.max(padL, hx - sliceW / 2).toFixed(1) + '" y="' + padT + '" width="' + Math.max(8, sliceW).toFixed(1) + '" height="' + plotH + '" fill="transparent" data-tip="' + tip + '"><title>' + tip + "</title></rect>"
+      );
+    });
     parts.push('<text x="' + padL + '" y="' + (H - 8) + '" font-size="11" fill="' + cLbl + '">Age ' + rows[0].age + " (" + rows[0].year + ")</text>");
     parts.push('<text x="' + (W - padR) + '" y="' + (H - 8) + '" text-anchor="end" font-size="11" fill="' + cLbl + '">Age ' + rows[n - 1].age + " (" + rows[n - 1].year + ")</text>");
     parts.push("</svg>");
     box.innerHTML = legend + parts.join("");
+    bindChartTooltips(box);
   }
 
   function renderMonteCarloOutput(mcRes, d) {
@@ -893,6 +1024,7 @@
         grid: cssVar("--chart-grid") || "#444",
         label: cssVar("--chart-label") || "#ccc"
       });
+      bindChartTooltips(chartEl);
     }
     if (assEl && d && d.capacity) {
       var v = d.capacity.volatility_pct || {};

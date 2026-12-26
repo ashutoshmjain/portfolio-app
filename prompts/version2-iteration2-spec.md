@@ -43,3 +43,27 @@ Owner re-imports Space CSV+JSON: 33 updated, 0 inserted, totals
 unchanged; Expenses net = Capacity draw; liquid at 80 matches
 Space; charts interactive; full suite green no silent skips.
 Demo parity + deploy included. Do not tag/release.
+
+## Build summary
+- **1. Case-insensitive identity everywhere (`portfolio_calc.py`, `local_app.py`):**
+  - Added `norm_id()` (case- and whitespace-insensitive) across `is_cash_row`, `collapse_cash_rows`, `positions_from_lots`, `cost_map_from_lots`, `validate_lot_rows`, `lot_key_of`, `row_to_lot`, `merge_lots_detailed`, `drawdown_dated`, `dated_totals`, `undated_totals`, `drawdown_amounts`, and `local_app._account_registry`.
+  - Preserved canonical display names for accounts and banks from registry / first sight; added `new_accounts_in_upload()` and persistent copyable warning in `local_app.upload_csv` whenever genuinely new accounts are created.
+- **2. Expenses net total = draw (`portfolio_calc.py`):**
+  - Set `net_total = net_draw = max(0, buckets_total + tax - other_income)` (keeping `gross_total` separately for stacked bar scaling) so Expenses Net total matches Capacity draw.
+- **3 & 4. Next-calendar-year projection start & Monte Carlo alignment (`portfolio_calc.py`, `local_web/mc.js`, `web_demo/static/mc.js`):**
+  - Changed `expense_projection` `start_year` to `today.year + 1` (propagating to Capacity and Monte Carlo); aligned `mc.js` default `startYear` to `getFullYear() + 1` with identical seeded model (`seed: 42`).
+- **5. Interactive chart tooltips (`local_web/app.js`, `local_web/mc.js`, `local_web/style.css`, `web_demo/static/app.js`, `web_demo/static/mc.js`, `web_demo/static/style.css`):**
+  - Added reusable hover/tap tooltip controller (`bindChartTooltips` / `bindDemoChartTooltips`) and `data-tip` hit elements on all 5 charts (Expenses stacked bars, Capacity lines, Monte Carlo fan, Drift, Allocation) in both local app and public demo.
+- **6. Drift chart logged closes only (`portfolio_calc.py`, `local_web/app.js`, `web_demo/static/app.js`):**
+  - Updated `drift_chart_series` so a later live `today_date` is never appended to the solid `actual_dates` / `standard_dates` polylines; emits `today_point` and `trailing_gap` (`No closes logged ...`) rendered as a distinct dot + faint dotted connector + label.
+- **7. Settings JSON import never blanks existing values (`portfolio_calc.py`):**
+  - Updated `import_settings_v2` with `_is_blank_import()` so `null` or empty-string fields never erase existing values (e.g., `home_purchase_price`, `home_address`, `home_value`, `dob`, nested expense/tax/growth settings).
+- **8. Version `2.0.0` + release-notes `ext` glitch fix (`electron/package.json`, `.github/workflows/release-windows.yml`):**
+  - Bumped `electron/package.json` to `2.0.0`.
+  - Switched PowerShell release-notes here-string to single-quoted literal `@' ... '@` with `.Replace(...)` so `` ```text `` and inline backticks are never backtick-escaped into `` ``ext ``.
+- **9. FI Math (FIMA) rebrand + data-folder migration guard (`electron/package.json`, `electron/data_migration.js`, `electron/main.js`, `.github/workflows/release-windows.yml`, `local_web/index.html`, `main.py`, `README.md`, `FOR-MUSE.md`):**
+  - Rebranded app title, nav brand, installer (`FI Math Setup *.exe`), demo, README, and FOR-MUSE to **FI Math (FIMA)** — Financial Independence Math, keeping repo and demo URLs unchanged.
+  - Added `resolveActiveDataDir()` in `electron/data_migration.js` (wired in `electron/main.js`) so existing `%APPDATA%\Retirement Portfolio` data is detected and read automatically without ever stranding user data.
+- **Tests (`tests/test_version2_iter2.py` + updated existing suites):**
+  - Full 12-module headless suite (`84 tests`: `83 passed, 0 failed, 1 explicit PyYAML skip in VM default`; `4/4 passed` in `tests/test_release_and_readme.py` with disposable PyYAML) plus `py_compile` and `node --check`.
+

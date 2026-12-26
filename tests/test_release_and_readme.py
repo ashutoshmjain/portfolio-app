@@ -61,14 +61,20 @@ class TestReleaseWorkflowAndVersionCheck(unittest.TestCase):
         # PowerShell here-string closing mark must start at column 0 after YAML dedent.
         # Runs unconditionally in every environment (outside any optional-import block).
         run_blocks = _extract_run_blocks(raw)
-        herestring_blocks = [b for b in run_blocks if '@"' in b]
+        herestring_blocks = [b for b in run_blocks if '@"' in b or "@'" in b]
         self.assertTrue(herestring_blocks, "Expected at least one PowerShell here-string block in workflow")
         for block in herestring_blocks:
             lines = block.splitlines()
-            self.assertTrue(
-                any(line.startswith('"@') for line in lines),
-                "PowerShell here-string closing '\"@' must start at column 0",
-            )
+            if '@"' in block:
+                self.assertTrue(
+                    any(line.startswith('"@') for line in lines),
+                    "PowerShell double-quoted here-string closing '\"@' must start at column 0",
+                )
+            if "@'" in block:
+                self.assertTrue(
+                    any(line.startswith("'@") for line in lines),
+                    "PowerShell single-quoted here-string closing \"'@\" must start at column 0",
+                )
 
         # Structural / security checks
         self.assertIn("pip install -r requirements.txt pyinstaller", raw)
@@ -110,7 +116,13 @@ class TestReleaseWorkflowAndVersionCheck(unittest.TestCase):
                 lines = run_cmd.splitlines()
                 self.assertTrue(
                     any(line.startswith('"@') for line in lines),
-                    "PowerShell here-string closing '\"@' must start at column 0",
+                    "PowerShell double-quoted here-string closing '\"@' must start at column 0",
+                )
+            if "@'" in run_cmd:
+                lines = run_cmd.splitlines()
+                self.assertTrue(
+                    any(line.startswith("'@") for line in lines),
+                    "PowerShell single-quoted here-string closing \"'@\" must start at column 0",
                 )
 
     def test_check_release_version_script(self):

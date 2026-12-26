@@ -46,8 +46,8 @@ class TestVersion2MathAndBackup(unittest.TestCase):
         prof, _ = pc.import_settings_v2({}, settings)
         exp = pc.expense_projection(prof, today=datetime.date(2026, 12, 1))
         rows = exp["rows"]
-        self.assertEqual(rows[0]["year"], 2026)
-        self.assertEqual(rows[0]["age"], 50)
+        self.assertEqual(rows[0]["year"], 2027)
+        self.assertEqual(rows[0]["age"], 51)
         self.assertEqual(rows[-1]["age"], 80)
 
         # Child 1 born 2012 -> college years 2030..2033; Child 2 born 2015 -> 2033..2036

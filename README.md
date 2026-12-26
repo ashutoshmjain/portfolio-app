@@ -1,8 +1,8 @@
-# Retirement Portfolio
+# FI Math (FIMA) — Financial Independence Math
 
-Your retirement portfolio on your own computer — **your data never leaves your computer, no ads, no in-app purchases, no account.**
+Your Financial Independence Math on your own computer — **your data never leaves your computer, no ads, no in-app purchases, no account.**
 
-It computes net worth, allocation against a target STANDARD, calendar-year drift, spending capacity before and after 65, capital-gains headroom & MAGI status, and liquidity by account — all deterministically from your holdings, never typed in as guesses.
+It computes net worth, allocation against a target STANDARD, calendar-year drift, Rough Cut spending, Expense Projection, Capacity to age 80 with Monte Carlo simulation, capital-gains headroom & MAGI status, and liquidity by account — all deterministically from your holdings, never typed in as guesses.
 
 ---
 
@@ -10,17 +10,17 @@ It computes net worth, allocation against a target STANDARD, calendar-year drift
 
 Download the latest Windows installer directly from **[GitHub Releases](https://github.com/ashutoshmjain/portfolio-app/releases/latest)** (all versions: [Releases](https://github.com/ashutoshmjain/portfolio-app/releases)).
 
-1. Download **`Retirement Portfolio Setup *.exe`** (Windows 10/11, 64-bit). Optionally verify its checksum against the matching `.sha256` file attached to the release.
+1. Download **`FI Math Setup *.exe`** (Windows 10/11, 64-bit). Optionally verify its checksum against the matching `.sha256` file attached to the release.
 2. Run the installer. **The installed app needs no Python** — the Python computation engine (`portfolio_calc.py` + `cryptography`) is bundled inside the installer.
 3. **Windows SmartScreen note:** GitHub releases are unsigned until Microsoft Store signing is set up, so Windows may show *"Windows protected your PC"*. Click **More info → Run anyway** to install.
 4. **First run (Get Started):** The app opens to a clean empty state with four paths:
-   - **Restore encrypted backup** (if moving from an earlier install),
-   - **Upload template CSV** (upsert lots & cash without deleting existing rows),
+   - **Restore encrypted backup** (single-file `.rpb` or legacy backup folder),
+   - **Upload template CSV + settings JSON** (case-insensitive upsert of lots & cash without deleting existing rows),
    - **Add your first holding or cash balance**, or
    - **Complete one-time setup** (family size / MAGI ceiling, date of birth, Social Security, home value) in **How This Works** — there is no separate Settings panel.
 
-- **Where your data lives:** `%APPDATA%\Retirement Portfolio` (`portfolio.csv`, `profile.json`, `drift_log.csv`, `prices_cache.json`, `accounts.json`). On first run, any existing data files next to the app are **copied** non-destructively (never moved or deleted). Startup diagnostics are written to `%APPDATA%\Retirement Portfolio\engine.log` with tokens redacted.
-- **Encrypted backup & CSV:** Choose any cloud-synced folder (Google Drive, OneDrive, Dropbox) with the native folder picker to write AES-256-GCM + scrypt encrypted backups (passphrase is never stored or logged). Plaintext template CSV download and upload are also in the **Backup** panel.
+- **Where your data lives:** `%APPDATA%\FI Math` (`portfolio.csv`, `profile.json`, `drift_log.csv`, `prices_cache.json`, `accounts.json`). Upgrading from an earlier install? Existing `%APPDATA%\Retirement Portfolio` data is detected and read automatically so your data is never stranded. Startup diagnostics are written to `engine.log` in the active data folder with tokens redacted.
+- **Encrypted backup & CSV:** Choose any cloud-synced folder (Google Drive, OneDrive, Dropbox) with the native folder picker to write single-file `.rpb` AES-256-GCM + scrypt encrypted backups (passphrase is never stored or logged; legacy backup folders also restore). Plaintext template CSV and settings JSON export/import are also in the **Backup** panel.
 
 ---
 

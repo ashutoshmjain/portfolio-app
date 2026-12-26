@@ -1394,6 +1394,8 @@ def drift_chart_series(log_rows, year=None, today_standard_total=None,
             "standard_total": st_val,
         })
 
+    today_point = None
+    trailing_gap = None
     if today_actual_total is not None and today_date:
         td_str = str(today_date)
         td_std = (
@@ -1407,11 +1409,29 @@ def drift_chart_series(log_rows, year=None, today_standard_total=None,
             if td_std is not None:
                 closes[-1]["standard_total"] = td_std
         elif td_str > closes[-1]["date"]:
-            closes.append({
+            # Never draw a solid straight segment from the last logged close to
+            # today — emit today as a separate point + trailing_gap so renderers
+            # show a dot and faint dotted connector + label if there is a gap.
+            last_logged = closes[-1]["date"]
+            try:
+                tail_days = (
+                    datetime.date.fromisoformat(td_str)
+                    - datetime.date.fromisoformat(last_logged)
+                ).days
+            except ValueError:
+                tail_days = 0
+            today_point = {
                 "date": td_str,
-                "actual_total": float(today_actual_total),
-                "standard_total": td_std,
-            })
+                "actual": float(today_actual_total),
+                "standard": td_std,
+            }
+            if tail_days > 0:
+                trailing_gap = {
+                    "start_date": last_logged,
+                    "end_date": td_str,
+                    "days": tail_days,
+                    "note": _gap_label(last_logged, td_str),
+                }
 
     baseline_point = None
     gap = None
@@ -1451,21 +1471,14 @@ def drift_chart_series(log_rows, year=None, today_standard_total=None,
         actual = [r["actual_total"] for r in series_rows]
 
         # Standard line: prefer logged standard_total per close (real wiggles).
-        # Check whether any *logged* close in `ordered` (excluding the baseline
-        # row itself when a gap exists) carries a positive standard_total.
         logged_std_rows = [
             r for r in series_rows
             if r["standard_total"] is not None
-            and (
-                # If we appended today's live point synthetically, only count
-                # logged standard history from actual log rows for choosing
-                # "logged" vs "segment-fallback".
-                any(
-                    str(orig["date"]) == r["date"]
-                    and isinstance(orig.get("standard_total"), (int, float))
-                    and float(orig["standard_total"]) > 0
-                    for orig in ordered
-                )
+            and any(
+                str(orig["date"]) == r["date"]
+                and isinstance(orig.get("standard_total"), (int, float))
+                and float(orig["standard_total"]) > 0
+                for orig in ordered
             )
         ]
         if logged_std_rows:
@@ -1496,7 +1509,9 @@ def drift_chart_series(log_rows, year=None, today_standard_total=None,
         "actual_dates": actual_dates,
         "actual": actual,
         "baseline_point": baseline_point,
+        "today_point": today_point,
         "gap": gap,
+        "trailing_gap": trailing_gap,
         "standard_dates": std_dates,
         "standard": standard,
         "standard_source": standard_source,
@@ -1650,12 +1665,18 @@ def _s(x):
     return "" if x is None else str(x).strip()
 
 
+def norm_id(raw):
+    """Case- and whitespace-insensitive identity key for bank, account, ticker,
+    and account type."""
+    return " ".join(_s(raw).split()).casefold()
+
+
 def normalize_cash_lot(lot):
     """Return a copy of `lot`. Cash is a balance, not a lot: amount lives in
     `shares`, and cost/date/sold fields are always blank/ignored."""
     out = dict(lot)
     if is_cash_row(out):
-        if not out.get("asset"):
+        if not out.get("asset") or norm_id(out.get("asset")) == norm_id(CASH_ASSET):
             out["asset"] = CASH_ASSET
         out["cost"] = None
         out["acquired"] = ""
@@ -1665,26 +1686,30 @@ def normalize_cash_lot(lot):
 
 
 def collapse_cash_rows(lots):
-    """Collapse legacy duplicate open cash rows within each account by summing
-    their balances into one row (totals unchanged). Normalizes all open cash
-    rows (cost/date/sold blank). Returns (collapsed_lots, collapses) where each
-    collapse dict has {account, count, parts, total}."""
+    """Collapse legacy duplicate open cash rows within each account (matched
+    case/space-insensitively) by summing their balances into one row (totals
+    unchanged). Normalizes all open cash rows (cost/date/sold blank). Returns
+    (collapsed_lots, collapses) where each collapse dict has
+    {account, count, parts, total}."""
     first_idx = {}
     parts_by_acct = {}
+    display_by_acct = {}
     out = []
     for raw in lots:
         lot = dict(raw)
         if lot_status(lot) == "Open" and is_cash_row(lot):
             lot = normalize_cash_lot(lot)
-            acct = lot.get("account", "")
+            acct_disp = _s(lot.get("account"))
+            acct_k = norm_id(acct_disp)
             amt = lot.get("shares") or 0.0
-            if acct not in first_idx:
-                first_idx[acct] = len(out)
-                parts_by_acct[acct] = [amt]
+            if acct_k not in first_idx:
+                first_idx[acct_k] = len(out)
+                parts_by_acct[acct_k] = [amt]
+                display_by_acct[acct_k] = acct_disp
                 out.append(lot)
             else:
-                parts_by_acct[acct].append(amt)
-                target = out[first_idx[acct]]
+                parts_by_acct[acct_k].append(amt)
+                target = out[first_idx[acct_k]]
                 target["shares"] = (target.get("shares") or 0.0) + amt
                 if not target.get("bank") and lot.get("bank"):
                     target["bank"] = lot["bank"]
@@ -1693,10 +1718,10 @@ def collapse_cash_rows(lots):
         else:
             out.append(lot)
     collapses = []
-    for acct, parts in parts_by_acct.items():
+    for acct_k, parts in parts_by_acct.items():
         if len(parts) > 1:
             collapses.append({
-                "account": acct,
+                "account": display_by_acct[acct_k],
                 "count": len(parts),
                 "parts": list(parts),
                 "total": sum(parts),
@@ -1792,24 +1817,32 @@ def closed_lots(lots):
 
 
 def is_cash_row(lot):
-    return lot.get("asset") == CASH_ASSET or lot.get("account_type") == "Cash"
+    return (
+        norm_id(lot.get("asset")) == norm_id(CASH_ASSET)
+        or normalize_account_type(lot.get("account_type")) == "Cash"
+    )
 
 
 def positions_from_lots(lots):
-    """Aggregate OPEN lots by (account, asset) into the position shape the
-    existing views consume: [{account, ticker, qty, bucket}]."""
+    """Aggregate OPEN lots by (account, asset) case/space-insensitively into
+    the position shape the existing views consume: [{account, ticker, qty, bucket}]."""
     agg = {}
+    display = {}
     order = []
     for lot in open_lots(lots):
-        key = (lot["account"], lot["asset"])
+        acct_disp = _s(lot.get("account"))
+        asset_disp = CASH_ASSET if is_cash_row(lot) else _s(lot.get("asset")).upper()
+        key = (norm_id(acct_disp), asset_disp)
         if key not in agg:
             agg[key] = 0.0
+            display[key] = (acct_disp, asset_disp)
             order.append(key)
         agg[key] += lot["shares"] or 0.0
     positions = []
-    for account, asset in order:
+    for key in order:
+        account, asset = display[key]
         positions.append({"account": account, "ticker": asset,
-                          "qty": agg[(account, asset)],
+                          "qty": agg[key],
                           "bucket": TICKER_BUCKET.get(asset, "Equities")})
     return positions
 
@@ -1820,13 +1853,18 @@ def cost_map_from_lots(lots):
     costs directly."""
     tot_shares = {}
     tot_cost = {}
+    display = {}
     for lot in open_lots(lots):
         if lot.get("cost") is None or lot.get("shares") is None:
             continue
-        key = (lot["account"], lot["asset"])
+        acct_disp = _s(lot.get("account"))
+        asset_disp = CASH_ASSET if is_cash_row(lot) else _s(lot.get("asset")).upper()
+        key = (norm_id(acct_disp), asset_disp)
+        if key not in display:
+            display[key] = (acct_disp, asset_disp)
         tot_shares[key] = tot_shares.get(key, 0.0) + lot["shares"]
         tot_cost[key] = tot_cost.get(key, 0.0) + lot["shares"] * lot["cost"]
-    return {k: tot_cost[k] / tot_shares[k]
+    return {display[k]: tot_cost[k] / tot_shares[k]
             for k in tot_cost if tot_shares[k]}
 
 
@@ -1928,9 +1966,9 @@ def _is_cash_pos(acct, pos):
 def validate_lot_rows(rows, existing=None, today=None):
     """Validate uploaded template rows (raw CSV dicts). Returns [errors];
     empty means safe to merge. Checks `existing` lots for type conflicts
-    but never mutates anything. Cash rows (CASH_USD / Cash account) are
-    balances: cost/date/sold fields are ignored and at most one cash row
-    per account may appear in an upload."""
+    (case/space-insensitively on account identity) but never mutates anything.
+    Cash rows (CASH_USD / Cash account) are balances: cost/date/sold fields are
+    ignored and at most one cash row per account may appear in an upload."""
     today = today or datetime.date.today()
     errors = []
     known = set(LOT_FIELDS)
@@ -1938,11 +1976,13 @@ def validate_lot_rows(rows, existing=None, today=None):
         errors.append("unknown columns: %s"
                       % sorted(set(rows[0].keys()) - known))
     types = {}
+    acct_display = {}
     for lino, r in enumerate(rows, start=2):
         acct = _s(r.get("account"))
+        acct_k = norm_id(acct)
         asset = _s(r.get("asset"))
         atype = normalize_account_type(r.get("account_type"))
-        cash_row = (asset == CASH_ASSET or atype == "Cash")
+        cash_row = (norm_id(asset) == norm_id(CASH_ASSET) or atype == "Cash")
         if not acct or not asset:
             errors.append("line %d: account and asset are required" % lino)
         shares = _fnum(r.get("shares"))
@@ -1972,26 +2012,24 @@ def validate_lot_rows(rows, existing=None, today=None):
         if atype and atype not in ACCOUNT_TYPES:
             errors.append("line %d: account_type must be one of %s"
                           % (lino, ", ".join(ACCOUNT_TYPES)))
-        if acct and atype:
-            types.setdefault(acct, set()).add(atype)
-    for acct, ts in types.items():
+        if acct_k and atype:
+            acct_display.setdefault(acct_k, acct)
+            types.setdefault(acct_k, set()).add(atype)
+    for acct_k, ts in types.items():
         if len(ts) > 1:
             errors.append("account %r has conflicting types in upload: %s"
-                          % (acct, sorted(ts)))
+                          % (acct_display.get(acct_k, acct_k), sorted(ts)))
     seen = {}
     for lino, r in enumerate(rows, start=2):
         asset = _s(r.get("asset"))
         atype = normalize_account_type(r.get("account_type"))
-        cash_row = (asset == CASH_ASSET or atype == "Cash")
+        cash_row = (norm_id(asset) == norm_id(CASH_ASSET) or atype == "Cash")
         try:
             key = lot_key_of(r.get("account"),
                              CASH_ASSET if cash_row else asset,
                              r.get("acquired_date"), r.get("cost_per_share"))
         except Exception:  # noqa: BLE001 - malformed cells already errored
             continue
-        # Closed non-cash rows are history and may share a key with their open
-        # residual (a normal post-split state); only two OPEN rows sharing
-        # a key are ambiguous and must be combined. Cash is never closed.
         if not cash_row and _s(r.get("sold_date")):
             continue
         if key in seen:
@@ -2009,29 +2047,32 @@ def validate_lot_rows(rows, existing=None, today=None):
         known_types = {}
         for lot in existing:
             if lot.get("account_type"):
-                known_types.setdefault(lot["account"], set()).add(
-                    lot["account_type"])
-        for acct, ts in types.items():
-            if acct in known_types and not ts <= known_types[acct]:
+                ak = norm_id(lot.get("account"))
+                known_types.setdefault(ak, set()).add(
+                    normalize_account_type(lot["account_type"]))
+        for acct_k, ts in types.items():
+            if acct_k in known_types and not ts <= known_types[acct_k]:
                 errors.append("account %r type %s conflicts with stored %s"
-                              % (acct, sorted(ts),
-                                 sorted(known_types[acct])))
+                              % (acct_display.get(acct_k, acct_k), sorted(ts),
+                                 sorted(known_types[acct_k])))
     return errors
 
 
 def lot_key_of(account, asset, acquired, cost):
-    """Lot identity: (account, asset, acquired_date, cost_per_share).
-    Cash (CASH_USD) is a balance keyed solely by (account, CASH_USD, "", None).
+    """Case- and whitespace-insensitive lot identity:
+    (norm_id(account), ASSET_UPPER, acquired_date, cost_per_share).
+    Cash (CASH_USD) is a balance keyed solely by (norm_id(account), CASH_ASSET, "", None).
     Cost normalizes so 10 and 10.0 are the same key."""
-    asset_s = _s(asset)
-    if asset_s == CASH_ASSET:
-        return (_s(account), CASH_ASSET, "", None)
+    acct_k = norm_id(account)
+    asset_k = norm_id(asset).upper()
+    if asset_k == CASH_ASSET:
+        return (acct_k, CASH_ASSET, "", None)
     try:
         cost = None if cost is None or str(cost).strip() == "" \
             else float(cost)
     except (ValueError, TypeError):
         cost = str(cost)
-    return (_s(account), asset_s, _s(acquired), cost)
+    return (acct_k, asset_k, _s(acquired), cost)
 
 
 def lot_key(lot):
@@ -2041,11 +2082,14 @@ def lot_key(lot):
 
 
 def row_to_lot(r):
+    raw_asset = _s(r.get("asset"))
+    atype = normalize_account_type(r.get("account_type"))
+    is_cash = (norm_id(raw_asset) == norm_id(CASH_ASSET) or atype == "Cash")
     return normalize_cash_lot({
         "bank": _s(r.get("bank")),
         "account": _s(r.get("account")),
-        "account_type": normalize_account_type(r.get("account_type")),
-        "asset": _s(r.get("asset")),
+        "account_type": atype,
+        "asset": CASH_ASSET if is_cash else raw_asset.upper(),
         "shares": _fnum(r.get("shares")),
         "cost": _fnum(r.get("cost_per_share")),
         "acquired": _s(r.get("acquired_date")),
@@ -2054,12 +2098,54 @@ def row_to_lot(r):
     })
 
 
-def merge_lots_detailed(existing, uploaded_rows):
-    """Lot-key UPSERT into a new list; inputs untouched.
+def _canonical_maps(existing, registry=None):
+    """Build case/space-insensitive display-name maps for accounts and banks
+    from registry (preferred) and existing lots (first sight)."""
+    acct_disp = {}
+    bank_disp = {}
+    for entry in (registry or []):
+        if isinstance(entry, dict):
+            aname = _s(entry.get("account") or entry.get("name"))
+            bname = _s(entry.get("bank"))
+            if aname:
+                acct_disp.setdefault(norm_id(aname), aname)
+            if bname:
+                bank_disp.setdefault(norm_id(bname), bname)
+        elif isinstance(entry, str) and entry.strip():
+            acct_disp.setdefault(norm_id(entry), entry.strip())
+    for l in (existing or []):
+        aname = _s(l.get("account"))
+        bname = _s(l.get("bank"))
+        if aname:
+            acct_disp.setdefault(norm_id(aname), aname)
+        if bname:
+            bank_disp.setdefault(norm_id(bname), bname)
+    return acct_disp, bank_disp
 
-    Equities/securities: matching (account, asset, acquired_date,
+
+def new_accounts_in_upload(existing, uploaded_rows, registry=None):
+    """Return ordered list of display names for accounts in `uploaded_rows`
+    that do not match (case/space-insensitively) any existing lot or registry
+    account."""
+    acct_disp, _ = _canonical_maps(existing, registry=registry)
+    seen_new = {}
+    out = []
+    for r in uploaded_rows or []:
+        acct = _s(r.get("account"))
+        ak = norm_id(acct)
+        if ak and ak not in acct_disp and ak not in seen_new:
+            seen_new[ak] = acct
+            out.append(acct)
+    return out
+
+
+def merge_lots_detailed(existing, uploaded_rows, registry=None):
+    """Case- and whitespace-insensitive lot-key UPSERT into a new list; inputs
+    untouched. Display names are preserved from registry / first sight.
+
+    Equities/securities: matching (norm_id(account), ASSET, acquired_date,
     cost_per_share) replaces mutable fields (shares, sold_date, sale_price,
-    bank, account_type); anything else inserts. NEVER deletes rows.
+    account_type, and bank display); anything else inserts. NEVER deletes rows.
 
     Cash (CASH_USD / Cash account): cash is a balance, not a lot. An uploaded
     cash row replaces that account's cash balance (never inserts a second cash
@@ -2068,6 +2154,7 @@ def merge_lots_detailed(existing, uploaded_rows):
 
     Returns (merged, inserted_keys, collapses)."""
     merged = [dict(l) for l in existing]
+    acct_disp, bank_disp = _canonical_maps(existing, registry=registry)
     index = {}
     for l in merged:
         if not is_cash_row(l):
@@ -2076,16 +2163,27 @@ def merge_lots_detailed(existing, uploaded_rows):
     collapses = []
     for r in uploaded_rows:
         new = row_to_lot(r)
+        ak = norm_id(new.get("account"))
+        bk = norm_id(new.get("bank"))
+        # Preserve canonical display names from registry / first sight
+        if ak in acct_disp:
+            new["account"] = acct_disp[ak]
+        elif new.get("account"):
+            acct_disp[ak] = new["account"]
+        if bk in bank_disp:
+            new["bank"] = bank_disp[bk]
+        elif new.get("bank"):
+            bank_disp[bk] = new["bank"]
+
         if is_cash_row(new):
             new = normalize_cash_lot(new)
-            acct = new.get("account", "")
             matches = [l for l in merged
                        if lot_status(l) == "Open" and is_cash_row(l)
-                       and l.get("account", "") == acct]
+                       and norm_id(l.get("account")) == ak]
             if matches:
                 keep = matches[0]
                 if new.get("bank"):
-                    keep["bank"] = new["bank"]
+                    keep["bank"] = bank_disp.get(norm_id(new["bank"]), new["bank"])
                 if new.get("account_type"):
                     keep["account_type"] = new["account_type"]
                 keep["asset"] = CASH_ASSET
@@ -2098,7 +2196,7 @@ def merge_lots_detailed(existing, uploaded_rows):
                     extras = {id(m) for m in matches[1:]}
                     merged = [l for l in merged if id(l) not in extras]
                     collapses.append({
-                        "account": acct,
+                        "account": keep.get("account") or new["account"],
                         "count": len(matches),
                         "replaced_by": new["shares"],
                     })
@@ -2119,10 +2217,11 @@ def merge_lots_detailed(existing, uploaded_rows):
     return merged, inserted, collapses
 
 
-def merge_lots(existing, uploaded_rows):
+def merge_lots(existing, uploaded_rows, registry=None):
     """Lot-key UPSERT into a new list; inputs untouched. Returns
     (merged, inserted_keys). See merge_lots_detailed for cash collapse info."""
-    merged, inserted, _collapses = merge_lots_detailed(existing, uploaded_rows)
+    merged, inserted, _collapses = merge_lots_detailed(
+        existing, uploaded_rows, registry=registry)
     return merged, inserted
 
 
@@ -2137,64 +2236,67 @@ def drawdown_dated(merged, inserted_keys):
     re-uploaded dated lot never draws twice."""
     need = {}
     for key in inserted_keys:
-        acct, asset, acquired, _cost = key
-        if not acquired or asset == CASH_ASSET:
+        acct_k, asset_k, acquired, _cost = key
+        if not acquired or asset_k == CASH_ASSET:
             continue
         lot = next((l for l in merged if lot_key(l) == key), None)
         if lot is not None and lot_status(lot) == "Open":
-            need[(acct, asset)] = need.get((acct, asset), 0.0) + \
+            need[(acct_k, asset_k)] = need.get((acct_k, asset_k), 0.0) + \
                 (lot["shares"] or 0.0)
     return drawdown_amounts(merged, need, exclude_keys=set(inserted_keys))
 
 
 def dated_totals(lots):
-    """{(account, asset): dated non-cash shares, open AND closed}.
+    """{(norm_id(account), ASSET): dated non-cash shares, open AND closed}.
     Closing/reopening a dated row must not look like attribution growth."""
     totals = {}
     for lot in lots:
-        if lot.get("acquired") and lot.get("asset") != CASH_ASSET:
-            key = (lot.get("account"), lot.get("asset"))
+        if lot.get("acquired") and not is_cash_row(lot):
+            key = (norm_id(lot.get("account")), norm_id(lot.get("asset")).upper())
             totals[key] = totals.get(key, 0.0) + (lot["shares"] or 0.0)
     return totals
 
 
 def undated_totals(lots):
-    """{(account, asset): dateless non-cash shares, open AND closed} —
+    """{(norm_id(account), ASSET): dateless non-cash shares, open AND closed} —
     the unattributed balance. The drawdown pool itself stays open-only
     (sold unattributed shares cannot fund new attribution)."""
     totals = {}
     for lot in lots:
-        if not lot.get("acquired") and lot.get("asset") != CASH_ASSET \
-                and lot.get("account_type") != "Cash":
-            key = (lot.get("account"), lot.get("asset"))
+        if not lot.get("acquired") and not is_cash_row(lot):
+            key = (norm_id(lot.get("account")), norm_id(lot.get("asset")).upper())
             totals[key] = totals.get(key, 0.0) + (lot["shares"] or 0.0)
     return totals
 
 
 def drawdown_amounts(merged, needs, exclude_keys=()):
-    """Draw explicit {((account, asset)): shares} needs out of the dateless
-    balance, as drawdown_dated. Used by grid saves, where a row gaining a
-    date converts its own shares (net-change need) instead of drawing."""
+    """Draw explicit {(account, asset): shares} needs out of the dateless
+    balance, as drawdown_dated. Matches account and asset case/space-insensitively."""
     errors = []
     excluded = set(exclude_keys)
     for (acct, asset), qty in needs.items():
         if qty <= 1e-9:
             continue
-        pre = [l for l in merged if l.get("account") == acct
-               and l.get("asset") == asset and lot_key(l) not in excluded]
+        ak = norm_id(acct)
+        tk = norm_id(asset).upper()
+        pre = [l for l in merged if norm_id(l.get("account")) == ak
+               and norm_id(l.get("asset")).upper() == tk
+               and lot_key(l) not in excluded]
         if not pre:
             continue  # genuinely new position — no balance to draw from
         pool = [l for l in merged
                 if lot_status(l) == "Open" and not l.get("acquired")
-                and l.get("asset") == asset and l.get("account") == acct
-                and l.get("account_type") != "Cash"
+                and norm_id(l.get("asset")).upper() == tk
+                and norm_id(l.get("account")) == ak
+                and not is_cash_row(l)
                 and lot_key(l) not in excluded]
         balance = sum(l["shares"] or 0.0 for l in pool)
         if qty - balance > 1e-9:
+            disp_acct = pre[0].get("account") or acct
             errors.append(
                 "%s / %s: dated lots total %s shares but the unattributed "
                 "(dateless) balance is only %s — excess shares rejected" % (
-                    acct, asset, _fmt_shares(qty), _fmt_shares(balance)))
+                    disp_acct, tk, _fmt_shares(qty), _fmt_shares(balance)))
             continue
         left = qty
         for l in pool:
@@ -2212,23 +2314,24 @@ def _fmt_shares(x):
     return ("%g" % x)
 
 
-def merge_upload_detailed(existing, uploaded_rows):
+def merge_upload_detailed(existing, uploaded_rows, registry=None):
     """Atomic upload merge: lot-key upsert (with cash balance overwrite and
     legacy duplicate collapse) + dateless drawdown on a copy.
     Returns (merged_or_None, inserted, errors, collapses)."""
-    merged, inserted, collapses = merge_lots_detailed(existing, uploaded_rows)
+    merged, inserted, collapses = merge_lots_detailed(
+        existing, uploaded_rows, registry=registry)
     errors = drawdown_dated(merged, inserted)
     if errors:
         return None, [], errors, []
     return merged, inserted, [], collapses
 
 
-def merge_upload(existing, uploaded_rows):
+def merge_upload(existing, uploaded_rows, registry=None):
     """Atomic upload merge: lot-key upsert + dateless drawdown on a copy.
     Returns (merged_or_None, inserted, errors) — on errors NOTHING commits,
     so callers assign only when errors is empty."""
     merged, inserted, errors, _collapses = merge_upload_detailed(
-        existing, uploaded_rows)
+        existing, uploaded_rows, registry=registry)
     return merged, inserted, errors
 
 
@@ -3077,10 +3180,15 @@ def export_settings_v2(prof):
     }
 
 
+def _is_blank_import(val):
+    return val is None or (isinstance(val, str) and val.strip() == "")
+
+
 def import_settings_v2(existing_prof, data):
     """Validate and merge a Version 2 settings JSON dict into a copy of
-    `existing_prof`. Returns (new_profile, summary_dict). Raises ValueError on
-    invalid format_version or non-object payload."""
+    `existing_prof`. Never blanks existing non-empty values when incoming
+    fields are null or empty strings. Returns (new_profile, summary_dict).
+    Raises ValueError on invalid format_version or non-object payload."""
     if not isinstance(data, dict):
         raise ValueError("Settings JSON must be a JSON object.")
     fv = data.get("format_version")
@@ -3093,64 +3201,73 @@ def import_settings_v2(existing_prof, data):
 
     p_in = data.get("profile") if isinstance(data.get("profile"), dict) else {}
     if "dob" in p_in or "date_of_birth" in p_in:
-        dob = _s(p_in.get("dob") if "dob" in p_in else p_in.get("date_of_birth"))
-        if dob and (len(dob) < 7 or dob[4] != "-"):
-            raise ValueError("profile.dob must be YYYY-MM or YYYY-MM-DD.")
-        prof["date_of_birth"] = dob
-    if "family_size" in p_in:
+        raw_dob = p_in.get("dob") if "dob" in p_in else p_in.get("date_of_birth")
+        if not _is_blank_import(raw_dob):
+            dob = _s(raw_dob)
+            if len(dob) < 7 or dob[4] != "-":
+                raise ValueError("profile.dob must be YYYY-MM or YYYY-MM-DD.")
+            prof["date_of_birth"] = dob
+    if "family_size" in p_in and not _is_blank_import(p_in.get("family_size")):
         fs = _fnum(p_in.get("family_size"))
         if fs is not None and fs >= 1:
             prof["family_size"] = int(round(fs))
-            if "magi_ceiling_annual" not in p_in:
+            if _is_blank_import(p_in.get("magi_ceiling_annual")):
                 derived = magi_ceiling_for_family_size(prof["family_size"])
-                if derived is not None:
+                if derived is not None and _is_blank_import(prof.get("magi_ceiling_annual")):
                     prof["magi_ceiling_annual"] = derived
-        else:
-            prof["family_size"] = ""
-    if "magi_ceiling_annual" in p_in:
+    if "magi_ceiling_annual" in p_in and not _is_blank_import(p_in.get("magi_ceiling_annual")):
         mc = _fnum(p_in.get("magi_ceiling_annual"))
-        prof["magi_ceiling_annual"] = "" if mc is None else round(mc)
-    if "other_annual_income" in p_in:
+        if mc is not None:
+            prof["magi_ceiling_annual"] = round(mc)
+    if "other_annual_income" in p_in and not _is_blank_import(p_in.get("other_annual_income")):
         prof["other_annual_income"] = _v2_float(p_in.get("other_annual_income"), 0.0)
-    if "other_realized_gains_current_year" in p_in:
+    if "other_realized_gains_current_year" in p_in and not _is_blank_import(p_in.get("other_realized_gains_current_year")):
         prof["other_realized_gains_current_year"] = _v2_float(
             p_in.get("other_realized_gains_current_year"), 0.0
         )
-    if "after65_agi_threshold" in p_in:
+    if "after65_agi_threshold" in p_in and not _is_blank_import(p_in.get("after65_agi_threshold")):
         ag = _fnum(p_in.get("after65_agi_threshold"))
-        prof["after65_agi_threshold"] = "" if ag is None else round(ag)
-    if "cap_note" in p_in:
+        if ag is not None:
+            prof["after65_agi_threshold"] = round(ag)
+    if "cap_note" in p_in and not _is_blank_import(p_in.get("cap_note")):
         prof["cap_note"] = _s(p_in.get("cap_note"))
-    if "employer_medical_cover" in p_in:
+    if "employer_medical_cover" in p_in and p_in.get("employer_medical_cover") is not None:
         prof["employer_medical_cover"] = bool(p_in.get("employer_medical_cover"))
-    if "home_purchase_price" in p_in:
+    if "home_purchase_price" in p_in and not _is_blank_import(p_in.get("home_purchase_price")):
         hp = _fnum(p_in.get("home_purchase_price"))
-        prof["home_purchase_price"] = "" if hp is None else round(hp)
+        existing_hp = _fnum(prof.get("home_purchase_price")) or 0.0
+        if hp is not None and (hp > 0 or existing_hp <= 0):
+            prof["home_purchase_price"] = round(hp)
     if "home_value" in p_in or "home_address" in p_in:
         props = prof.get("properties")
         if not isinstance(props, list) or not props:
             props = [{"address": "", "applied_value": 0, "last_estimate": None,
                       "last_source": "", "last_asof": ""}]
         primary = dict(props[0]) if isinstance(props[0], dict) else {}
-        if "home_address" in p_in:
+        if "home_address" in p_in and not _is_blank_import(p_in.get("home_address")):
             primary["address"] = _s(p_in.get("home_address"))
-        if "home_value" in p_in:
+        if "home_value" in p_in and not _is_blank_import(p_in.get("home_value")):
             hv = _fnum(p_in.get("home_value"))
-            primary["applied_value"] = 0 if hv is None else round(max(0.0, hv))
+            existing_hv = _fnum(primary.get("applied_value")) or 0.0
+            if hv is not None and (hv > 0 or existing_hv <= 0):
+                primary["applied_value"] = round(max(0.0, hv))
         props[0] = primary
         prof["properties"] = props
 
     for section_key in ("expense_inputs", "tax_inputs", "growth_pct", "volatility_pct", "monte_carlo"):
         if isinstance(data.get(section_key), dict):
             cur = dict(prof.get(section_key) or {})
-            cur.update(data[section_key])
+            for k, v in data[section_key].items():
+                if _is_blank_import(v):
+                    continue
+                cur[k] = v
             prof[section_key] = cur
 
     # Sync annual SS in tax_inputs <-> monthly SS in legacy profile fields
     tax_in = prof.get("tax_inputs") if isinstance(prof.get("tax_inputs"), dict) else {}
-    if "social_security_owner_annual" in tax_in:
+    if "social_security_owner_annual" in tax_in and not _is_blank_import(tax_in.get("social_security_owner_annual")):
         prof["ss_owner_monthly"] = round(_v2_float(tax_in.get("social_security_owner_annual"), 0.0) / 12.0, 2)
-    if "social_security_spouse_annual" in tax_in:
+    if "social_security_spouse_annual" in tax_in and not _is_blank_import(tax_in.get("social_security_spouse_annual")):
         prof["ss_spouse_monthly"] = round(_v2_float(tax_in.get("social_security_spouse_annual"), 0.0) / 12.0, 2)
 
     prof["setup_saved"] = True
@@ -3283,7 +3400,7 @@ def expense_projection(prof, today=None, max_age=80):
 
     by = _parse_birth_year(prof.get("date_of_birth"))
     dob_assumed = by is None
-    start_year = today.year
+    start_year = today.year + 1
     start_age = 50 if by is None else max(18, start_year - by)
     if start_age > max_age:
         max_age = start_age
@@ -3331,8 +3448,9 @@ def expense_projection(prof, today=None, max_age=80):
                 break
             tax = new_tax
 
-        net_total = buckets_total + tax
-        net_draw = max(0.0, net_total - other_inc)
+        gross_total = buckets_total + tax
+        net_draw = max(0.0, gross_total - other_inc)
+        net_total = net_draw
 
         tot_living += living
         tot_edu += education
@@ -3354,6 +3472,7 @@ def expense_projection(prof, today=None, max_age=80):
             "buckets_total": round(buckets_total),
             "other_income": round(other_inc),
             "tax": round(tax),
+            "gross_total": round(gross_total),
             "net_total": round(net_total),
             "net_draw": round(net_draw),
         })

@@ -1,10 +1,10 @@
-# For Muse — Retirement Portfolio app guide
+# For Muse — FI Math (FIMA) app guide
 
 This file is for the Muse (or any capable assistant) building and
-supporting a user's private Retirement Portfolio Space from this
-repo. Read it fully before rendering, editing, or answering
-questions about the Space. The user can ask you anything about
-their Space at any time; this document is your reference for
+supporting a user's private **FI Math (FIMA)** — Financial Independence
+Math — Space from this repo. Read it fully before rendering, editing,
+or answering questions about the Space. The user can ask you anything
+about their Space at any time; this document is your reference for
 answering and for keeping the Space faithful to the method.
 
 Canonical sample/demo: https://retirement-portfolio.cloud.run/

@@ -4,7 +4,7 @@ const { app, BrowserWindow, clipboard, dialog, ipcMain } = require("electron");
 const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
-const { migrateFirstRunData } = require("./data_migration");
+const { migrateFirstRunData, resolveActiveDataDir } = require("./data_migration");
 const {
   resolveEngineSpawn,
   engineLogPath,
@@ -13,7 +13,7 @@ const {
   formatStartupError,
 } = require("./engine_spawn");
 
-const APP_TITLE = "Retirement Portfolio";
+const APP_TITLE = "FI Math (FIMA)";
 const STARTUP_TIMEOUT_MS = 20000;
 let serverProc = null;
 let mainWindow = null;
@@ -208,7 +208,10 @@ function showStartupFailureDialog(diagnosticText) {
 
 app.whenReady().then(async () => {
   try {
-    const userDataDir = app.getPath("userData");
+    const userDataDir = resolveActiveDataDir(
+      app.getPath("appData"),
+      app.getPath("userData")
+    );
     const logPath = engineLogPath(userDataDir);
     const repoDir = path.resolve(__dirname, "..");
     const legacySourceDir = app.isPackaged

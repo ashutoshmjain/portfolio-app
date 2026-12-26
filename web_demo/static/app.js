@@ -281,13 +281,19 @@
       const tY = padT + plotH - tH;
       const aY = padT + plotH - aH;
 
-      parts.push(
-        `<rect x="${tX.toFixed(1)}" y="${tY.toFixed(1)}" width="${barW.toFixed(1)}" height="${tH.toFixed(1)}" fill="var(--target-bar)" rx="2">` +
-          `<title>${esc(row.bucket)} target: ${esc(row.target_pct_fmt)}</title></rect>`
+      const allocTip = esc(
+        `${row.bucket}: Actual ${row.actual_pct_fmt} (${row.actual_fmt}) vs Target ${row.target_pct_fmt} (${row.deviation_pp_fmt})`
       );
       parts.push(
-        `<rect x="${aX.toFixed(1)}" y="${aY.toFixed(1)}" width="${barW.toFixed(1)}" height="${aH.toFixed(1)}" fill="var(--actual-bar)" rx="2">` +
-          `<title>${esc(row.bucket)} actual: ${esc(row.actual_pct_fmt)}</title></rect>`
+        `<rect class="chart-hit" x="${tX.toFixed(1)}" y="${tY.toFixed(1)}" width="${barW.toFixed(1)}" height="${tH.toFixed(1)}" fill="var(--target-bar)" rx="2" data-tip="${allocTip}">` +
+          `<title>${allocTip}</title></rect>`
+      );
+      parts.push(
+        `<rect class="chart-hit" x="${aX.toFixed(1)}" y="${aY.toFixed(1)}" width="${barW.toFixed(1)}" height="${aH.toFixed(1)}" fill="var(--actual-bar)" rx="2" data-tip="${allocTip}">` +
+          `<title>${allocTip}</title></rect>`
+      );
+      parts.push(
+        `<rect class="chart-hit" x="${(padL + idx * groupW).toFixed(1)}" y="${padT}" width="${groupW.toFixed(1)}" height="${plotH}" fill="transparent" data-tip="${allocTip}"><title>${allocTip}</title></rect>`
       );
       const label = mobile
         ? COMPACT_BUCKETS[row.bucket] || row.bucket
@@ -307,6 +313,45 @@
     return parts.join("");
   }
 
+  function bindDemoChartTooltips(box) {
+    if (!box) return;
+    box.style.position = "relative";
+    let tip = box.querySelector(".chart-tooltip");
+    if (!tip) {
+      tip = document.createElement("div");
+      tip.className = "chart-tooltip";
+      tip.setAttribute("role", "status");
+      tip.setAttribute("aria-live", "polite");
+      tip.hidden = true;
+      box.appendChild(tip);
+    }
+    const showTip = (ev) => {
+      const target = ev.target && ev.target.closest ? ev.target.closest("[data-tip]") : null;
+      if (!target) {
+        tip.hidden = true;
+        return;
+      }
+      const text = target.getAttribute("data-tip");
+      if (!text) {
+        tip.hidden = true;
+        return;
+      }
+      tip.textContent = text;
+      tip.hidden = false;
+      const rect = box.getBoundingClientRect();
+      const cx = (ev.touches && ev.touches[0] ? ev.touches[0].clientX : ev.clientX) - rect.left;
+      const cy = (ev.touches && ev.touches[0] ? ev.touches[0].clientY : ev.clientY) - rect.top;
+      const left = Math.max(8, Math.min(rect.width - tip.offsetWidth - 8, cx - tip.offsetWidth / 2));
+      const top = Math.max(4, cy - tip.offsetHeight - 12);
+      tip.style.left = `${left}px`;
+      tip.style.top = `${top}px`;
+    };
+    box.onmousemove = showTip;
+    box.onclick = showTip;
+    box.ontouchstart = showTip;
+    box.onmouseleave = () => { tip.hidden = true; };
+  }
+
   function formatAxisDollars(v) {
     if (v >= 1_000_000) return `$${(v / 1_000_000).toFixed(2)}M`;
     if (v >= 1_000) return `$${Math.round(v / 1_000)}K`;
@@ -323,7 +368,7 @@
 
   function renderDriftSvg(series, chart) {
     const useChart = chart && (
-      (chart.actual_dates && chart.actual_dates.length) || chart.baseline_point
+      (chart.actual_dates && chart.actual_dates.length) || chart.baseline_point || chart.today_point
     );
     if (!useChart && (!series || series.length < 2)) {
       return '<p class="muted">No drift data yet.</p>';
@@ -344,13 +389,20 @@
     const stdDates = useChart ? (chart.standard_dates || []) : series.map((r) => r.date);
     const stdVals = useChart ? (chart.standard || []) : series.map((r) => r.standard_total);
     const bp = useChart ? chart.baseline_point : null;
+    const tp = useChart ? chart.today_point : null;
     const gap = useChart ? chart.gap : null;
+    const tGap = useChart ? chart.trailing_gap : null;
 
     const allDates = actDates.slice();
     const vals = actVals.filter((v) => Number.isFinite(v));
     if (bp) {
       allDates.push(bp.date);
       if (Number.isFinite(bp.value)) vals.push(bp.value);
+    }
+    if (tp) {
+      allDates.push(tp.date);
+      if (Number.isFinite(tp.actual)) vals.push(tp.actual);
+      if (showStandard && Number.isFinite(tp.standard)) vals.push(tp.standard);
     }
     if (showStandard && stdDates.length) {
       stdDates.forEach((d) => allDates.push(d));
@@ -408,7 +460,12 @@
     }
     if (bp) {
       legendItems.push(
-        `<span style="color:var(--text-muted)">● Jan-1 baseline (${esc(bp.date)})</span>`
+        `<span style="color:var(--text-muted);margin-right:10px">● Jan-1 baseline (${esc(bp.date)})</span>`
+      );
+    }
+    if (tp) {
+      legendItems.push(
+        `<span style="color:var(--text-muted)">○ Live (${esc(tp.date)})</span>`
       );
     }
     const legendHtml = `<div style="font-size:12px;margin-bottom:6px;display:flex;flex-wrap:wrap;gap:4px">${legendItems.join("")}</div>`;
@@ -425,6 +482,20 @@
         );
       }
     }
+    if (tp && tGap) {
+      if (actDates.length) {
+        const li = actDates.length - 1;
+        parts.push(
+          `<polyline class="trailing-gap-actual" fill="none" stroke="var(--series-actual)" stroke-width="1.6" stroke-dasharray="2,6" opacity="0.5" points="${ptXDate(actDates[li]).toFixed(1)},${ptY(actVals[li]).toFixed(1)} ${ptXDate(tp.date).toFixed(1)},${ptY(tp.actual).toFixed(1)}"/>`
+        );
+      }
+      if (showStandard && Number.isFinite(tp.standard) && chart.standard_source === "logged" && stdDates.length) {
+        const lsi = stdDates.length - 1;
+        parts.push(
+          `<polyline class="trailing-gap-standard" fill="none" stroke="var(--series-standard)" stroke-width="1.6" stroke-dasharray="2,6" opacity="0.5" points="${ptXDate(stdDates[lsi]).toFixed(1)},${ptY(stdVals[lsi]).toFixed(1)} ${ptXDate(tp.date).toFixed(1)},${ptY(tp.standard).toFixed(1)}"/>`
+        );
+      }
+    }
 
     if (showStandard && stdDates.length >= 2) {
       parts.push(
@@ -436,10 +507,27 @@
         `<polyline fill="none" stroke="var(--series-actual)" stroke-width="2.5" points="${actualPts}"/>`
       );
     }
-    if (bp) {
+    const stdMap = {};
+    stdDates.forEach((d, idx) => { stdMap[d] = stdVals[idx]; });
+    actDates.forEach((d, idx) => {
+      const sv = stdMap[d];
+      const tip = esc(`${d} · Actual ${demoFmtUsd(actVals[idx])}${sv != null ? ` · Standard ${demoFmtUsd(sv)}` : ""}`);
       parts.push(
-        `<circle class="baseline-dot" cx="${ptXDate(bp.date).toFixed(1)}" cy="${ptY(bp.value).toFixed(1)}" r="4.5" fill="var(--series-actual)" stroke="var(--text-muted)" stroke-width="1.2">` +
-          `<title>Baseline (${esc(bp.date)}): $${Math.round(bp.value).toLocaleString()}</title></circle>`
+        `<circle class="chart-hit" cx="${ptXDate(d).toFixed(1)}" cy="${ptY(actVals[idx]).toFixed(1)}" r="5" fill="var(--series-actual)" opacity="0.01" data-tip="${tip}"><title>${tip}</title></circle>`
+      );
+    });
+    if (bp) {
+      const bpTip = esc(`Baseline (${bp.date}): ${demoFmtUsd(bp.value)}`);
+      parts.push(
+        `<circle class="baseline-dot chart-hit" cx="${ptXDate(bp.date).toFixed(1)}" cy="${ptY(bp.value).toFixed(1)}" r="4.5" fill="var(--series-actual)" stroke="var(--text-muted)" stroke-width="1.2" data-tip="${bpTip}">` +
+          `<title>${bpTip}</title></circle>`
+      );
+    }
+    if (tp) {
+      const tpTip = esc(`Live (${tp.date}) · Actual ${demoFmtUsd(tp.actual)}${tp.standard != null ? ` · Standard ${demoFmtUsd(tp.standard)}` : ""}`);
+      parts.push(
+        `<circle class="today-dot chart-hit" cx="${ptXDate(tp.date).toFixed(1)}" cy="${ptY(tp.actual).toFixed(1)}" r="4.5" fill="none" stroke="var(--series-actual)" stroke-width="2" data-tip="${tpTip}">` +
+          `<title>${tpTip}</title></circle>`
       );
     }
     if (gap && gap.note) {
@@ -448,12 +536,19 @@
         `<text class="gap-note" x="${midX.toFixed(1)}" y="${padT + 14}" text-anchor="middle" fill="var(--text-muted)" font-size="${axisFont}">${esc(gap.note)}</text>`
       );
     }
-
-    if (actDates.length) {
-      const lastIdx = actDates.length - 1;
+    if (tGap && tGap.note) {
+      const tMidX = (ptXDate(tGap.start_date) + ptXDate(tGap.end_date)) / 2;
       parts.push(
-        `<circle cx="${ptXDate(actDates[lastIdx]).toFixed(1)}" cy="${ptY(actVals[lastIdx]).toFixed(1)}" r="4" fill="var(--series-actual)">` +
-          `<title>Live total (${esc(actDates[lastIdx])}): $${Math.round(actVals[lastIdx]).toLocaleString()}</title></circle>`
+        `<text class="trailing-gap-note" x="${tMidX.toFixed(1)}" y="${padT + 28}" text-anchor="middle" fill="var(--text-muted)" font-size="${axisFont - 0.5}">${esc(tGap.note)}</text>`
+      );
+    }
+
+    if (actDates.length && !tp) {
+      const lastIdx = actDates.length - 1;
+      const lastTip = esc(`Close (${actDates[lastIdx]}): ${demoFmtUsd(actVals[lastIdx])}`);
+      parts.push(
+        `<circle class="chart-hit" cx="${ptXDate(actDates[lastIdx]).toFixed(1)}" cy="${ptY(actVals[lastIdx]).toFixed(1)}" r="4" fill="var(--series-actual)" data-tip="${lastTip}">` +
+          `<title>${lastTip}</title></circle>`
       );
     }
 
@@ -464,7 +559,7 @@
       const tickIndices = [...new Set([0, midIdx, lastDIdx])];
       tickIndices.forEach((i) => {
         const d = sortedDates[i];
-        const label = i === lastDIdx ? "Live" : formatShortMonth(d);
+        const label = i === lastDIdx ? (tp ? "Live" : formatShortMonth(d)) : formatShortMonth(d);
         const anchor = i === 0 ? "start" : i === lastDIdx ? "end" : "middle";
         parts.push(
           `<text x="${ptXDate(d).toFixed(1)}" y="${padT + plotH + 18}" text-anchor="${anchor}" fill="var(--text-muted)" font-size="${axisFont}">${esc(label)}</text>`
@@ -474,7 +569,7 @@
       const step = Math.max(1, Math.floor(sortedDates.length / 6));
       sortedDates.forEach((d, i) => {
         if (i % step === 0 || i === lastDIdx) {
-          const label = i === lastDIdx ? "Live" : String(d || "").slice(0, 7);
+          const label = i === lastDIdx ? (tp ? "Live" : String(d || "").slice(0, 7)) : String(d || "").slice(0, 7);
           parts.push(
             `<text x="${ptXDate(d).toFixed(1)}" y="${padT + plotH + 18}" text-anchor="middle" fill="var(--text-muted)" font-size="${axisFont}">${esc(label)}</text>`
           );
@@ -539,6 +634,7 @@
         grid: cs.getPropertyValue("--chart-grid").trim() || "#3a3a3a",
         label: cs.getPropertyValue("--text-muted").trim() || "#a6a6a6",
       });
+      bindDemoChartTooltips(chartEl);
     }
   }
 
@@ -558,7 +654,7 @@
       if (expChart) {
         const W = 680, H = 210, padL = 62, padR = 16, padT = 18, padB = 34;
         const plotW = W - padL - padR, plotH = H - padT - padB;
-        const maxV = Math.max(50000, ...exp.rows.map((r) => r.net_total || 0)) * 1.08;
+        const maxV = Math.max(50000, ...exp.rows.map((r) => r.gross_total || ((r.buckets_total || 0) + (r.tax || 0)) || r.net_total || 0)) * 1.08;
         const cs = getComputedStyle(document.documentElement);
         const cGrid = cs.getPropertyValue("--chart-grid").trim() || "#3a3a3a";
         const cLbl = cs.getPropertyValue("--text-muted").trim() || "#a6a6a6";
@@ -576,18 +672,23 @@
         exp.rows.forEach((r, idx) => {
           const x = padL + idx * step + (step - bw) / 2;
           let curY = padT + plotH;
+          const tip = esc(
+            `${r.year} (Age ${r.age}) · Net draw ${demoFmtUsd(r.net_total)} (Living ${demoFmtUsd(r.living)}${r.education ? `, Edu ${demoFmtUsd(r.education)}` : ""}${r.medical ? `, Med ${demoFmtUsd(r.medical)}` : ""}, Prop ${demoFmtUsd(r.property_tax)}, Tax ${demoFmtUsd(r.tax)}${r.other_income ? `, −Income ${demoFmtUsd(r.other_income)}` : ""})`
+          );
           ["living", "education", "medical", "property_tax", "tax"].forEach((k) => {
             const h = plotH * (Math.max(0, r[k] || 0) / maxV);
             if (h > 0.3) {
               curY -= h;
-              parts.push(`<rect x="${x.toFixed(1)}" y="${curY.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="${cols[k]}"/>`);
+              parts.push(`<rect class="chart-hit" x="${x.toFixed(1)}" y="${curY.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="${cols[k]}" data-tip="${tip}"><title>${tip}</title></rect>`);
             }
           });
+          parts.push(`<rect class="chart-hit" x="${(padL + idx * step).toFixed(1)}" y="${padT}" width="${step.toFixed(1)}" height="${plotH}" fill="transparent" data-tip="${tip}"><title>${tip}</title></rect>`);
         });
         parts.push(`<text x="${padL}" y="${H - 8}" font-size="11" fill="${cLbl}">Age ${exp.rows[0].age} (${exp.rows[0].year})</text>`);
         parts.push(`<text x="${W - padR}" y="${H - 8}" text-anchor="end" font-size="11" fill="${cLbl}">Age ${exp.rows[exp.rows.length - 1].age} (${exp.rows[exp.rows.length - 1].year})</text>`);
         parts.push("</svg>");
         expChart.innerHTML = parts.join("");
+        bindDemoChartTooltips(expChart);
       }
     }
 
@@ -634,10 +735,18 @@
         }
         parts.push(`<polyline fill="none" stroke="${cNw}" stroke-width="2" stroke-dasharray="6 4" points="${nwPts}"/>`);
         parts.push(`<polyline fill="none" stroke="${cAct}" stroke-width="2.6" points="${liqPts}"/>`);
+        const sliceW = n > 1 ? plotW / (n - 1) : plotW;
+        cap.rows.forEach((r, i) => {
+          const hx = sx(i);
+          const draw = (r.from_taxable || 0) + (r.from_ira || 0);
+          const tip = esc(`${r.year} (Age ${r.age}) · Liquid ${demoFmtCompact(r.liquid)} · Home ${demoFmtCompact(r.home)} · Net worth ${demoFmtCompact(r.net_worth)} · Draw ${demoFmtUsd(draw)}`);
+          parts.push(`<rect class="chart-hit" x="${Math.max(padL, hx - sliceW / 2).toFixed(1)}" y="${padT}" width="${Math.max(8, sliceW).toFixed(1)}" height="${plotH}" fill="transparent" data-tip="${tip}"><title>${tip}</title></rect>`);
+        });
         parts.push(`<text x="${padL}" y="${H - 8}" font-size="11" fill="${cLbl}">Age ${cap.rows[0].age} (${cap.rows[0].year})</text>`);
         parts.push(`<text x="${W - padR}" y="${H - 8}" text-anchor="end" font-size="11" fill="${cLbl}">Age ${cap.rows[n - 1].age} (${cap.rows[n - 1].year})</text>`);
         parts.push("</svg>");
         capChart.innerHTML = parts.join("");
+        bindDemoChartTooltips(capChart);
       }
       renderDemoMonteCarlo(data);
     }
@@ -694,7 +803,10 @@
 
     // Allocation chart & table
     const allocChart = document.getElementById("alloc-chart");
-    if (allocChart) allocChart.innerHTML = renderAllocationSvg(data.view3 || []);
+    if (allocChart) {
+      allocChart.innerHTML = renderAllocationSvg(data.view3 || []);
+      bindDemoChartTooltips(allocChart);
+    }
     const allocBody = document.getElementById("alloc-tbody");
     if (allocBody) {
       allocBody.innerHTML = (data.view3 || [])
@@ -722,7 +834,10 @@
 
     // Drift chart & summary
     const driftChart = document.getElementById("drift-chart");
-    if (driftChart) driftChart.innerHTML = renderDriftSvg(data.drift_series || [], data.drift_chart);
+    if (driftChart) {
+      driftChart.innerHTML = renderDriftSvg(data.drift_series || [], data.drift_chart);
+      bindDemoChartTooltips(driftChart);
+    }
     const driftNote = document.getElementById("drift-note");
     if (driftNote && data.drift) {
       driftNote.textContent =

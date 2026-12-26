@@ -276,31 +276,33 @@ class LocalStore:
             name = pc._s(a.get("account"))
             if not name:
                 continue
+            k = pc.norm_id(name)
             entry = {
                 "bank": pc._s(a.get("bank")),
                 "account": name,
-                "account_type": pc._s(a.get("account_type")),
+                "account_type": pc.normalize_account_type(a.get("account_type")),
             }
-            if name not in seen:
-                seen[name] = entry
-                order.append(name)
+            if k not in seen:
+                seen[k] = entry
+                order.append(k)
         for lot in lots or []:
             name = pc._s(lot.get("account"))
             if not name:
                 continue
-            if name not in seen:
-                seen[name] = {
+            k = pc.norm_id(name)
+            if k not in seen:
+                seen[k] = {
                     "bank": pc._s(lot.get("bank")),
                     "account": name,
-                    "account_type": pc._s(lot.get("account_type")),
+                    "account_type": pc.normalize_account_type(lot.get("account_type")),
                 }
-                order.append(name)
+                order.append(k)
             else:
-                if not seen[name]["bank"] and lot.get("bank"):
-                    seen[name]["bank"] = pc._s(lot["bank"])
-                if not seen[name]["account_type"] and lot.get("account_type"):
-                    seen[name]["account_type"] = pc._s(lot["account_type"])
-        return [seen[n] for n in order]
+                if not seen[k]["bank"] and lot.get("bank"):
+                    seen[k]["bank"] = pc._s(lot["bank"])
+                if not seen[k]["account_type"] and lot.get("account_type"):
+                    seen[k]["account_type"] = pc.normalize_account_type(lot["account_type"])
+        return [seen[k] for k in order]
 
     def _sync_accounts(self, lots: list[dict], accounts: list[dict]) -> list[dict]:
         merged = self._account_registry(lots, accounts)
@@ -1021,7 +1023,10 @@ class LocalStore:
                 if len(errs) > 12:
                     shown += f"\n… and {len(errs) - 12} more"
                 return None, f"REJECTED — nothing changed:\n{shown}", []
-            merged, ins, derrs, collapses = pc.merge_upload_detailed(lots, fixed)
+            new_accts = pc.new_accounts_in_upload(lots, fixed, registry=accounts)
+            merged, ins, derrs, collapses = pc.merge_upload_detailed(
+                lots, fixed, registry=accounts
+            )
             if derrs:
                 return None, "REJECTED — nothing changed:\n" + "\n".join(derrs), []
             updated = len(fixed) - len(ins)
@@ -1030,6 +1035,12 @@ class LocalStore:
             full, _short = pc.upload_result_text(
                 len(fixed), updated, len(ins), filename, collapses=collapses
             )
+            if new_accts:
+                full = (
+                    f"{full}\n"
+                    f"Warning — added new account(s) not previously in registry: "
+                    f"{', '.join(new_accts)}. Check spelling if you meant an existing account."
+                )
             return self.build_dashboard(), full, collapses
 
     def export_csv_bytes(self) -> tuple[bytes, str]:

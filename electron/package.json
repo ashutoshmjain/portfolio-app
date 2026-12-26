@@ -1,8 +1,8 @@
 {
   "name": "retirement-portfolio",
-  "version": "1.0.0",
-  "description": "Retirement Portfolio — local desktop shell (Electron over 127.0.0.1 token-gated local_app.py)",
-  "author": "Retirement Portfolio contributors",
+  "version": "2.0.0",
+  "description": "FI Math (FIMA) — Financial Independence Math local desktop shell (Electron over 127.0.0.1 token-gated local_app.py)",
+  "author": "FI Math contributors",
   "main": "main.js",
   "private": true,
   "scripts": {
@@ -15,7 +15,7 @@
   },
   "build": {
     "appId": "com.retirementportfolio.local",
-    "productName": "Retirement Portfolio",
+    "productName": "FI Math",
     "directories": {
       "output": "dist"
     },
