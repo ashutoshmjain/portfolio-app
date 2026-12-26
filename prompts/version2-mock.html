@@ -1,0 +1,41 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Version 2 mock — sample data</title>
+<style>body{font-family:system-ui;background:#1a1a1a;color:#eee;margin:0;display:flex}
+nav{width:204px;background:#111;padding:16px;position:sticky;top:0;height:100vh}
+nav a{display:block;color:#ccc;padding:8px;border-radius:6px;text-decoration:none}
+nav a.on{background:#2563eb;color:#fff}main{max-width:1050px;margin:auto;padding:24px;flex:1}
+section{background:#2b2b2b;border-radius:12px;padding:20px;margin:20px 0}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+td,th{padding:6px;text-align:right}td:first-child,th:first-child{text-align:left}
+.bar{height:18px;display:flex}.bar i{display:block}.warn{background:#5b3a00;padding:12px;border-radius:8px}
+button{background:#2563eb;color:#fff;border:0;padding:10px 16px;border-radius:8px}
+input{background:#1a1a1a;color:#eee;border:1px solid #555;border-radius:6px;padding:6px}</style></head>
+<body><nav><h3>Retirement Portfolio</h3><small>Private — data stays on this computer</small>
+<a>Overview</a><a class="on">Rough Cut</a><a>Expenses</a><a>Capacity</a><a>Liquidity</a>
+<a>Holdings</a><a>Allocation</a><a>Drift</a><a>Backup</a><a>How This Works</a></nav>
+<main><h1>Version 2 — overall flow (sample data)</h1>
+<p>Overview → Rough Cut → Expenses → Capacity → Liquidity → Holdings → Allocation → Drift → Backup</p>
+
+<section><h2>Rough Cut</h2><p>Pool divided by years — no growth, tax, or inflation. Refined projection below.</p>
+<table><tr><th></th><th>Before 65</th><th>After 65</th></tr>
+<tr><td>Allowed spending</td><td>$45,200/yr</td><td>$62,000/yr</td></tr></table></section>
+
+<section><h2>Expense Projection</h2><p>Four buckets + Tax, inflated 6%/yr to age 80. Medical until 65, then Medicare.</p>
+<div class="bar"><i style="width:45%;background:#60a5fa"></i><i style="width:25%;background:#f59e0b"></i><i style="width:15%;background:#f87171"></i><i style="width:10%;background:#34d399"></i><i style="width:5%;background:#a78bfa"></i></div>
+<p>Living · Education · Medical · Property tax · Tax</p>
+<table><tr><th>Year</th><th>Age</th><th>Living</th><th>Education</th><th>Medical</th><th>Property tax</th><th>Other income</th><th>Tax</th><th>Net total</th></tr>
+<tr><td>2027</td><td>51</td><td>$50,000</td><td>$100,000</td><td>$24,000</td><td>$12,000</td><td>−$20,000</td><td>$4,000</td><td>$170,000</td></tr></table>
+<p>Inputs: living base, child DOBs, medical/person, property tax, inflation, pension, dividends, wages + end year, Social Security.</p></section>
+
+<section><h2>Capacity</h2><p>Five buckets grow (BTC 8 · Gold 2 · Equities 6 · Cash 0 · Home 2), rebalance yearly, taxable first, RMD at 75.</p>
+<p><b>Liquid at 80: $2,400,000 nominal = $590,000 in today's dollars</b></p>
+<table><tr><th>Year</th><th>Age</th><th>Expenses incl tax</th><th>From taxable</th><th>From IRA</th><th>RMD</th><th>Liquid</th><th>Home</th><th>Net worth</th></tr>
+<tr><td>2027</td><td>51</td><td>$170,000</td><td>$170,000</td><td>$0</td><td>—</td><td>$1,150,000</td><td>$357,000</td><td>$1,507,000</td></tr></table>
+<h3>Monte Carlo</h3><p>1,000 paths · Success 94% · Median $2.0M · 10th $700K · 90th $4.5M (today's dollars shown too)</p>
+<button>Run 1,000 paths</button></section>
+
+<section><h2>Backup</h2><div class="warn">Downloads are NOT encrypted. Encrypted backup is a single file; lost passphrase = lost backup, no recovery.</div>
+<p><button>Download holdings CSV</button> <button>Download settings JSON</button></p>
+<p>Backup folder <input value="portfolio_hub"> <button>Choose folder</button></p>
+<p>Passphrase <input type="password"> <button>Run encrypted backup</button> <button>Restore</button></p>
+<p>Last backup: backup-20261226.rpb — 33 rows + settings + drift + prices</p></section>
+</main></body></html>
