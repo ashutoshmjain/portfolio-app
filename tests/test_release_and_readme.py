@@ -22,32 +22,53 @@ ELECTRON_PKG = ROOT / "electron" / "package.json"
 README_PATH = ROOT / "README.md"
 
 
+def _extract_run_blocks(yaml_text: str) -> list[str]:
+    """Extract dedented `run: |` block scalars from a workflow file (stdlib only)."""
+    lines = yaml_text.splitlines()
+    blocks: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.lstrip(" ")
+        if stripped.startswith("run: |"):
+            key_indent = len(line) - len(stripped)
+            i += 1
+            raw_block: list[str] = []
+            block_indent: int | None = None
+            while i < len(lines):
+                cur = lines[i]
+                if cur.strip() == "":
+                    raw_block.append("")
+                    i += 1
+                    continue
+                cur_indent = len(cur) - len(cur.lstrip(" "))
+                if cur_indent <= key_indent:
+                    break
+                if block_indent is None:
+                    block_indent = cur_indent
+                raw_block.append(cur[block_indent:] if len(cur) >= block_indent else cur.lstrip(" "))
+                i += 1
+            blocks.append("\n".join(raw_block))
+        else:
+            i += 1
+    return blocks
+
+
 class TestReleaseWorkflowAndVersionCheck(unittest.TestCase):
-    def test_workflow_yaml_valid_and_complete(self):
+    def test_workflow_structural_and_herestring_rules(self):
         raw = WORKFLOW_PATH.read_text(encoding="utf-8")
-        try:
-            import yaml
-            parsed = yaml.safe_load(raw)
-        except ImportError:
-            parsed = None
 
-        if parsed is not None:
-            self.assertIsInstance(parsed, dict)
-            # YAML 1.1 loads `on:` as boolean True
-            triggers = parsed.get("on") or parsed.get(True)
-            self.assertIsInstance(triggers, dict)
-            self.assertIn("v*", triggers["push"]["tags"])
-            self.assertIn("workflow_dispatch", triggers)
-            self.assertEqual(parsed["permissions"], {"contents": "write"})
-            job = parsed["jobs"]["build-windows"]
-            self.assertEqual(job["runs-on"], "windows-latest")
-
-            # Verify PowerShell here-string closing delimiter is at column 0 after YAML dedent
-            for step in job["steps"]:
-                run_cmd = step.get("run") or ""
-                if '@"' in run_cmd:
-                    lines = run_cmd.splitlines()
-                    self.assertIn('"@', lines, "PowerShell here-string closing '\"@' must be at column 0")
+        # PowerShell here-string closing mark must start at column 0 after YAML dedent.
+        # Runs unconditionally in every environment (outside any optional-import block).
+        run_blocks = _extract_run_blocks(raw)
+        herestring_blocks = [b for b in run_blocks if '@"' in b]
+        self.assertTrue(herestring_blocks, "Expected at least one PowerShell here-string block in workflow")
+        for block in herestring_blocks:
+            lines = block.splitlines()
+            self.assertTrue(
+                any(line.startswith('"@') for line in lines),
+                "PowerShell here-string closing '\"@' must start at column 0",
+            )
 
         # Structural / security checks
         self.assertIn("pip install -r requirements.txt pyinstaller", raw)
@@ -64,6 +85,33 @@ class TestReleaseWorkflowAndVersionCheck(unittest.TestCase):
         # No secrets other than GITHUB_TOKEN
         self.assertNotIn("CSC_LINK", raw)
         self.assertNotIn("CSC_KEY_PASSWORD", raw)
+
+    def test_workflow_yaml_parse_with_pyyaml(self):
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("PyYAML not installed — YAML-parse portion skipped")
+
+        raw = WORKFLOW_PATH.read_text(encoding="utf-8")
+        parsed = yaml.safe_load(raw)
+        self.assertIsInstance(parsed, dict)
+        # YAML 1.1 loads `on:` as boolean True
+        triggers = parsed.get("on") or parsed.get(True)
+        self.assertIsInstance(triggers, dict)
+        self.assertIn("v*", triggers["push"]["tags"])
+        self.assertIn("workflow_dispatch", triggers)
+        self.assertEqual(parsed["permissions"], {"contents": "write"})
+        job = parsed["jobs"]["build-windows"]
+        self.assertEqual(job["runs-on"], "windows-latest")
+
+        for step in job["steps"]:
+            run_cmd = step.get("run") or ""
+            if '@"' in run_cmd:
+                lines = run_cmd.splitlines()
+                self.assertTrue(
+                    any(line.startswith('"@') for line in lines),
+                    "PowerShell here-string closing '\"@' must start at column 0",
+                )
 
     def test_check_release_version_script(self):
         pkg = json.loads(ELECTRON_PKG.read_text(encoding="utf-8"))

@@ -76,7 +76,7 @@ jobs:
 
           $tagLabel = if ($env:GITHUB_REF -like "refs/tags/*") { $env:GITHUB_REF_NAME } else { "dry-run" }
           $notesPath = "electron/dist/RELEASE_NOTES.md"
-          @"
+          $notes = @"
           ## Retirement Portfolio ($tagLabel) — Windows Desktop Installer
 
           A private retirement-portfolio tracker on your own computer. **Your data never leaves your computer** — no ads, no in-app purchases, no account, no telemetry.
@@ -99,7 +99,8 @@ jobs:
 
           ### System requirements
           - Windows 10 or Windows 11 (64-bit, x64).
-          "@ | Set-Content -Path $notesPath -Encoding utf8
+          "@
+          $notes | Set-Content -Path $notesPath -Encoding utf8
 
           "INSTALLER_PATH=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "SHA256_PATH=$shaPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
