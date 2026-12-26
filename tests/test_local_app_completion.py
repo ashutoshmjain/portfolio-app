@@ -176,12 +176,21 @@ class TestPartBElectronShell(unittest.TestCase):
         self.assertIn("build_win.js", pkg["scripts"]["dist:win"])
         self.assertIs(pkg["build"]["win"].get("signAndEditExecutable"), False)
         self.assertEqual(pkg["build"]["win"]["target"][0]["target"], "nsis")
-        extra_froms = [e["from"] for e in pkg["build"]["extraResources"]]
-        self.assertIn("../local_app.py", extra_froms)
-        self.assertIn("../portfolio_calc.py", extra_froms)
-        self.assertIn("../local_web", extra_froms)
+        self.assertIn("engine_spawn.js", pkg["build"]["files"])
+
+        extra = pkg["build"]["extraResources"]
+        self.assertEqual(
+            extra,
+            [{"from": "engine_dist/portfolio-engine", "to": "engine"}],
+        )
 
         build_win_js = (ELECTRON_DIR / "build_win.js").read_text(encoding="utf-8")
+        self.assertIn("PyInstaller", build_win_js)
+        self.assertIn("--onedir", build_win_js)
+        self.assertIn("portfolio-engine", build_win_js)
+        self.assertIn("--collect-all", build_win_js)
+        self.assertIn("cryptography", build_win_js)
+        self.assertIn("local_web", build_win_js)
         self.assertIn("CSC_IDENTITY_AUTO_DISCOVERY", build_win_js)
         self.assertIn('"false"', build_win_js)
 
@@ -191,14 +200,100 @@ class TestPartBElectronShell(unittest.TestCase):
         self.assertIn("sandbox: true", main_js)
         self.assertIn("will-navigate", main_js)
         self.assertIn("page-title-updated", main_js)
+        self.assertIn("resolveEngineSpawn", main_js)
+        self.assertIn("engineLogPath", main_js)
+        self.assertIn("Copy diagnostics", main_js)
+        self.assertIn("clipboard.writeText", main_js)
+
+        gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
+        self.assertIn("electron/engine_dist/", gitignore)
+        self.assertIn("electron/engine_build/", gitignore)
 
         icon_bytes = (ELECTRON_DIR / "assets" / "icon.png").read_bytes()
         self.assertTrue(icon_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
 
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("electron/dist/Retirement Portfolio Setup *.exe", readme)
+        self.assertIn("installed app needs no Python", readme)
+        self.assertIn("engine.log", readme)
+        self.assertIn("SmartScreen", readme)
         ps_block = readme.split("```powershell")[1].split("```")[0]
         self.assertNotIn("&&", ps_block)
+        self.assertIn("pyinstaller", ps_block)
+
+    def test_engine_spawn_resolution_and_diagnostics(self):
+        with tempfile.TemporaryDirectory() as td:
+            user_data = Path(td)
+            script = (
+                "const e = require('./electron/engine_spawn.js');"
+                "const packagedWin = e.resolveEngineSpawn({"
+                "  isPackaged: true,"
+                "  resourcesPath: 'C:/App/resources',"
+                "  repoDir: 'C:/repo',"
+                "  dataDir: 'C:/Users/me/AppData/Roaming/Retirement Portfolio',"
+                "  platform: 'win32',"
+                "  env: {},"
+                "});"
+                "const devWin = e.resolveEngineSpawn({"
+                "  isPackaged: false,"
+                "  resourcesPath: 'C:/App/resources',"
+                "  repoDir: 'C:/repo',"
+                "  dataDir: 'C:/Users/me/AppData/Roaming/Retirement Portfolio',"
+                "  platform: 'win32',"
+                "  env: {},"
+                "});"
+                f"const logPath = e.engineLogPath({json.dumps(str(user_data))});"
+                "for (let i = 1; i <= 12; i++) {"
+                "  e.appendEngineLog(logPath, 'stdout', 'line ' + i + ' Open: http://127.0.0.1:54321/?token=SECRET_TOK_' + i);"
+                "}"
+                "const tail = e.tailLogLines(logPath, 10);"
+                "const errText = e.formatStartupError({"
+                "  command: packagedWin.command,"
+                "  mode: packagedWin.mode,"
+                "  reason: 'Timed out waiting for local server',"
+                "  logPath,"
+                "  tail,"
+                "});"
+                "console.log(JSON.stringify({ packagedWin, devWin, logPath, tail, errText }));"
+            )
+            proc = subprocess.run(
+                ["node", "-e", script],
+                cwd=str(ROOT),
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            out = json.loads(proc.stdout.strip())
+
+            # Packaged mode spawns bundled portfolio-engine.exe (never system python)
+            self.assertEqual(out["packagedWin"]["mode"], "bundled")
+            self.assertTrue(
+                out["packagedWin"]["command"].replace("\\", "/").endswith(
+                    "resources/engine/portfolio-engine.exe"
+                )
+            )
+            self.assertEqual(out["packagedWin"]["args"][:3], ["--no-open", "--port", "0"])
+
+            # Dev (unpackaged) mode falls back to python local_app.py
+            self.assertEqual(out["devWin"]["mode"], "dev-python")
+            self.assertEqual(out["devWin"]["command"], "python")
+            self.assertTrue(
+                out["devWin"]["args"][0].replace("\\", "/").endswith("/local_app.py")
+            )
+
+            # Log path is userData/engine.log, timestamped, tokens redacted, tail capped at 10
+            self.assertEqual(out["logPath"], str(user_data / "engine.log"))
+            log_contents = (user_data / "engine.log").read_text(encoding="utf-8")
+            self.assertNotIn("SECRET_TOK_", log_contents)
+            self.assertIn("token=<redacted>", log_contents)
+            self.assertEqual(len(out["tail"]), 10)
+            self.assertIn("line 3", out["tail"][0])
+            self.assertIn("line 12", out["tail"][-1])
+
+            # Startup error names exact spawned executable, log path, and tail lines
+            self.assertIn("portfolio-engine.exe", out["errText"])
+            self.assertIn("engine.log", out["errText"])
+            self.assertIn("line 12", out["errText"])
 
 
 class TestPartCDemoParity(unittest.TestCase):

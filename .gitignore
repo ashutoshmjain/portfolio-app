@@ -11,3 +11,5 @@ __pycache__/
 *-template.csv
 electron/node_modules/
 electron/dist/
+electron/engine_dist/
+electron/engine_build/

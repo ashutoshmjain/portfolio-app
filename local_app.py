@@ -24,6 +24,7 @@ import json
 import os
 import secrets
 import shutil
+import sys
 import threading
 import urllib.error
 import urllib.parse
@@ -36,7 +37,10 @@ from pathlib import Path
 import portfolio_calc as pc
 
 HERE = Path(__file__).resolve().parent
-STATIC_DIR = HERE / "local_web"
+if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+    STATIC_DIR = Path(sys._MEIPASS) / "local_web"
+else:
+    STATIC_DIR = HERE / "local_web"
 BIND_HOST = "127.0.0.1"
 MAX_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB cap for CSV uploads / JSON payloads
 YAHOO_CHART_URL = (
@@ -1383,10 +1387,10 @@ def main(argv: list[str] | None = None) -> int:
     server, tok, _store = create_server(data_dir=args.data_dir, port=args.port)
     bound_port = server.server_address[1]
     url = f"http://{BIND_HOST}:{bound_port}/?token={tok}"
-    print(f"Retirement Portfolio (local only, {BIND_HOST})")
-    print(f"Data dir: {args.data_dir.resolve()}")
-    print(f"Open: {url}")
-    print("Press Ctrl+C to stop.")
+    print(f"Retirement Portfolio (local only, {BIND_HOST})", flush=True)
+    print(f"Data dir: {args.data_dir.resolve()}", flush=True)
+    print(f"Open: {url}", flush=True)
+    print("Press Ctrl+C to stop.", flush=True)
     if not args.no_open:
         threading.Timer(0.4, lambda: webbrowser.open(url)).start()
     try:

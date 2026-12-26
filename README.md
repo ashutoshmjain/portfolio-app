@@ -39,25 +39,28 @@ holdings, no account data, no API keys.
 
 Same computation core (`portfolio_calc.py`), same Space flow, same local files on your PC — no Muse needed.
 
-**Recommended — installable Electron desktop app** (no browser chrome, no visible token URL; launches the `127.0.0.1` token-gated engine internally):
+**Recommended — installable Electron desktop app** (no browser chrome, no visible token URL; bundles the Python computation engine inside the installer so **the installed app needs no Python**):
+
+To build the Windows installer from source (dev build prerequisites: Node.js + Python 3 + PyInstaller):
 
 ```powershell
 git clone https://github.com/ashutoshmjain/portfolio-app
 cd portfolio-app
-pip install -r requirements.txt
+pip install -r requirements.txt pyinstaller
 cd electron
 npm install
 npm run dist:win
 ```
 
-The installer builds unsigned (no admin or Developer Mode needed) to `electron/dist/Retirement Portfolio Setup *.exe`. To launch directly without building the installer, run `npm start` inside `electron/`.
+`npm run dist:win` first builds the standalone `portfolio-engine.exe` (via PyInstaller `--onedir`, bundling `local_app.py`, `portfolio_calc.py`, `local_web/`, and `cryptography`), then packages the unsigned installer (no admin or Developer Mode needed) to `electron/dist/Retirement Portfolio Setup *.exe`. Once installed, the app spawns its bundled `portfolio-engine.exe` and does not require Python on the machine. To launch in dev mode without building the installer (uses your local Python), run `npm start` inside `electron/`.
 
 - **Where your data lives:** Electron stores `portfolio.csv`, `profile.json`, `drift_log.csv`, `prices_cache.json`, and `accounts.json` in your Windows user data folder (`%APPDATA%\Retirement Portfolio`). On first run, any existing data files next to the app are **copied** non-destructively (never moved or deleted).
+- **Diagnostics log:** Engine startup output is appended with timestamps to `%APPDATA%\Retirement Portfolio\engine.log` (launch tokens redacted). If startup ever fails, the error dialog shows the exact executable spawned, the log path, and the last 10 log lines with a **Copy diagnostics** button.
 - **Unsigned installer warning:** The local NSIS build is unsigned, so Windows SmartScreen may show *"Windows protected your PC"* — choose **More info → Run anyway** if you built it yourself from this repo.
 - **Backup & CSV:** Encrypted backup (AES-256-GCM + passphrase) to a cloud-synced folder you choose, plus plaintext template CSV download and upload (upserts by lot key, overwrites `CASH_USD` per account, never deletes) in the **Backup** panel.
 - **Setup values:** Family size / MAGI ceiling, income, DOB, SS, and home address & value live in **How This Works** — there is no separate Settings panel.
 
-**Alternative local modes (still runnable):**
+**Alternative local modes (require Python 3):**
 - Browser tab (`127.0.0.1` + per-launch token): `python local_app.py`
 - Legacy Tkinter GUI (deprecated during transition): `python portfolio_app.py`
 

@@ -23,21 +23,14 @@
       "main.js",
       "preload.js",
       "data_migration.js",
+      "engine_spawn.js",
       "assets/icon.png",
       "package.json"
     ],
     "extraResources": [
       {
-        "from": "../local_app.py",
-        "to": "app_backend/local_app.py"
-      },
-      {
-        "from": "../portfolio_calc.py",
-        "to": "app_backend/portfolio_calc.py"
-      },
-      {
-        "from": "../local_web",
-        "to": "app_backend/local_web"
+        "from": "engine_dist/portfolio-engine",
+        "to": "engine"
       }
     ],
     "win": {
