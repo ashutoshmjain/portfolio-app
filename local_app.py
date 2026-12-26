@@ -124,6 +124,52 @@ def _backup_sets(folder: str) -> list[str]:
     return sets
 
 
+def _detect_cloud_folders(home_dir: Path | None = None) -> list[dict[str, str]]:
+    """Detect existing common cloud-synced folders for the browser-mode dropdown."""
+    home = Path(home_dir) if home_dir is not None else Path.home()
+    candidates = [
+        ("Google Drive", home / "Google Drive"),
+        ("Google Drive (My Drive)", home / "My Drive"),
+        ("OneDrive", home / "OneDrive"),
+        ("OneDrive — Personal", home / "OneDrive - Personal"),
+        ("Dropbox", home / "Dropbox"),
+        ("iCloud Drive", home / "iCloudDrive"),
+        ("Documents", home / "Documents"),
+    ]
+    # Also check common Windows env vars when present
+    for env_key, label in (
+        ("OneDrive", "OneDrive"),
+        ("OneDriveConsumer", "OneDrive — Personal"),
+        ("OneDriveCommercial", "OneDrive — Work"),
+    ):
+        val = os.environ.get(env_key)
+        if val:
+            candidates.insert(0, (label, Path(val)))
+    seen: set[str] = set()
+    found: list[dict[str, str]] = []
+    for label, p in candidates:
+        try:
+            if p.is_dir():
+                resolved = str(p)
+                key = os.path.normcase(resolved)
+                if key not in seen:
+                    seen.add(key)
+                    found.append({"label": label, "path": resolved})
+        except OSError:
+            continue
+    return found
+
+
+def _local_baseline_notice(notice: str) -> str:
+    """Adapt drift baseline notice wording to point at the local UI's Drift panel."""
+    if not notice:
+        return ""
+    return notice.replace(
+        "Danger Zone → Drift baseline",
+        "Drift → Seed / edit Jan-1 drift baseline",
+    )
+
+
 def fetch_yahoo_quote(ticker: str) -> tuple[float | None, float | None, str | None]:
     """Fetch latest close and day_pct via Yahoo v8 chart JSON (stdlib only).
     Returns (price, day_pct, error_or_None)."""
@@ -448,26 +494,62 @@ class LocalStore:
             derived_magi = pc.magi_ceiling_for_family_size(fam_size)
             backup_folder = str(profile.get("backup_folder") or "")
 
+            has_holdings = bool(lots) or bool(home_value and home_value > 0)
+            raw_prof = _read_json(self.profile_json, {}) if self.profile_json.is_file() else {}
+            if not isinstance(raw_prof, dict):
+                raw_prof = {}
+            setup_configured = bool(
+                raw_prof.get("setup_saved")
+                or raw_prof.get("date_of_birth")
+                or raw_prof.get("family_size") not in (None, "")
+                or raw_prof.get("cap_note")
+                or raw_prof.get("employer_medical_cover")
+                or raw_prof.get("ss_owner_monthly")
+                or raw_prof.get("ss_spouse_monthly")
+                or raw_prof.get("other_annual_income")
+                or raw_prof.get("other_realized_gains_current_year")
+                or raw_prof.get("properties")
+                or (
+                    "magi_ceiling_annual" in raw_prof
+                    and raw_prof.get("magi_ceiling_annual") not in (None, "")
+                )
+            )
+            local_notice = _local_baseline_notice(drift.get("baseline_notice") or "")
+
+            quotes_as_of = str(price_meta.get("as_of") or "").strip()
+            if not quotes_as_of and prices and self.prices_cache.is_file():
+                try:
+                    mtime = datetime.datetime.fromtimestamp(self.prices_cache.stat().st_mtime)
+                    quotes_as_of = mtime.strftime("%Y-%m-%d %H:%M")
+                except OSError:
+                    quotes_as_of = ""
+
             return {
                 "data_dir": str(self.data_dir),
-                "as_of": price_meta.get("as_of") or "",
+                "as_of": quotes_as_of,
+                "has_quotes": bool(prices),
+                "empty_state": {
+                    "is_empty": not has_holdings,
+                    "has_holdings": has_holdings,
+                    "setup_configured": setup_configured,
+                },
                 "startup_notices": list(self.startup_notices),
                 "overview": {
                     "tnw": comp["tnw"],
-                    "tnw_fmt": pc.fmt_usd(comp["tnw"]),
+                    "tnw_fmt": "$0" if not has_holdings else pc.fmt_usd(comp["tnw"]),
                     "liquid": comp["liquid"],
-                    "liquid_fmt": pc.fmt_usd(comp["liquid"]),
+                    "liquid_fmt": "$0" if not has_holdings else pc.fmt_usd(comp["liquid"]),
                     "home_value": home_value,
-                    "home_value_fmt": pc.fmt_usd(home_value),
+                    "home_value_fmt": "$0" if not home_value else pc.fmt_usd(home_value),
                     "cards": cards,
-                    "baseline_notice": drift.get("baseline_notice") or "",
+                    "baseline_notice": local_notice,
                 },
                 "spending": {
                     "before65": sp["before65"],
                     "before65_fmt": pc.fmt_usd(sp["before65"]),
                     "before65_mo_fmt": (
                         pc.fmt_usd(sp["before65"] / 12.0)
-                        if sp["before65"] is not None else "--"
+                        if sp["before65"] is not None else "—"
                     ),
                     "after65_base": sp["after65_base"],
                     "after65_base_fmt": pc.fmt_usd(sp["after65_base"]),
@@ -499,22 +581,22 @@ class LocalStore:
                 "liquidity": {
                     "banks": banks_out,
                     "available_total": tot_avail,
-                    "available_total_fmt": pc.fmt_usd(tot_avail),
+                    "available_total_fmt": "$0" if not has_holdings else pc.fmt_usd(tot_avail),
                     "unlocks_59half_total": tot_59,
-                    "unlocks_59half_total_fmt": pc.fmt_usd(tot_59),
+                    "unlocks_59half_total_fmt": "$0" if not has_holdings else pc.fmt_usd(tot_59),
                     "grand_total": tot_avail + tot_59,
-                    "grand_total_fmt": pc.fmt_usd(tot_avail + tot_59),
+                    "grand_total_fmt": "$0" if not has_holdings else pc.fmt_usd(tot_avail + tot_59),
                 },
                 "holdings": {
                     "rows": holdings_out,
                     "total": hold_total,
-                    "total_fmt": pc.fmt_usd(hold_total),
+                    "total_fmt": "$0" if not has_holdings else pc.fmt_usd(hold_total),
                     "accounts": reg,
                     "account_types": list(pc.ACCOUNT_TYPES),
                     "home": {
                         "address": home_address,
                         "applied_value": home_value,
-                        "applied_value_fmt": pc.fmt_usd(home_value),
+                        "applied_value_fmt": "$0" if not home_value else pc.fmt_usd(home_value),
                         "last_estimate": primary_prop.get("last_estimate"),
                         "last_source": primary_prop.get("last_source") or "",
                         "last_asof": primary_prop.get("last_asof") or "",
@@ -523,7 +605,7 @@ class LocalStore:
                 "allocation": {
                     "rows": alloc_out,
                     "total": comp["tnw"],
-                    "total_fmt": pc.fmt_usd(comp["tnw"]),
+                    "total_fmt": "$0" if not has_holdings else pc.fmt_usd(comp["tnw"]),
                 },
                 "drift": {
                     "year": year,
@@ -542,14 +624,14 @@ class LocalStore:
                     "standard_ytd_fmt": pc.fmt_pct(drift.get("standard_ytd")),
                     "drift_pp": drift.get("drift_pp"),
                     "drift_pp_fmt": (
-                        "--" if drift.get("drift_pp") is None
+                        "—" if drift.get("drift_pp") is None
                         else ("%+.1fpp" % (drift["drift_pp"] * 100.0))
                     ),
                     "drift_dollar": drift.get("drift_dollar"),
                     "drift_dollar_fmt": pc.fmt_usd(drift.get("drift_dollar")),
                     "standard_total": drift.get("standard_total"),
                     "standard_total_fmt": pc.fmt_usd(drift.get("standard_total")),
-                    "baseline_notice": drift.get("baseline_notice") or "",
+                    "baseline_notice": local_notice,
                     "chart": chart,
                     "log_count": len(drift_rows),
                 },
@@ -558,19 +640,32 @@ class LocalStore:
                     "last_backup_time": str(profile.get("last_backup_time") or ""),
                     "last_backup_path": str(profile.get("last_backup_path") or ""),
                     "sets": _backup_sets(backup_folder),
+                    "suggested_folders": _detect_cloud_folders(),
                 },
                 "setup": {
+                    "setup_configured": setup_configured,
                     "family_size": fam_size,
-                    "magi_ceiling_annual": profile.get("magi_ceiling_annual", ""),
+                    "magi_ceiling_annual": (
+                        profile.get("magi_ceiling_annual", "") if setup_configured else ""
+                    ),
                     "derived_magi_ceiling": derived_magi,
-                    "other_annual_income": profile.get("other_annual_income", 0.0),
-                    "other_realized_gains_current_year": profile.get(
-                        "other_realized_gains_current_year", 0.0
+                    "other_annual_income": (
+                        profile.get("other_annual_income", 0.0) if setup_configured else ""
+                    ),
+                    "other_realized_gains_current_year": (
+                        profile.get("other_realized_gains_current_year", 0.0)
+                        if setup_configured else ""
                     ),
                     "date_of_birth": profile.get("date_of_birth", ""),
-                    "ss_owner_monthly": profile.get("ss_owner_monthly", 0),
-                    "ss_spouse_monthly": profile.get("ss_spouse_monthly", 0),
-                    "after65_agi_threshold": profile.get("after65_agi_threshold", 63000),
+                    "ss_owner_monthly": (
+                        profile.get("ss_owner_monthly", 0) if setup_configured else ""
+                    ),
+                    "ss_spouse_monthly": (
+                        profile.get("ss_spouse_monthly", 0) if setup_configured else ""
+                    ),
+                    "after65_agi_threshold": (
+                        profile.get("after65_agi_threshold", 63000) if setup_configured else ""
+                    ),
                     "employer_medical_cover": bool(profile.get("employer_medical_cover")),
                     "cap_note": cap_note,
                     "home_address": home_address,
@@ -807,7 +902,7 @@ class LocalStore:
                 if num_field in payload:
                     raw = pc._s(payload.get(num_field))
                     if raw == "":
-                        profile[num_field] = 0
+                        profile[num_field] = "" if num_field == "after65_agi_threshold" else 0
                     else:
                         v = pc._fnum(raw)
                         if v is None or v < 0:
@@ -849,6 +944,7 @@ class LocalStore:
                         primary["applied_value"] = round(float(hv))
                 props[0] = primary
                 profile["properties"] = props
+            profile["setup_saved"] = True
             pc.save_profile(str(self.profile_json), profile)
             return self.build_dashboard(), "Setup saved to profile.json."
 

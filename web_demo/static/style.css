@@ -232,12 +232,77 @@ a:hover {
   line-height: 1.45;
 }
 
-/* Main content */
-.content {
+/* Main content — centered capped column (one layout, three widths) */
+.content-wrap {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.collapsed-bar {
+  display: none;
+  width: 100%;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--bg-shell);
+  border-bottom: 1px solid var(--border);
+  padding: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.collapsed-brand {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.theme-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-icon:hover {
+  border-color: var(--accent-bright);
+  color: var(--accent-bright);
+}
+
+html[data-nav="collapsed"] .sidebar {
+  display: none;
+}
+
+html[data-nav="collapsed"] .collapsed-bar {
+  display: flex;
+}
+
+.content {
+  width: 100%;
+  min-width: 0;
   padding: 20px 28px 48px;
-  max-width: 1180px;
+  max-width: 1050px;
+  margin: 0 auto;
 }
 
 .demo-banner {

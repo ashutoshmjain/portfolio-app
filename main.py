@@ -885,6 +885,9 @@ def _render_shell(
         ":p;"
         "document.documentElement.setAttribute('data-theme',t);"
         "document.documentElement.setAttribute('data-theme-pref',p);"
+        "var n=localStorage.getItem('portfolio_demo_nav')||'expanded';"
+        "if(n!=='collapsed'&&n!=='expanded')n='expanded';"
+        "document.documentElement.setAttribute('data-nav',n);"
         "}catch(e){document.documentElement.setAttribute('data-theme','dark');}})();</script>"
     )
     return f"""<!doctype html>
@@ -898,7 +901,7 @@ def _render_shell(
 </head>
 <body>
   <div class="shell">
-    <aside class="sidebar" aria-label="Primary navigation">
+    <aside class="sidebar" id="sidebar-nav" aria-label="Primary navigation">
       <div class="brand-row">
         <div class="brand-text">
           <div class="brand">Retirement Portfolio</div>
@@ -911,6 +914,7 @@ def _render_shell(
             <option value="light">Theme: Light</option>
             <option value="dark">Theme: Dark</option>
           </select>
+          <button type="button" id="btn-nav-toggle" class="btn-icon" aria-expanded="true" aria-controls="sidebar-nav" title="Collapse navigation" aria-label="Collapse navigation">&laquo;</button>
         </div>
       </div>
       <nav class="nav">
@@ -926,16 +930,27 @@ def _render_shell(
         <a href="{_esc(REPO_URL)}" target="_blank" rel="noopener noreferrer">GitHub repository</a>
       </div>
     </aside>
-    <main class="content">
-      <div class="demo-banner" role="note">
-        <strong>SAMPLE DATA &mdash; {_esc(SAMPLE_LABEL).upper()}:</strong>
-        Fictional portfolio for demo purposes. Your edits live in this browser
-        session only and reset on reload. Your real portfolio belongs in your own
-        private Muse Space &mdash; see <a href="/install">How it works</a>.
+    <div class="content-wrap">
+      <div class="collapsed-bar" id="collapsed-bar" aria-label="Collapsed navigation bar">
+        <button type="button" id="btn-nav-reopen" class="btn btn-sm" aria-expanded="false" aria-controls="sidebar-nav" title="Show navigation">&#9776; Menu</button>
+        <span class="collapsed-brand">Retirement Portfolio &middot; live demo</span>
+        <select id="theme-select-collapsed" class="theme-select" aria-label="Color theme">
+          <option value="auto" selected>Theme: Auto</option>
+          <option value="light">Theme: Light</option>
+          <option value="dark">Theme: Dark</option>
+        </select>
       </div>
-      <div id="status-stack" class="status-stack" aria-live="polite"></div>
-      {body_html}
-    </main>
+      <main class="content">
+        <div class="demo-banner" role="note">
+          <strong>SAMPLE DATA &mdash; {_esc(SAMPLE_LABEL).upper()}:</strong>
+          Fictional portfolio for demo purposes. Your edits live in this browser
+          session only and reset on reload. Your real portfolio belongs in your own
+          private Muse Space &mdash; see <a href="/install">How it works</a>.
+        </div>
+        <div id="status-stack" class="status-stack" aria-live="polite"></div>
+        {body_html}
+      </main>
+    </div>
   </div>
 </body>
 </html>

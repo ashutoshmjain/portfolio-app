@@ -1,6 +1,6 @@
 "use strict";
 
-const { app, BrowserWindow, clipboard, dialog } = require("electron");
+const { app, BrowserWindow, clipboard, dialog, ipcMain } = require("electron");
 const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -17,6 +17,17 @@ const APP_TITLE = "Retirement Portfolio";
 const STARTUP_TIMEOUT_MS = 20000;
 let serverProc = null;
 let mainWindow = null;
+
+ipcMain.handle("portfolio:choose-backup-folder", async () => {
+  const res = await dialog.showOpenDialog(mainWindow || undefined, {
+    title: "Choose your backup folder",
+    properties: ["openDirectory", "createDirectory"],
+  });
+  if (res.canceled || !res.filePaths || !res.filePaths.length) {
+    return { canceled: true, path: "" };
+  }
+  return { canceled: false, path: res.filePaths[0] };
+});
 
 function startLocalServer(spawnCfg, logPath) {
   return new Promise((resolve, reject) => {

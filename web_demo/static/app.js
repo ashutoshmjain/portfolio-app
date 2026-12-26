@@ -23,8 +23,10 @@
     const resolved = resolveTheme(clean);
     document.documentElement.setAttribute("data-theme", resolved);
     document.documentElement.setAttribute("data-theme-pref", clean);
-    const sel = document.getElementById("theme-select");
-    if (sel && sel.value !== clean) sel.value = clean;
+    ["theme-select", "theme-select-collapsed"].forEach((id) => {
+      const sel = document.getElementById(id);
+      if (sel && sel.value !== clean) sel.value = clean;
+    });
     if (persist) {
       try {
         window.localStorage.setItem(THEME_KEY, clean);
@@ -43,13 +45,44 @@
       // Ignore storage errors.
     }
     applyTheme(saved, false);
-    const sel = document.getElementById("theme-select");
-    if (sel) {
-      sel.addEventListener("change", () => applyTheme(sel.value, true));
-    }
+    ["theme-select", "theme-select-collapsed"].forEach((id) => {
+      const sel = document.getElementById(id);
+      if (sel) {
+        sel.addEventListener("change", () => applyTheme(sel.value, true));
+      }
+    });
     if (LIGHT_MQ && typeof LIGHT_MQ.addEventListener === "function") {
       LIGHT_MQ.addEventListener("change", () => {
         if (themePref === "auto") applyTheme("auto", false);
+      });
+    }
+  })();
+
+  // Collapsible persisted left nav (desktop & split-screen parity with local app).
+  (function initDemoNavCollapse() {
+    const NAV_KEY = "portfolio_demo_nav";
+    const toggleBtn = document.getElementById("btn-nav-toggle");
+    const reopenBtn = document.getElementById("btn-nav-reopen");
+    function setNav(navState, persist) {
+      const collapsed = navState === "collapsed";
+      document.documentElement.setAttribute("data-nav", collapsed ? "collapsed" : "expanded");
+      if (toggleBtn) toggleBtn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      if (reopenBtn) reopenBtn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      if (persist) {
+        try { window.localStorage.setItem(NAV_KEY, collapsed ? "collapsed" : "expanded"); } catch {}
+      }
+    }
+    setNav(document.documentElement.getAttribute("data-nav") || "expanded", false);
+    if (toggleBtn) {
+      toggleBtn.addEventListener("click", () => {
+        setNav("collapsed", true);
+        if (reopenBtn) reopenBtn.focus();
+      });
+    }
+    if (reopenBtn) {
+      reopenBtn.addEventListener("click", () => {
+        setNav("expanded", true);
+        if (toggleBtn) toggleBtn.focus();
       });
     }
   })();

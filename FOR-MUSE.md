@@ -220,8 +220,24 @@ line. Remind the user they can ask Muse anything about the Space.
 - Auto-refresh on open only if quotes are stale (over ~12h) and
   the user has not opted out.
 
-## Theme and mobile
+## Theme, layout, and mobile
 
+- **One layout, three widths:** a single capped content column (~1050px,
+  centered on wide desktop windows — never widened) plus a collapsible,
+  persisted left navigation sidebar serves full desktop, split-screen
+  (~960px), and mobile (≤700px) with no separate mobile layout to
+  maintain. When collapsed, a compact top utility bar keeps Menu, Theme,
+  and Refresh quotes reachable while scrollspy continues tracking the
+  active section.
+- **Plain privacy wording & empty-state honesty:** state privacy plainly
+  ("Private — data stays on this computer"; reserve loopback IP details
+  for technical notes). On an empty/first-run portfolio, guide the user
+  to restore a backup, upload a CSV, add holdings, or complete setup —
+  never show misleading MAGI verdicts, headroom, guardrails, or red
+  STANDARD allocation deviation bars until setup and holdings exist.
+  Show the drift baseline notice once in the Drift panel (with Overview
+  linking to it) and show quote timestamps as `YYYY-MM-DD HH:MM` or
+  `"no quotes yet — Refresh"`.
 - Theme selection: Auto (default, follows the Muse app/system
   theme via prefers-color-scheme), Light, Dark. Manual choice
   persists and overrides Auto until Auto is reselected. Light
@@ -239,13 +255,17 @@ line. Remind the user they can ask Muse anything about the Space.
 
 ## Windows app door
 
-The same core runs as an independent Windows desktop app
-(Python/CustomTkinter): clone, `pip install -r requirements.txt`,
-`python portfolio_app.py`. Data lives beside the app in
-`portfolio.csv` and `profile.json` (gitignored). Template upload,
-encrypted backup to a user-chosen folder, restore needs the
-user's passphrase (entered in the app only). Manual GUI
-launch-check is the user's step.
+The same core runs as an installable Windows desktop app (Electron shell
+with a bundled PyInstaller engine — installed app needs no Python; native
+folder picker for encrypted backups via context-isolated IPC; browser
+mode falls back to a detected cloud-folders dropdown + manual path).
+Browser-tab (`python local_app.py`) and legacy Tkinter
+(`python portfolio_app.py`) modes remain runnable when Python 3 is
+installed. Data lives locally in `portfolio.csv`, `profile.json`,
+`drift_log.csv`, `prices_cache.json`, and `accounts.json`. Template
+upload, encrypted backup to a user-chosen folder, restore needs the
+user's passphrase (entered in the app only). Manual GUI launch-check is
+the user's step.
 
 ## Answering user questions
 

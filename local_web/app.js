@@ -7,6 +7,18 @@
 
   var tokenMeta = document.querySelector('meta[name="portfolio-token"]');
   var TOKEN = tokenMeta ? tokenMeta.getAttribute("content") : "";
+  var NAV_STORAGE_KEY = "rp_local_nav";
+  var SECTION_LABELS = {
+    overview: "Overview",
+    spending: "Spending",
+    liquidity: "Liquidity",
+    holdings: "Holdings",
+    allocation: "Allocation",
+    drift: "Drift",
+    backup: "Backup",
+    how: "How This Works"
+  };
+
   var state = {
     dashboard: null,
     sortKey: "value",
@@ -26,12 +38,24 @@
       .replace(/"/g, "&quot;");
   }
 
+  function normDash(val) {
+    if (val == null || val === "" || val === "-" || val === "--") return "—";
+    return String(val);
+  }
+
   function showMessage(text, isError) {
     var box = el("message-banner");
     var pre = el("message-text");
     if (!box || !pre) return;
     pre.textContent = text || "";
     box.classList.toggle("error", !!isError);
+    box.classList.toggle("hidden", !text);
+  }
+
+  function setFormMsg(id, text) {
+    var box = el(id);
+    if (!box) return;
+    box.textContent = text || "";
     box.classList.toggle("hidden", !text);
   }
 
@@ -58,6 +82,38 @@
     return data;
   }
 
+  // ---------------- Collapsible Left Nav ----------------
+  function applyNavState(navState, persist) {
+    var collapsed = navState === "collapsed";
+    document.documentElement.setAttribute("data-nav", collapsed ? "collapsed" : "expanded");
+    var toggleBtn = el("btn-nav-toggle");
+    var reopenBtn = el("btn-nav-reopen");
+    if (toggleBtn) toggleBtn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    if (reopenBtn) reopenBtn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    if (persist) {
+      try { localStorage.setItem(NAV_STORAGE_KEY, collapsed ? "collapsed" : "expanded"); } catch (e) {}
+    }
+  }
+
+  function initNavCollapse() {
+    var cur = document.documentElement.getAttribute("data-nav") || "expanded";
+    applyNavState(cur, false);
+    var toggleBtn = el("btn-nav-toggle");
+    var reopenBtn = el("btn-nav-reopen");
+    if (toggleBtn) {
+      toggleBtn.addEventListener("click", function () {
+        applyNavState("collapsed", true);
+        if (reopenBtn) reopenBtn.focus();
+      });
+    }
+    if (reopenBtn) {
+      reopenBtn.addEventListener("click", function () {
+        applyNavState("expanded", true);
+        if (toggleBtn) toggleBtn.focus();
+      });
+    }
+  }
+
   // ---------------- Theme (Auto / Light / Dark) ----------------
   function applyTheme(pref) {
     if (pref !== "light" && pref !== "dark" && pref !== "auto") pref = "auto";
@@ -67,8 +123,10 @@
     document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
     document.documentElement.setAttribute("data-theme-pref", pref);
     try { localStorage.setItem("rp_local_theme", pref); } catch (e) {}
-    var sel = el("theme-select");
-    if (sel && sel.value !== pref) sel.value = pref;
+    ["theme-select", "theme-select-collapsed"].forEach(function (id) {
+      var sel = el(id);
+      if (sel && sel.value !== pref) sel.value = pref;
+    });
     if (state.dashboard) {
       renderAllocationChart(state.dashboard.allocation);
       renderDriftChart(state.dashboard.drift);
@@ -76,12 +134,14 @@
   }
 
   function initTheme() {
-    var sel = el("theme-select");
     var pref = document.documentElement.getAttribute("data-theme-pref") || "auto";
-    if (sel) {
-      sel.value = pref;
-      sel.addEventListener("change", function () { applyTheme(sel.value); });
-    }
+    ["theme-select", "theme-select-collapsed"].forEach(function (id) {
+      var sel = el(id);
+      if (sel) {
+        sel.value = pref;
+        sel.addEventListener("change", function () { applyTheme(sel.value); });
+      }
+    });
     if (window.matchMedia) {
       var mq = window.matchMedia("(prefers-color-scheme: dark)");
       if (mq.addEventListener) {
@@ -101,6 +161,8 @@
       links.forEach(function (a) {
         a.classList.toggle("on", a.getAttribute("data-section") === id);
       });
+      var lbl = el("collapsed-section-label");
+      if (lbl && SECTION_LABELS[id]) lbl.textContent = SECTION_LABELS[id];
     }
     if ("IntersectionObserver" in window) {
       var obs = new IntersectionObserver(function (entries) {
@@ -118,28 +180,82 @@
   }
 
   // ---------------- Renderers ----------------
+  function isEmptyPortfolio(d) {
+    return !!(d && d.empty_state && d.empty_state.is_empty);
+  }
+
+  function isSetupConfigured(d) {
+    return !!(d && d.empty_state && d.empty_state.setup_configured);
+  }
+
+  function renderQuotesStatus(d) {
+    var txt = d.as_of
+      ? ("Quotes: " + d.as_of)
+      : "Quotes: no quotes yet — Refresh";
+    ["nav-asof", "nav-asof-collapsed"].forEach(function (id) {
+      var node = el(id);
+      if (node) node.textContent = txt;
+    });
+  }
+
   function renderOverview(d) {
     var ov = d.overview;
-    el("ov-tnw").textContent = ov.tnw_fmt;
-    el("ov-split").textContent = "Liquid " + ov.liquid_fmt + " · Home " + ov.home_value_fmt;
-    el("nav-asof").textContent = d.as_of ? ("Quotes: " + d.as_of) : "Quotes: cached";
+    var empty = isEmptyPortfolio(d);
+    var setupReady = isSetupConfigured(d);
 
-    var notices = [];
-    (d.startup_notices || []).forEach(function (n) { notices.push(n); });
-    if (ov.baseline_notice) notices.push(ov.baseline_notice);
+    el("ov-tnw").textContent = normDash(ov.tnw_fmt);
+    el("ov-split").textContent =
+      "Liquid " + normDash(ov.liquid_fmt) + " · Home " + normDash(ov.home_value_fmt);
+    renderQuotesStatus(d);
+
+    var guide = el("ov-empty-guide");
+    if (guide) guide.classList.toggle("hidden", !empty);
+
+    // Show startup notices (e.g. legacy cash collapse) only; drift baseline notice
+    // lives once in the Drift panel (Overview links to it in the Drift card).
+    var notices = (d.startup_notices || []).slice();
     el("ov-notices").innerHTML = notices.map(function (n) {
       return '<div class="notice-item" role="alert">' + esc(n) + "</div>";
     }).join("");
 
+    if (empty) {
+      // Suppress misleading MAGI / headroom / guardrail verdicts when empty.
+      el("ov-cards").innerHTML = [
+        '<div class="card"><div class="card-title">Liquid</div><div class="card-value">$0</div><div class="card-detail">Add holdings or restore a backup</div></div>',
+        '<div class="card"><div class="card-title">Home</div><div class="card-value">$0</div><div class="card-detail">Set in Holdings or How This Works</div></div>',
+        '<div class="card"><div class="card-title">Setup</div><div class="card-value">' + (setupReady ? "Saved" : "Needed") + '</div><div class="card-detail"><a href="#how">' + (setupReady ? "Review setup →" : "Complete one-time setup →") + "</a></div></div>"
+      ].join("");
+      return;
+    }
+
     var cardsHtml = [
-      '<div class="card"><div class="card-title">Liquid</div><div class="card-value">' + esc(ov.liquid_fmt) + "</div></div>",
-      '<div class="card"><div class="card-title">Home</div><div class="card-value">' + esc(ov.home_value_fmt) + "</div></div>"
+      '<div class="card"><div class="card-title">Liquid</div><div class="card-value">' + esc(normDash(ov.liquid_fmt)) + "</div></div>",
+      '<div class="card"><div class="card-title">Home</div><div class="card-value">' + esc(normDash(ov.home_value_fmt)) + "</div></div>"
     ];
     (ov.cards || []).forEach(function (c) {
+      var title = String(c.title || "");
+      var isDrift = title.toLowerCase().indexOf("drift") !== -1;
+      var isMagiOrGuardrail =
+        title.toLowerCase().indexOf("headroom") !== -1 ||
+        title.toLowerCase().indexOf("guardrail") !== -1;
+
+      if (isMagiOrGuardrail && !setupReady) {
+        cardsHtml.push(
+          '<div class="card"><div class="card-title">' + esc(title) + "</div>" +
+          '<div class="card-value">—</div>' +
+          '<div class="card-detail"><a href="#how">Complete setup in How This Works →</a></div></div>'
+        );
+        return;
+      }
+
+      var detailHtml = esc(c.detail || "");
+      if (isDrift && ov.baseline_notice) {
+        detailHtml = 'Missing baseline — <a href="#drift">Seed in Drift →</a>';
+      }
       cardsHtml.push(
-        '<div class="card"><div class="card-title">' + esc(c.title) + "</div>" +
-        '<div class="card-value">' + esc(c.value) + "</div>" +
-        '<div class="card-detail">' + esc(c.detail || "") + "</div></div>"
+        '<div class="card"><div class="card-title">' + esc(title) + "</div>" +
+        '<div class="card-value">' + esc(normDash(c.value)) + "</div>" +
+        '<div class="card-detail">' + detailHtml + "</div></div>"
       );
     });
     el("ov-cards").innerHTML = cardsHtml.join("");
@@ -147,36 +263,53 @@
 
   function kvRow(label, val, cls) {
     return '<div class="kv-row"><span class="kv-label">' + esc(label) +
-      '</span><span class="kv-val ' + (cls || "") + '">' + esc(val) + "</span></div>";
+      '</span><span class="kv-val ' + (cls || "") + '">' + esc(normDash(val)) + "</span></div>";
   }
 
   function renderSpending(d) {
     var sp = d.spending;
+    var empty = isEmptyPortfolio(d);
+    var setupReady = isSetupConfigured(d);
+
+    if (empty) {
+      el("sp-capacity").innerHTML =
+        '<p class="sub">Add holdings or restore a backup to compute spending capacity.</p>';
+      el("sp-magi").innerHTML =
+        '<p class="sub">Gains headroom and MAGI verdicts appear once setup and holdings are saved. <a href="#how">Open setup →</a></p>';
+      return;
+    }
+
     el("sp-capacity").innerHTML = [
-      kvRow("Before 65 (annual)", sp.before65_fmt + (sp.div_years ? " (" + sp.div_years + " yrs)" : "")),
-      kvRow("Before 65 (monthly)", sp.before65_mo_fmt),
-      kvRow("Realizable now (cash + cap)", sp.realizable_fmt),
-      kvRow("After 65 base (IRAs / 20)", sp.after65_base_fmt),
-      kvRow("After 65 all-in (+ SS)", sp.after65_allin_fmt),
-      kvRow("Turns 65", sp.turns65 || "--")
+      kvRow("Before 65 (annual)", normDash(sp.before65_fmt) + (sp.div_years ? " (" + sp.div_years + " yrs)" : "")),
+      kvRow("Before 65 (monthly)", normDash(sp.before65_mo_fmt)),
+      kvRow("Realizable now (cash + cap)", setupReady ? normDash(sp.realizable_fmt) : "—"),
+      kvRow("After 65 base (IRAs / 20)", normDash(sp.after65_base_fmt)),
+      kvRow("After 65 all-in (+ SS)", normDash(sp.after65_allin_fmt)),
+      kvRow("Turns 65", normDash(sp.turns65))
     ].join("");
 
+    if (!setupReady) {
+      el("sp-magi").innerHTML =
+        '<p class="sub">Complete setup (family size / MAGI ceiling &amp; DOB) in <a href="#how">How This Works</a> to compute gains headroom and MAGI status.</p>';
+      return;
+    }
+
     var statusCls = sp.magi_status === "over" ? "neg" : (sp.magi_status === "within" ? "pos" : "");
-    var statusLabel = (sp.magi_status || "unknown").toUpperCase();
+    var statusLabel = sp.magi_status ? sp.magi_status.toUpperCase() : "—";
     el("sp-magi").innerHTML = [
       kvRow("Gains headroom", sp.headroom_fmt),
       kvRow("Annual gains cap" + (sp.cap_note ? " (" + sp.cap_note + ")" : ""), sp.cap_fmt),
       kvRow("Realized gains YTD", sp.realized_fmt),
-      kvRow("MAGI vs ceiling", sp.magi_fmt + " / " + sp.ceiling_fmt),
+      kvRow("MAGI vs ceiling", normDash(sp.magi_fmt) + " / " + normDash(sp.ceiling_fmt)),
       kvRow("MAGI status", statusLabel, statusCls),
-      kvRow("After-65 AGI vs threshold", sp.agi_total_fmt + " / " + sp.agi_threshold_fmt)
+      kvRow("After-65 AGI vs threshold", normDash(sp.agi_total_fmt) + " / " + normDash(sp.agi_threshold_fmt))
     ].join("");
   }
 
   function renderLiquidity(d) {
     var liq = d.liquidity;
     el("liq-summary").textContent =
-      "Available now " + liq.available_total_fmt + " · Unlocks 59½ " + liq.unlocks_59half_total_fmt;
+      "Available now " + normDash(liq.available_total_fmt) + " · Unlocks 59½ " + normDash(liq.unlocks_59half_total_fmt);
     var rows = [];
     (liq.banks || []).forEach(function (b) {
       var expanded = !!state.expandedBanks[b.bank];
@@ -185,26 +318,30 @@
         '<tr class="bank-row" data-bank="' + esc(b.bank) + '">' +
         '<td><button type="button" class="sort-btn bank-toggle" data-bank="' + esc(b.bank) + '">' +
         arrow + esc(b.bank) + "</button></td>" +
-        "<td>" + esc(b.available_fmt) + "</td>" +
-        "<td>" + esc(b.unlocks_59half_fmt) + "</td>" +
-        "<td><strong>" + esc(b.total_fmt) + "</strong></td></tr>"
+        "<td>" + esc(normDash(b.available_fmt)) + "</td>" +
+        "<td>" + esc(normDash(b.unlocks_59half_fmt)) + "</td>" +
+        "<td><strong>" + esc(normDash(b.total_fmt)) + "</strong></td></tr>"
       );
       if (expanded) {
         (b.accounts || []).forEach(function (a) {
           rows.push(
             '<tr class="sub-row"><td>' + esc(a.account) + "</td>" +
-            "<td>" + esc(a.available_fmt) + "</td>" +
-            "<td>" + esc(a.unlocks_59half_fmt) + "</td>" +
-            "<td>" + esc(a.total_fmt) + "</td></tr>"
+            "<td>" + esc(normDash(a.available_fmt)) + "</td>" +
+            "<td>" + esc(normDash(a.unlocks_59half_fmt)) + "</td>" +
+            "<td>" + esc(normDash(a.total_fmt)) + "</td></tr>"
           );
         });
       }
     });
-    rows.push(
-      '<tr class="total-row"><td>Total</td><td>' + esc(liq.available_total_fmt) +
-      "</td><td>" + esc(liq.unlocks_59half_total_fmt) +
-      "</td><td>" + esc(liq.grand_total_fmt) + "</td></tr>"
-    );
+    if (!rows.length) {
+      rows.push('<tr><td colspan="4" class="sub">No accounts with holdings yet.</td></tr>');
+    } else {
+      rows.push(
+        '<tr class="total-row"><td>Total</td><td>' + esc(normDash(liq.available_total_fmt)) +
+        "</td><td>" + esc(normDash(liq.unlocks_59half_total_fmt)) +
+        "</td><td>" + esc(normDash(liq.grand_total_fmt)) + "</td></tr>"
+      );
+    }
     el("liq-body").innerHTML = rows.join("");
     Array.prototype.forEach.call(document.querySelectorAll(".bank-toggle"), function (btn) {
       btn.addEventListener("click", function () {
@@ -235,7 +372,7 @@
 
   function renderHoldings(d) {
     var h = d.holdings;
-    el("hold-total").textContent = "Total " + h.total_fmt;
+    el("hold-total").textContent = "Total " + normDash(h.total_fmt);
     var dl = el("acct-datalist");
     if (dl) {
       dl.innerHTML = (h.accounts || []).map(function (a) {
@@ -245,7 +382,7 @@
     var homeAddr = el("home-addr-input");
     var homeVal = el("home-val-input");
     if (homeAddr) homeAddr.value = h.home.address || "";
-    if (homeVal) homeVal.value = h.home.applied_value || 0;
+    if (homeVal) homeVal.value = h.home.applied_value ? h.home.applied_value : "";
 
     var rowsHtml = [];
     sortedHoldingRows(h.rows).forEach(function (r) {
@@ -260,10 +397,10 @@
           ? '<button type="button" class="sort-btn asset-toggle" data-asset="' + esc(r.asset) + '">' + arrow + esc(r.asset) + "</button>"
           : esc(r.asset)) + "</td>" +
         "<td>" + esc(sharesTxt) + "</td>" +
-        "<td>" + esc(r.price_fmt) + "</td>" +
-        '<td class="' + dpCls + '">' + esc(r.day_pct_fmt) + "</td>" +
-        "<td>" + esc(r.avg_cost_fmt) + "</td>" +
-        "<td><strong>" + esc(r.value_fmt) + "</strong></td>" +
+        "<td>" + esc(normDash(r.price_fmt)) + "</td>" +
+        '<td class="' + dpCls + '">' + esc(normDash(r.day_pct_fmt)) + "</td>" +
+        "<td>" + esc(normDash(r.avg_cost_fmt)) + "</td>" +
+        "<td><strong>" + esc(normDash(r.value_fmt)) + "</strong></td>" +
         "<td>" + (hasLots
           ? '<button type="button" class="btn secondary sm asset-toggle" data-asset="' + esc(r.asset) + '">' + (expanded ? "Hide" : "Expand") + "</button>"
           : "—") + "</td>" +
@@ -273,14 +410,14 @@
         r.lots.forEach(function (lot) {
           rowsHtml.push(
             '<tr class="sub-row"><td colspan="7">' +
-            '<form class="lot-edit-form" data-idx="' + esc(lot.idx) + '" data-cash="' + (r.is_cash ? "1" : "0") + '">' +
+            '<form class="lot-edit-form" data-idx="' + esc(lot.idx) + '" data-cash="' + (r.is_cash ? "1" : "0") + '" novalidate>' +
             "<strong>" + esc(lot.bank ? lot.bank + " · " : "") + esc(lot.account) + "</strong>" +
             ' <span class="sub">(' + esc(lot.account_type || "") + ")</span>" +
-            ' <label>Qty <input type="number" step="any" name="shares" value="' + esc(lot.shares) + '" required></label>' +
+            ' <label>Qty <input type="number" step="any" name="shares" value="' + esc(lot.shares) + '"></label>' +
             (r.is_cash ? "" :
               ' <label>Cost <input type="number" step="any" name="cost_per_share" value="' + esc(lot.cost == null ? "" : lot.cost) + '" placeholder="?"></label>' +
               ' <label>Acq <input type="text" name="acquired_date" value="' + esc(lot.acquired || "") + '" placeholder="YYYY-MM-DD"></label>') +
-            ' <span class="sub">' + esc(lot.value_fmt) + "</span>" +
+            ' <span class="sub">' + esc(normDash(lot.value_fmt)) + "</span>" +
             ' <button type="submit" class="btn primary sm">Save</button>' +
             ' <button type="button" class="btn danger sm lot-del-btn" data-idx="' + esc(lot.idx) + '">Delete</button>' +
             "</form></td></tr>"
@@ -288,6 +425,9 @@
         });
       }
     });
+    if (!rowsHtml.length) {
+      rowsHtml.push('<tr><td colspan="7" class="sub">No holdings yet — add a row below or upload a template CSV in Backup.</td></tr>');
+    }
     el("hold-body").innerHTML = rowsHtml.join("");
 
     Array.prototype.forEach.call(document.querySelectorAll(".asset-toggle"), function (btn) {
@@ -335,16 +475,25 @@
 
   function renderAllocation(d) {
     var a = d.allocation;
-    el("alloc-total").textContent = "Total " + a.total_fmt;
+    var hasValue = a && a.total > 0;
+    el("alloc-total").textContent = "Total " + normDash(a.total_fmt);
     el("alloc-body").innerHTML = (a.rows || []).map(function (r) {
+      if (!hasValue) {
+        return "<tr><td>" + esc(r.bucket) + "</td>" +
+          "<td>$0</td>" +
+          "<td>—</td>" +
+          "<td>" + esc(normDash(r.target_pct_fmt)) + "</td>" +
+          "<td>—</td>" +
+          "<td>—</td></tr>";
+      }
       var devCls = r.dev_pp == null ? "" : (r.dev_pp < 0 ? "neg" : "pos");
       var rebCls = r.rebal == null ? "" : (r.rebal < 0 ? "neg" : "pos");
       return "<tr><td>" + esc(r.bucket) + "</td>" +
-        "<td>" + esc(r.actual_fmt) + "</td>" +
-        "<td>" + esc(r.actual_pct_fmt) + "</td>" +
-        "<td>" + esc(r.target_pct_fmt) + "</td>" +
-        '<td class="' + devCls + '">' + esc(r.dev_pp_fmt) + "</td>" +
-        '<td class="' + rebCls + '">' + esc(r.rebal_fmt) + "</td></tr>";
+        "<td>" + esc(normDash(r.actual_fmt)) + "</td>" +
+        "<td>" + esc(normDash(r.actual_pct_fmt)) + "</td>" +
+        "<td>" + esc(normDash(r.target_pct_fmt)) + "</td>" +
+        '<td class="' + devCls + '">' + esc(normDash(r.dev_pp_fmt)) + "</td>" +
+        '<td class="' + rebCls + '">' + esc(normDash(r.rebal_fmt)) + "</td></tr>";
     }).join("");
     renderAllocationChart(a);
   }
@@ -356,6 +505,10 @@
   function renderAllocationChart(alloc) {
     var box = el("alloc-chart-box");
     if (!box || !alloc || !alloc.rows || !alloc.rows.length) return;
+    if (!alloc.total || alloc.total <= 0) {
+      box.innerHTML = '<p class="sub">Add holdings or a home value to compare Actual vs STANDARD (15 / 15 / 35 / 15 / 20%).</p>';
+      return;
+    }
     var W = 680, H = 210, padL = 44, padR = 16, padT = 18, padB = 46;
     var plotW = W - padL - padR, plotH = H - padT - padB;
     var maxPct = 0.5;
@@ -367,7 +520,13 @@
     var cGrid = cssVar("--chart-grid") || "#444";
     var cLbl = cssVar("--chart-label") || "#ccc";
 
-    var parts = ['<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Allocation vs STANDARD chart">'];
+    var legendHtml =
+      '<div class="chart-legend">' +
+      '<span style="color:' + cAct + '">■ Actual</span>' +
+      '<span style="color:' + cStd + '">■ Standard</span>' +
+      "</div>";
+
+    var parts = ['<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Actual vs Standard allocation chart">'];
     [0, 0.25, 0.5].forEach(function (tick) {
       if (tick > maxPct) return;
       var y = padT + plotH * (1 - tick / maxPct);
@@ -386,19 +545,20 @@
       parts.push('<text x="' + cx.toFixed(1) + '" y="' + (H - 16) + '" text-anchor="middle" font-size="11" fill="' + cLbl + '">' + esc(shortName) + "</text>");
     });
     parts.push("</svg>");
-    box.innerHTML = parts.join("");
+    box.innerHTML = legendHtml + parts.join("");
   }
 
   function renderDrift(d) {
     var dr = d.drift;
     var ppCls = dr.drift_pp == null ? "" : (dr.drift_pp < 0 ? "neg" : "pos");
     el("drift-summary").innerHTML =
-      "Baseline (" + esc(dr.baseline_date || "missing") + "): <strong>" + esc(dr.baseline_total_fmt) + "</strong>" +
-      " · Actual YTD " + esc(dr.actual_ytd_fmt) +
-      " vs Standard YTD " + esc(dr.standard_ytd_fmt) +
-      ' · Drift <strong class="' + ppCls + '">' + esc(dr.drift_pp_fmt) + "</strong>" +
-      " (" + esc(dr.drift_dollar_fmt) + ")";
+      "Baseline (" + esc(dr.baseline_date || "missing") + "): <strong>" + esc(normDash(dr.baseline_total_fmt)) + "</strong>" +
+      " · Actual YTD " + esc(normDash(dr.actual_ytd_fmt)) +
+      " vs Standard YTD " + esc(normDash(dr.standard_ytd_fmt)) +
+      ' · Drift <strong class="' + ppCls + '">' + esc(normDash(dr.drift_pp_fmt)) + "</strong>" +
+      " (" + esc(normDash(dr.drift_dollar_fmt)) + ")";
 
+    // Show the drift baseline notice once here in Drift (never duplicated on Overview).
     el("drift-notice-box").innerHTML = dr.baseline_notice
       ? '<div class="notice-item" role="alert">' + esc(dr.baseline_notice) + "</div>"
       : "";
@@ -486,7 +646,6 @@
       parts.push('<line x1="' + padL + '" y1="' + y.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + y.toFixed(1) + '" stroke="' + cGrid + '"/>');
       parts.push('<text x="' + (padL - 6) + '" y="' + (y + 4).toFixed(1) + '" text-anchor="end" font-size="11" fill="' + cLbl + '">$' + (v / 1e6).toFixed(2) + "M</text>");
     }
-    // Faint dotted connectors across an unlogged gap (solid interpolation banned)
     if (bp && ch.gap) {
       if (ch.actual_dates && ch.actual_dates.length) {
         parts.push(
@@ -503,27 +662,22 @@
         );
       }
     }
-    // Standard polyline: logged standard_total per close (dashed red, real wiggles),
-    // or straight fallback segment only when no logged standard totals exist
     if (state.showStandard && ch.standard_dates && ch.standard_dates.length >= 2) {
       parts.push('<polyline class="series-standard" fill="none" stroke="' + cStd + '" stroke-width="2.2" stroke-dasharray="7 5" points="' + poly(ch.standard_dates, ch.standard) + '"/>');
     } else if (state.showStandard && ch.standard_dates && ch.standard_dates.length === 1) {
       parts.push('<circle cx="' + sx(ch.standard_dates[0]).toFixed(1) + '" cy="' + sy(ch.standard[0]).toFixed(1) + '" r="4" fill="' + cStd + '"/>');
     }
-    // Actual polyline: logged closes only
     if (ch.actual_dates && ch.actual_dates.length >= 2) {
       parts.push('<polyline class="series-actual" fill="none" stroke="' + cAct + '" stroke-width="2.5" points="' + poly(ch.actual_dates, ch.actual) + '"/>');
     } else if (ch.actual_dates && ch.actual_dates.length === 1) {
       parts.push('<circle cx="' + sx(ch.actual_dates[0]).toFixed(1) + '" cy="' + sy(ch.actual[0]).toFixed(1) + '" r="4.5" fill="' + cAct + '"/>');
     }
-    // Baseline dot: distinct marker at baseline date/total
     if (bp) {
       parts.push(
         '<circle class="baseline-dot" cx="' + sx(bp.date).toFixed(1) + '" cy="' + sy(bp.value).toFixed(1) + '" r="5" fill="' + cAct + '" stroke="' + cLbl + '" stroke-width="1.5">' +
         "<title>Baseline (" + esc(bp.date) + "): $" + Math.round(bp.value).toLocaleString() + "</title></circle>"
       );
     }
-    // Gap caption derived from data
     if (ch.gap && ch.gap.note) {
       var midX = (sx(ch.gap.start_date) + sx(ch.gap.end_date)) / 2;
       parts.push(
@@ -552,29 +706,66 @@
 
   function renderBackup(d) {
     var b = d.backup;
+    var hasFolder = !!(b.backup_folder && b.backup_folder.trim());
+    var hasDesktopPicker = !!(window.portfolioDesktop && typeof window.portfolioDesktop.chooseBackupFolder === "function");
+
+    var statusEl = el("backup-folder-status");
+    if (statusEl) {
+      statusEl.textContent = hasFolder
+        ? ("Backup folder: " + b.backup_folder)
+        : "Choose your backup folder";
+      statusEl.classList.toggle("unset", !hasFolder);
+    }
+
+    var chooseBtn = el("btn-choose-folder");
+    if (chooseBtn) chooseBtn.classList.toggle("hidden", !hasDesktopPicker);
+
+    var presetsWrap = el("backup-presets-wrap");
+    var presetsSel = el("backup-folder-presets");
+    var suggested = b.suggested_folders || [];
+    if (presetsWrap && presetsSel) {
+      if (!hasDesktopPicker && suggested.length > 0) {
+        presetsWrap.classList.remove("hidden");
+        var opts = ['<option value="">— Choose a detected folder —</option>'];
+        suggested.forEach(function (sf) {
+          var selected = sf.path === b.backup_folder ? " selected" : "";
+          opts.push('<option value="' + esc(sf.path) + '"' + selected + ">" + esc(sf.label) + " (" + esc(sf.path) + ")</option>");
+        });
+        presetsSel.innerHTML = opts.join("");
+      } else {
+        presetsWrap.classList.add("hidden");
+      }
+    }
+
     el("backup-folder-input").value = b.backup_folder || "";
     el("backup-last").textContent = "Last backup: " + (b.last_backup_time || "never");
+
     var sel = el("backup-set-select");
-    if (b.sets && b.sets.length) {
+    if (!hasFolder) {
+      sel.innerHTML = '<option value="">Choose your backup folder first</option>';
+    } else if (b.sets && b.sets.length) {
       sel.innerHTML = b.sets.map(function (s) {
         return '<option value="' + esc(s) + '">' + esc(s) + "</option>";
       }).join("");
     } else {
-      sel.innerHTML = '<option value="">(no backup sets in folder)</option>';
+      sel.innerHTML = '<option value="">(no backup sets in chosen folder)</option>';
     }
     el("btn-download-csv").setAttribute("href", "/api/export.csv?token=" + encodeURIComponent(TOKEN));
   }
 
   function renderSetup(d) {
     var s = d.setup;
+    var note = el("setup-first-run-note");
+    if (note) note.classList.toggle("hidden", !!s.setup_configured);
+
     el("setup-family-size").value = s.family_size === "" ? "" : s.family_size;
     el("setup-magi-ceiling").value = s.magi_ceiling_annual === "" ? "" : s.magi_ceiling_annual;
-    el("setup-other-income").value = s.other_annual_income || 0;
-    el("setup-other-gains").value = s.other_realized_gains_current_year || 0;
+    el("setup-other-income").value = s.other_annual_income === "" ? "" : s.other_annual_income;
+    el("setup-other-gains").value = s.other_realized_gains_current_year === "" ? "" : s.other_realized_gains_current_year;
     el("setup-dob").value = s.date_of_birth || "";
-    el("setup-ss-owner").value = s.ss_owner_monthly || 0;
-    el("setup-ss-spouse").value = s.ss_spouse_monthly || 0;
-    el("setup-agi-thresh").value = s.after65_agi_threshold || 63000;
+    el("setup-ss-owner").value = s.ss_owner_monthly === "" ? "" : s.ss_owner_monthly;
+    el("setup-ss-spouse").value = s.ss_spouse_monthly === "" ? "" : s.ss_spouse_monthly;
+    el("setup-agi-thresh").value = s.after65_agi_threshold === "" ? "" : s.after65_agi_threshold;
     el("setup-home-addr").value = s.home_address || "";
     el("setup-home-val").value = s.home_applied_value === "" ? "" : s.home_applied_value;
     el("setup-home-cost").value = s.home_purchase_price === "" ? "" : s.home_purchase_price;
@@ -594,6 +785,37 @@
     renderSetup(dash);
   }
 
+  async function saveBackupFolderPath(folderPath) {
+    setFormMsg("msg-backup-folder", "");
+    var trimmed = String(folderPath || "").trim();
+    if (!trimmed) {
+      setFormMsg("msg-backup-folder", "Choose or enter a backup folder path first.");
+      return;
+    }
+    try {
+      var res = await apiPost("/api/backup/folder", { folder: trimmed });
+      applyDashboard(res.dashboard);
+      showMessage(res.message, false);
+    } catch (err) {
+      setFormMsg("msg-backup-folder", err.message);
+      showMessage(err.message, true);
+    }
+  }
+
+  async function runRefreshQuotes() {
+    var btns = [el("btn-refresh"), el("btn-refresh-collapsed")].filter(Boolean);
+    btns.forEach(function (b) { b.disabled = true; b.textContent = "Refreshing…"; });
+    try {
+      var res = await apiPost("/api/refresh-quotes", {});
+      applyDashboard(res.dashboard);
+      showMessage(res.message, false);
+    } catch (err) {
+      showMessage(err.message, true);
+    } finally {
+      btns.forEach(function (b) { b.disabled = false; b.textContent = "Refresh quotes"; });
+    }
+  }
+
   // ---------------- Wire actions ----------------
   function wireEvents() {
     el("btn-dismiss-msg").addEventListener("click", function () { showMessage("", false); });
@@ -604,20 +826,9 @@
       }
     });
 
-    el("btn-refresh").addEventListener("click", async function () {
-      var btn = el("btn-refresh");
-      btn.disabled = true;
-      btn.textContent = "Refreshing…";
-      try {
-        var res = await apiPost("/api/refresh-quotes", {});
-        applyDashboard(res.dashboard);
-        showMessage(res.message, false);
-      } catch (err) {
-        showMessage(err.message, true);
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "Refresh quotes";
-      }
+    ["btn-refresh", "btn-refresh-collapsed"].forEach(function (id) {
+      var b = el(id);
+      if (b) b.addEventListener("click", runRefreshQuotes);
     });
 
     Array.prototype.forEach.call(document.querySelectorAll(".sort-btn[data-sort]"), function (btn) {
@@ -646,48 +857,78 @@
 
     el("form-add-holding").addEventListener("submit", async function (ev) {
       ev.preventDefault();
+      setFormMsg("msg-add-holding", "");
       var fd = new FormData(ev.target);
+      var payload = Object.fromEntries(fd.entries());
+      if (!String(payload.account || "").trim() || !String(payload.asset || "").trim()) {
+        setFormMsg("msg-add-holding", "Account and asset (ticker or CASH_USD) are required.");
+        return;
+      }
+      if (!String(payload.shares || "").trim()) {
+        setFormMsg("msg-add-holding", "Shares / $ amount is required.");
+        return;
+      }
       try {
-        var res = await apiPost("/api/holding/add", Object.fromEntries(fd.entries()));
+        var res = await apiPost("/api/holding/add", payload);
         applyDashboard(res.dashboard);
         showMessage(res.message, false);
         ev.target.reset();
       } catch (err) {
+        setFormMsg("msg-add-holding", err.message);
         showMessage(err.message, true);
       }
     });
 
     el("form-home").addEventListener("submit", async function (ev) {
       ev.preventDefault();
+      setFormMsg("msg-home", "");
       var fd = new FormData(ev.target);
+      var payload = Object.fromEntries(fd.entries());
+      if (!String(payload.applied_value || "").trim()) {
+        setFormMsg("msg-home", "Enter an applied home value (0 if none).");
+        return;
+      }
       try {
-        var res = await apiPost("/api/home", Object.fromEntries(fd.entries()));
+        var res = await apiPost("/api/home", payload);
         applyDashboard(res.dashboard);
         showMessage(res.message, false);
       } catch (err) {
+        setFormMsg("msg-home", err.message);
         showMessage(err.message, true);
       }
     });
 
     el("form-add-account").addEventListener("submit", async function (ev) {
       ev.preventDefault();
+      setFormMsg("msg-add-account", "");
       var fd = new FormData(ev.target);
+      var payload = Object.fromEntries(fd.entries());
+      if (!String(payload.bank || "").trim() || !String(payload.account || "").trim()) {
+        setFormMsg("msg-add-account", "Bank and account name are required.");
+        return;
+      }
       try {
-        var res = await apiPost("/api/account/add", Object.fromEntries(fd.entries()));
+        var res = await apiPost("/api/account/add", payload);
         applyDashboard(res.dashboard);
         showMessage(res.message, false);
         ev.target.reset();
       } catch (err) {
+        setFormMsg("msg-add-account", err.message);
         showMessage(err.message, true);
       }
     });
 
     el("form-upload-csv").addEventListener("submit", async function (ev) {
       ev.preventDefault();
+      setFormMsg("msg-upload-csv", "");
       var inp = el("csv-file-input");
       var out = el("backup-csv-result");
       var file = inp && inp.files && inp.files[0];
-      if (!file) { showMessage("Choose a CSV file first.", true); return; }
+      if (!file) {
+        setFormMsg("msg-upload-csv", "Choose a template CSV file first.");
+        showMessage("Choose a template CSV file first.", true);
+        return;
+      }
       try {
         var text = await file.text();
         var res = await apiPost("/api/upload-csv", { csv_text: text, filename: file.name });
@@ -696,6 +937,7 @@
         if (out) { out.textContent = res.message; out.classList.remove("hidden"); }
         inp.value = "";
       } catch (err) {
+        setFormMsg("msg-upload-csv", err.message);
         showMessage(err.message, true);
         if (out) { out.textContent = err.message; out.classList.remove("hidden"); }
       }
@@ -703,55 +945,107 @@
 
     el("form-seed-drift").addEventListener("submit", async function (ev) {
       ev.preventDefault();
+      setFormMsg("msg-seed-drift", "");
       var fd = new FormData(ev.target);
+      var payload = Object.fromEntries(fd.entries());
+      if (!String(payload.date || "").trim() || !String(payload.liquid || "").trim() || !String(payload.home || "").trim()) {
+        setFormMsg("msg-seed-drift", "Enter a baseline date (Dec Y−1 or Jan 1–7), Liquid ($), and Home ($).");
+        return;
+      }
       try {
-        var res = await apiPost("/api/drift/seed", Object.fromEntries(fd.entries()));
+        var res = await apiPost("/api/drift/seed", payload);
         applyDashboard(res.dashboard);
         showMessage(res.message, false);
       } catch (err) {
+        setFormMsg("msg-seed-drift", err.message);
         showMessage(err.message, true);
       }
     });
 
+    var chooseBtn = el("btn-choose-folder");
+    if (chooseBtn) {
+      chooseBtn.addEventListener("click", async function () {
+        if (!window.portfolioDesktop || typeof window.portfolioDesktop.chooseBackupFolder !== "function") {
+          return;
+        }
+        try {
+          var picked = await window.portfolioDesktop.chooseBackupFolder();
+          if (picked && !picked.canceled && picked.path) {
+            el("backup-folder-input").value = picked.path;
+            await saveBackupFolderPath(picked.path);
+          }
+        } catch (err) {
+          setFormMsg("msg-backup-folder", err.message || "Could not open folder picker.");
+        }
+      });
+    }
+
+    var presetsSel = el("backup-folder-presets");
+    if (presetsSel) {
+      presetsSel.addEventListener("change", async function () {
+        if (presetsSel.value) {
+          el("backup-folder-input").value = presetsSel.value;
+          await saveBackupFolderPath(presetsSel.value);
+        }
+      });
+    }
+
     el("form-backup-folder").addEventListener("submit", async function (ev) {
       ev.preventDefault();
-      try {
-        var res = await apiPost("/api/backup/folder", { folder: el("backup-folder-input").value });
-        applyDashboard(res.dashboard);
-        showMessage(res.message, false);
-      } catch (err) {
-        showMessage(err.message, true);
-      }
+      await saveBackupFolderPath(el("backup-folder-input").value);
     });
 
     el("form-backup-run").addEventListener("submit", async function (ev) {
       ev.preventDefault();
+      setFormMsg("msg-backup-run", "");
       var fd = new FormData(ev.target);
+      var payload = Object.fromEntries(fd.entries());
+      if (!String(payload.passphrase || "")) {
+        setFormMsg("msg-backup-run", "Enter a passphrase to encrypt the backup.");
+        return;
+      }
+      if (payload.passphrase !== payload.confirm_passphrase) {
+        setFormMsg("msg-backup-run", "Passphrases do not match — retype both.");
+        return;
+      }
       try {
-        var res = await apiPost("/api/backup/run", Object.fromEntries(fd.entries()));
+        var res = await apiPost("/api/backup/run", payload);
         applyDashboard(res.dashboard);
         showMessage(res.message, false);
         ev.target.reset();
       } catch (err) {
+        setFormMsg("msg-backup-run", err.message);
         showMessage(err.message, true);
       }
     });
 
     el("form-backup-restore").addEventListener("submit", async function (ev) {
       ev.preventDefault();
+      setFormMsg("msg-backup-restore", "");
       var fd = new FormData(ev.target);
+      var payload = Object.fromEntries(fd.entries());
+      if (!String(payload.set_name || "").trim()) {
+        setFormMsg("msg-backup-restore", "Choose a backup folder with an existing backup set first.");
+        return;
+      }
+      if (!String(payload.passphrase || "")) {
+        setFormMsg("msg-backup-restore", "Enter the backup passphrase to restore.");
+        return;
+      }
       try {
-        var res = await apiPost("/api/backup/restore", Object.fromEntries(fd.entries()));
+        var res = await apiPost("/api/backup/restore", payload);
         applyDashboard(res.dashboard);
         showMessage(res.message, false);
         ev.target.reset();
       } catch (err) {
+        setFormMsg("msg-backup-restore", err.message);
         showMessage(err.message, true);
       }
     });
 
     el("form-setup").addEventListener("submit", async function (ev) {
       ev.preventDefault();
+      setFormMsg("msg-setup", "");
       var fd = new FormData(ev.target);
       var payload = Object.fromEntries(fd.entries());
       payload.derive_magi_ceiling = !!el("setup-derive-magi").checked;
@@ -761,12 +1055,14 @@
         applyDashboard(res.dashboard);
         showMessage(res.message, false);
       } catch (err) {
+        setFormMsg("msg-setup", err.message);
         showMessage(err.message, true);
       }
     });
   }
 
   async function boot() {
+    initNavCollapse();
     initTheme();
     initScrollspy();
     wireEvents();
