@@ -1,0 +1,23 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Drift chart mock — logged standard (sample data)</title>
+<style>body{font-family:system-ui,sans-serif;background:#1a1a1a;color:#eee;padding:24px}
+section{background:#2b2b2b;border-radius:10px;padding:18px;max-width:900px}
+small{color:#aaa}.legend span{margin-right:18px}</style></head><body>
+<section><h2>Drift vs STANDARD</h2>
+<p>Baseline (2026-01-01): $1,460,000 · Actual YTD +9.5% vs Standard YTD +8.3% · Drift +1.2pp</p>
+<p class="legend"><span style="color:#4da3ff">━ Actual (logged closes)</span>
+<span style="color:#ff5a5a">┄ Standard (logged closes, dashed)</span>
+<span>● Jan-1 baseline</span></p>
+<svg viewBox="0 0 860 320" width="100%">
+<line x1="60" y1="280" x2="830" y2="280" stroke="#555"/>
+<circle cx="70" cy="240" r="6" fill="#4da3ff"/>
+<polyline points="70,240 430,190" fill="none" stroke="#4da3ff" stroke-dasharray="2 6" opacity=".5"/>
+<polyline points="70,240 430,205" fill="none" stroke="#ff5a5a" stroke-dasharray="2 6" opacity=".5"/>
+<text x="180" y="60" fill="#aaa">No closes logged Jan 1 – Oct 13</text>
+<polyline points="430,190 520,165 610,180 700,140 830,110" fill="none" stroke="#4da3ff" stroke-width="2.5"/>
+<polyline points="430,205 520,185 610,195 700,165 830,130" fill="none" stroke="#ff5a5a" stroke-width="2.5" stroke-dasharray="7 5"/>
+<text x="60" y="305" fill="#aaa">2026-01-01</text><text x="740" y="305" fill="#aaa">2026-12-25</text>
+</svg>
+<p><small>Actual = logged closes; Standard = logged standard totals (dashed).
+Baseline dot Jan-1; dotted connectors across unlogged gap only.
+Straight segment only if no logged standard totals exist.</small></p>
+</section></body></html>
