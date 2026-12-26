@@ -158,11 +158,13 @@ class TestDriftBaseline(unittest.TestCase):
             )
             self.assertGreater(d["drift_pp"], 0.0)  # actual beats standard here
 
-            # Chart anchors standard line at baseline date/total
+            # Chart has baseline dot at 2026-01-01, logged standard at 2026-10-13, and gap
             series = pc.drift_chart_series(rows, year=2026)
-            self.assertEqual(series["standard_dates"], ["2026-01-01", "2026-10-13"])
-            self.assertEqual(series["standard"][0], 4526000.0)
-            self.assertEqual(series["standard"][1], 4380000.0)
+            self.assertEqual(series["baseline_point"], {"date": "2026-01-01", "value": 4526000.0})
+            self.assertEqual(series["standard_source"], "logged")
+            self.assertEqual(series["standard_dates"], ["2026-10-13"])
+            self.assertEqual(series["standard"], [4380000.0])
+            self.assertIsNotNone(series["gap"])
 
     def test_dec_prior_year_row_is_used_as_baseline(self):
         """Last row of December Y-1 (e.g. 2025-12-30) is selected as baseline for Y,

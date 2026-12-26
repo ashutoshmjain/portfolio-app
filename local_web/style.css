@@ -329,6 +329,14 @@ input, select {
   overflow: hidden;
 }
 .chart-box svg { width: 100%; height: auto; display: block; }
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 13px;
+  margin: 0 0 8px 0;
+  color: var(--muted);
+}
 
 .lot-edit-form {
   display: flex;

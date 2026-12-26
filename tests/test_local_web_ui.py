@@ -262,7 +262,7 @@ class TestLocalWebUI(unittest.TestCase):
         self.assertTrue(d0["baseline_notice"])
         self.assertEqual(d0["chart"]["standard_dates"], [])
 
-        # Seed Jan-1 baseline via API -> standard line is ONE 2-point segment (Jan-1 -> today)
+        # Seed Jan-1 baseline via API -> baseline dot at 2026-01-01, logged standard closes after gap
         st2, raw2, _ = self._req(
             "POST",
             "/api/drift/seed",
@@ -273,9 +273,10 @@ class TestLocalWebUI(unittest.TestCase):
         d1 = json.loads(raw2.decode("utf-8"))["dashboard"]["drift"]
         self.assertEqual(d1["baseline_date"], "2026-01-01")
         self.assertAlmostEqual(d1["baseline_total"], 1460000.0)
-        self.assertEqual(len(d1["chart"]["standard_dates"]), 2)
-        self.assertEqual(d1["chart"]["standard_dates"][0], "2026-01-01")
-        self.assertAlmostEqual(d1["chart"]["standard"][0], 1460000.0)
+        self.assertEqual(d1["chart"]["baseline_point"], {"date": "2026-01-01", "value": 1460000.0})
+        self.assertEqual(d1["chart"]["standard_source"], "logged")
+        self.assertEqual(d1["chart"]["standard_dates"][0], "2026-10-13")
+        self.assertIsNotNone(d1["chart"]["gap"])
 
     def test_setup_persists_to_profile_and_derives_magi_ceiling(self):
         st, raw, _ = self._req(

@@ -361,9 +361,41 @@
       );
     }
 
+    const isFallback = useChart && chart.standard_source === "segment-fallback";
+    const stdLegend = isFallback
+      ? "┄ Standard (baseline → today fallback, dashed)"
+      : "┄ Standard (logged closes, dashed)";
+    const legendItems = [
+      '<span style="color:var(--series-actual);margin-right:14px">━ Actual (logged closes)</span>',
+    ];
+    if (showStandard && stdDates.length) {
+      legendItems.push(
+        `<span style="color:var(--series-standard);margin-right:14px">${esc(stdLegend)}</span>`
+      );
+    }
+    if (bp) {
+      legendItems.push(
+        `<span style="color:var(--text-muted)">● Jan-1 baseline (${esc(bp.date)})</span>`
+      );
+    }
+    const legendHtml = `<div style="font-size:12px;margin-bottom:6px;display:flex;flex-wrap:wrap;gap:4px">${legendItems.join("")}</div>`;
+
+    if (bp && gap) {
+      if (actDates.length) {
+        parts.push(
+          `<polyline fill="none" stroke="var(--series-actual)" stroke-width="1.6" stroke-dasharray="2,6" opacity="0.5" points="${ptXDate(bp.date).toFixed(1)},${ptY(bp.value).toFixed(1)} ${ptXDate(actDates[0]).toFixed(1)},${ptY(actVals[0]).toFixed(1)}"/>`
+        );
+      }
+      if (showStandard && chart.standard_source === "logged" && stdDates.length) {
+        parts.push(
+          `<polyline fill="none" stroke="var(--series-standard)" stroke-width="1.6" stroke-dasharray="2,6" opacity="0.5" points="${ptXDate(bp.date).toFixed(1)},${ptY(bp.value).toFixed(1)} ${ptXDate(stdDates[0]).toFixed(1)},${ptY(stdVals[0]).toFixed(1)}"/>`
+        );
+      }
+    }
+
     if (showStandard && stdDates.length >= 2) {
       parts.push(
-        `<polyline fill="none" stroke="var(--series-standard)" stroke-width="2" stroke-dasharray="5,4" points="${stdPts}"/>`
+        `<polyline fill="none" stroke="var(--series-standard)" stroke-width="2" stroke-dasharray="7,5" points="${stdPts}"/>`
       );
     }
     if (actDates.length >= 2) {
@@ -418,7 +450,7 @@
     }
 
     parts.push("</svg>");
-    return parts.join("");
+    return legendHtml + parts.join("");
   }
 
   function renderAll(data) {

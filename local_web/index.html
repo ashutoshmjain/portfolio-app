@@ -223,7 +223,7 @@
         <div id="drift-summary" class="drift-summary"></div>
         <div id="drift-notice-box"></div>
         <div class="chart-box" id="drift-chart-box"></div>
-        <p class="hint">Chart: Actual = logged closes; Standard = one segment from the Jan-1 (or Dec Y−1) baseline point to today's standard total. Missing baseline reads unknown ("--") — never anchored to a mid-year first row.</p>
+        <p class="hint" id="drift-chart-caption">Actual = logged closes; Standard = logged standard totals (dashed). Baseline dot at Jan-1; faint dotted connectors across unlogged gap only. Straight segment only if no logged standard totals exist.</p>
 
         <form id="form-seed-drift" class="subcard form-card">
           <h3>Seed / edit Jan-1 drift baseline</h3>
