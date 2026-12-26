@@ -171,8 +171,8 @@ class TestComputeAndValidation(unittest.TestCase):
             self.assertAlmostEqual(sample["liquid"], 1_248_000.0)
             self.assertAlmostEqual(sample["home_value"], 350_000.0)
             self.assertAlmostEqual(sample["tnw"], 1_598_000.0)
-            self.assertAlmostEqual(sample["spending"]["headroom"], 15_000.0)
-            self.assertAlmostEqual(sample["spending"]["before65"], 84_750.0)
+            self.assertAlmostEqual(sample["spending"]["headroom"], 19_864.0)
+            self.assertAlmostEqual(sample["spending"]["before65"], 45_200.0)
 
             # Edit first VTI lot (+100 shares @ $280 = +$28,000) and home (+$50,000).
             edited_lots = copy.deepcopy(sample["lots"])
@@ -357,23 +357,24 @@ class TestPagesPortAndFence(unittest.TestCase):
             self.assertIn("JOHN DOE", body)
             self.assertIn("$1,598,000", body)
             self.assertIn("$1,248,000", body)
-            self.assertIn("$84,750", body)
-            self.assertIn("$15,000", body)
+            self.assertIn("$45,200", body)
+            self.assertIn("$19,864", body)
             self.assertIn("toggle-standard", body)
             self.assertIn("btn-refresh", body)
             self.assertIn("btn-home-est", body)
             self.assertIn("btn-reset", body)
             self.assertIn("/static/app.js", body)
             self.assertNotIn('type="file"', body.lower())
-            # Verify spec section order on page.
+            # Verify Part C demo parity section order on page.
             order = [
                 "sec-overview",
-                "sec-allocation",
-                "sec-drift",
                 "sec-spending",
                 "sec-gains",
                 "sec-liquidity",
                 "sec-holdings",
+                "sec-allocation",
+                "sec-drift",
+                "sec-backup",
                 "sec-how",
             ]
             positions = [body.index(f'id="{sid}"') for sid in order]

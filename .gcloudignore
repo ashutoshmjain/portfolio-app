@@ -25,6 +25,7 @@ plugins/
 portfolio_app.py
 local_app.py
 local_web/
+electron/
 requirements.txt
 README.md
 LICENSE

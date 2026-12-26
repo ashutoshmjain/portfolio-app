@@ -12,10 +12,12 @@ from __future__ import annotations
 
 from collections import deque
 import copy
+import csv
 import datetime
 import html
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
 import math
 import os
@@ -952,12 +954,13 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
     payload_json = _safe_json_for_script(initial)
 
     extra_nav = """
-        <a class="nav-sub" href="#sec-allocation">Allocation</a>
-        <a class="nav-sub" href="#sec-drift">Drift</a>
         <a class="nav-sub" href="#sec-spending">Spending</a>
-        <a class="nav-sub" href="#sec-gains">Gains &amp; MAGI</a>
         <a class="nav-sub" href="#sec-liquidity">Liquidity</a>
         <a class="nav-sub" href="#sec-holdings">Holdings</a>
+        <a class="nav-sub" href="#sec-allocation">Allocation</a>
+        <a class="nav-sub" href="#sec-drift">Drift</a>
+        <a class="nav-sub" href="#sec-backup">Backup</a>
+        <a class="nav-sub" href="#sec-how">How This Works</a>
     """
 
     acct_options = "".join(
@@ -968,11 +971,11 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
     )
     ticker_hints = ", ".join(sorted(bundle["allowed_tickers"]) + ["CASH_USD"])
 
-    # Section order matches Space & v2 spec Item 1:
-    # Overview -> Allocation vs STANDARD -> Drift -> Spending capacity ->
-    # Gains headroom + MAGI -> Liquidity -> Holdings -> How this works / Install.
+    # Exact app panel order (prompts/local-app-completion-spec.md Part C):
+    # Overview -> Spending (Gains & MAGI folded) -> Liquidity -> Holdings ->
+    # Allocation -> Drift -> Backup -> How This Works.
     body = f"""
-      <div class="page-header" id="sec-overview">
+      <div class="page-header" id="sec-overview" data-panel="overview">
         <div class="page-header-left">
           <h1>Overview</h1>
           <span class="header-net-worth" id="hdr-tnw">Total net worth: {_esc(initial['tnw_fmt'])}</span>
@@ -984,7 +987,7 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
         </div>
       </div>
       <p class="header-sub" id="hdr-sub">
-        Sample profile: {_esc(SAMPLE_LABEL)} &middot;
+        Sample persona: {_esc(SAMPLE_LABEL)} (age ~50, family of 2, 15 yrs to 65) &middot;
         Liquid {_esc(initial['liquid_fmt'])} &middot;
         Home {_esc(initial['home_value_fmt'])} &middot;
         Snapshot {_esc(SNAPSHOT_DATE.isoformat())} &middot;
@@ -1010,58 +1013,10 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
         </div>
       </section>
 
-      <section class="panel" id="sec-allocation" aria-label="Allocation vs standard">
-        <h2>Allocation vs STANDARD (15 / 15 / 35 / 15 / 20)</h2>
-        {_guide_note_html("The STANDARD is a specific way to look at a portfolio, not a prediction. Five buckets, each with a job: BTC &amp; related (15%) the growth sleeve, sized to matter without breaking the plan; gold &amp; silver (15%) the hedge; equities (35%) the engine; cash &amp; cash-like (15%) the spending buffer, years of expenses never sold into a down market; real estate (20%) the home, counted in net worth, kept separate from spendable money. Deviation is percentage points; rebalance dollars bring a bucket back to target. Display only &mdash; never places orders.", "allocation")}
-        <div class="chart-legend">
-          <span class="legend-item"><span class="swatch" style="background:var(--target-bar);"></span> Target %</span>
-          <span class="legend-item"><span class="swatch" style="background:var(--actual-bar);"></span> Actual %</span>
-        </div>
-        <div class="chart-wrap" id="alloc-chart"></div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Bucket</th>
-                <th class="num">Actual $</th>
-                <th class="num">Actual %</th>
-                <th class="num">Target %</th>
-                <th class="num">Target $</th>
-                <th class="num">Deviation</th>
-                <th class="num">Rebalance $</th>
-              </tr>
-            </thead>
-            <tbody id="alloc-tbody"></tbody>
-            <tfoot id="alloc-tfoot"></tfoot>
-          </table>
-        </div>
-      </section>
-
-      <section class="panel" id="sec-drift" aria-label="Drift line graph">
-        <div class="panel-head-row">
-          <h2>Drift vs STANDARD ({SNAPSHOT_YEAR} YTD)</h2>
-          <label class="toggle-label">
-            <input type="checkbox" id="toggle-standard" checked>
-            <span>Show standard</span>
-          </label>
-        </div>
-        {_guide_note_html("Did you beat your own standard, or just ride the market? The standard line is the same starting money grown at the target mix&rsquo;s returns. Actual above standard means your holdings beat the plan; below means the plan was the better portfolio. The toggle hides the standard.", "drift")}
-        <p class="panel-note" id="drift-note">
-          Baseline from the first row of the bundled {SNAPSHOT_YEAR} drift log.
-          Today&rsquo;s point updates live from your edits.
-        </p>
-        <div class="chart-legend">
-          <span class="legend-item"><span class="swatch-line" style="background:var(--series-actual);"></span> Actual total $</span>
-          <span class="legend-item"><span class="swatch-line" style="background:var(--series-standard);"></span> Standard total $ (dashed)</span>
-        </div>
-        <div class="chart-wrap" id="drift-chart"></div>
-        <dl class="kv kv-inline" id="drift-kv"></dl>
-      </section>
-
-      <div class="two-col">
+      <div class="two-col" data-panel="spending">
         <section class="panel" id="sec-spending" aria-label="Spending capacity">
           <h2>Spending Capacity</h2>
-          {_guide_note_html("Spending is computed, not entered. Before 65, reachable money (non-IRA) divided by whole years to 65; after 65, IRAs spread over 65 to 85 plus Social Security. Change a holding and allowed spending moves &mdash; the budget answers to the portfolio.", "spending")}
+          {_guide_note_html("Spending is computed, not entered. Before 65, reachable money (non-IRA) divided by whole years to 65 (15 years for this age-50 sample persona); after 65, IRAs spread over 65 to 85 plus Social Security. Change a holding and allowed spending moves &mdash; the budget answers to the portfolio.", "spending")}
           <div class="summary-lines" id="spending-body">
             <p>Allowed spending: {_esc(initial['spending']['before65_fmt'])}/yr before 65.</p>
           </div>
@@ -1069,13 +1024,13 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
 
         <section class="panel" id="sec-gains" aria-label="Gains headroom and MAGI status">
           <h2>Gains Headroom &amp; MAGI Status</h2>
-          {_guide_note_html("Realized capital gains are the lever you control. The annual gains cap is derived &mdash; ceiling minus other income &mdash; never hardcoded. Headroom is how much more gain fits this year before crossing the ceiling. Demo ceiling is a sample value; in your Space it is your household&rsquo;s.", "gains")}
+          {_guide_note_html("Realized capital gains are the lever you control. The annual gains cap is derived &mdash; 138% FPL MAGI ceiling for a family of 2 ($29,864) minus other income &mdash; never hardcoded. Headroom is how much more gain fits this year before crossing the ceiling.", "gains")}
           <dl class="kv" id="gains-kv"></dl>
           <p class="footer-note" id="magi-line"></p>
         </section>
       </div>
 
-      <section class="panel" id="sec-liquidity" aria-label="Liquidity by bank and account">
+      <section class="panel" id="sec-liquidity" data-panel="liquidity" aria-label="Liquidity by bank and account">
         <h2>Liquidity by Bank &amp; Account</h2>
         {_guide_note_html("Net worth is not access. Cash, taxable, and HSA money is available now; Traditional and Roth IRA money unlocks at 59&frac12;. Grouped by when you can touch it, so rich-on-paper cannot disguise a thin bridge to 59&frac12;.", "liquidity")}
         <div class="table-wrap">
@@ -1097,7 +1052,7 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
         <p class="footer-note" id="liq-foot"></p>
       </section>
 
-      <section class="panel" id="sec-holdings" aria-label="Editable holdings">
+      <section class="panel" id="sec-holdings" data-panel="holdings" aria-label="Editable holdings">
         <div class="panel-head-row">
           <h2>Holdings &amp; Home Value (Editable)</h2>
           <span class="muted small-text">Changes stay in this browser session only.</span>
@@ -1159,9 +1114,67 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
         </div>
       </section>
 
-      <section class="panel" id="sec-how" aria-label="How this works">
+      <section class="panel" id="sec-allocation" data-panel="allocation" aria-label="Allocation vs standard">
+        <h2>Allocation vs STANDARD (15 / 15 / 35 / 15 / 20)</h2>
+        {_guide_note_html("The STANDARD is a specific way to look at a portfolio, not a prediction. Five buckets, each with a job: BTC &amp; related (15%) the growth sleeve, sized to matter without breaking the plan; gold &amp; silver (15%) the hedge; equities (35%) the engine; cash &amp; cash-like (15%) the spending buffer, years of expenses never sold into a down market; real estate (20%) the home, counted in net worth, kept separate from spendable money. Deviation is percentage points; rebalance dollars bring a bucket back to target. Display only &mdash; never places orders.", "allocation")}
+        <div class="chart-legend">
+          <span class="legend-item"><span class="swatch" style="background:var(--target-bar);"></span> Target %</span>
+          <span class="legend-item"><span class="swatch" style="background:var(--actual-bar);"></span> Actual %</span>
+        </div>
+        <div class="chart-wrap" id="alloc-chart"></div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Bucket</th>
+                <th class="num">Actual $</th>
+                <th class="num">Actual %</th>
+                <th class="num">Target %</th>
+                <th class="num">Target $</th>
+                <th class="num">Deviation</th>
+                <th class="num">Rebalance $</th>
+              </tr>
+            </thead>
+            <tbody id="alloc-tbody"></tbody>
+            <tfoot id="alloc-tfoot"></tfoot>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" id="sec-drift" data-panel="drift" aria-label="Drift line graph">
+        <div class="panel-head-row">
+          <h2>Drift vs STANDARD ({SNAPSHOT_YEAR} YTD)</h2>
+          <label class="toggle-label">
+            <input type="checkbox" id="toggle-standard" checked>
+            <span>Show standard</span>
+          </label>
+        </div>
+        {_guide_note_html("Did you beat your own standard, or just ride the market? The standard line is the same starting money grown at the target mix&rsquo;s returns. Actual above standard means your holdings beat the plan; below means the plan was the better portfolio. The toggle hides the standard.", "drift")}
+        <p class="panel-note" id="drift-note">
+          Baseline from the first row of the bundled {SNAPSHOT_YEAR} drift log.
+          Today&rsquo;s point updates live from your edits.
+        </p>
+        <div class="chart-wrap" id="drift-chart"></div>
+        <dl class="kv kv-inline" id="drift-kv"></dl>
+      </section>
+
+      <section class="panel" id="sec-backup" data-panel="backup" aria-label="Backup and CSV export">
+        <h2>Backup &amp; CSV</h2>
+        <p class="panel-note">
+          In the local desktop app, encrypted backup (AES-256-GCM + passphrase) saves all five data files to your cloud-synced folder and template CSV upload upserts your holdings.
+        </p>
+        <div class="action-bar" style="margin-bottom:10px">
+          <a class="btn btn-primary" href="/api/export.csv" id="btn-download-sample-csv">Download sample CSV (plaintext)</a>
+          <button type="button" class="btn" disabled title="Available in the local app only">Run encrypted backup (local app only)</button>
+        </div>
+        <p class="footer-note">
+          <strong>Demo limitation:</strong> Encrypted backup/restore and CSV upload are disabled on this stateless public demo (nothing is stored on the server). Plaintext CSV download is <strong>not encrypted</strong> &mdash; it exports the synthetic sample dataset in exact template format so you can inspect the schema.
+        </p>
+      </section>
+
+      <section class="panel" id="sec-how" data-panel="how" aria-label="How this works">
         <h2>How This Works</h2>
-        {_guide_note_html("The repo is the method. Muse reads the computation core and this layout, then writes your private Space around your holdings &mdash; intelligence once, at build time; deterministic code renders it every day after. Your real numbers belong in that private Space, never in the repo and never on a public page like this one.", "how")}
+        {_guide_note_html("The repo is the method. Family size (sample: 2 &rarr; 138% FPL MAGI ceiling $29,864) and home address/value are one-time setup questions &mdash; there is no separate Settings panel. Muse reads the computation core and this layout, then writes your private Space around your holdings &mdash; intelligence once, at build time; deterministic code renders it every day after.", "how")}
         <a class="cta-link" href="/install#paste-prompt">Copy the Meta Muse paste prompt</a>
       </section>
 
@@ -1347,6 +1360,36 @@ def make_handler(app: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
 
         def _serve_get(self, send_body: bool) -> None:
             path = urlsplit(self.path).path
+            if path == "/api/export.csv":
+                buf = io.StringIO()
+                w = csv.DictWriter(buf, fieldnames=pc.LOT_FIELDS)
+                w.writeheader()
+                for raw in bundle["lots"]:
+                    lot = pc.normalize_cash_lot(raw) if pc.is_cash_row(raw) else raw
+                    w.writerow({
+                        "bank": lot.get("bank", ""),
+                        "account": lot.get("account", ""),
+                        "account_type": lot.get("account_type", ""),
+                        "asset": lot.get("asset", ""),
+                        "shares": "" if lot.get("shares") is None else lot["shares"],
+                        "cost_per_share": "" if lot.get("cost") is None else lot["cost"],
+                        "acquired_date": lot.get("acquired", ""),
+                        "sold_date": lot.get("sold_date", ""),
+                        "sale_price_per_share": (
+                            "" if lot.get("sale_price") is None else lot["sale_price"]
+                        ),
+                    })
+                fname = f"portfolio-sample-{SNAPSHOT_DATE.strftime('%Y%m%d')}.csv"
+                self._send(
+                    HTTPStatus.OK,
+                    "text/csv; charset=utf-8",
+                    buf.getvalue().encode("utf-8"),
+                    send_body=send_body,
+                    extra_headers={
+                        "Content-Disposition": f'attachment; filename="{fname}"'
+                    },
+                )
+                return
             if path == "/api/sample":
                 payload = compute_view_payload(
                     bundle["lots"],

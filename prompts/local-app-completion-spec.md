@@ -69,3 +69,29 @@
 ## Out of scope
 - Code signing, auto-update, macOS/Linux installers (Windows first).
 - Plaid, multi-user, cloud sync of real data (deal breaker stands).
+
+---
+
+## Build summary (2026-12-25)
+
+### Implemented
+1. **Part A — CSV download + upload in local Backup panel (`local_web/index.html`, `local_web/app.js`, `local_app.py`):**
+   - Verified `GET /api/export.csv` exports exact `LOT_FIELDS` template format (`bank,account,account_type,asset,shares,cost_per_share,acquired_date,sold_date,sale_price_per_share`), one row per lot, singular normalized `CASH_USD` per account, filename `portfolio-backup-YYYYMMDD.csv`.
+   - Placed **Upload template CSV** (`#form-upload-csv`) in the **Backup** panel beside **Download backup CSV (plaintext)**, preserving the plaintext warning on download, adding the explicit *"Uploads never delete existing rows"* note, and surfacing persistent copyable upload counts (`inserted`/`updated`/`collapsed`) both in the top banner and inline in `#backup-csv-result`.
+   - Tested round-trip invariants via API: `download -> upload` into same dataset = `0 inserted`, totals unchanged; `download -> delete-all -> upload` = identical totals.
+2. **Part B — Electron installable shell (`electron/`, `.gitignore`, `.gcloudignore`, `README.md`):**
+   - Created `electron/main.js`, `electron/preload.js`, `electron/data_migration.js`, `electron/package.json` (Windows NSIS target bundling `local_app.py`, `portfolio_calc.py`, and `local_web/` into `resources/app_backend/`), and 256×256 PNG app icon (`electron/assets/icon.png`).
+   - Hardened `BrowserWindow`: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `autoHideMenuBar: true`, `will-navigate` locked to `127.0.0.1:<port>`, `setWindowOpenHandler` denied, and `page-title-updated` pinned to `"Retirement Portfolio"` (launch token never exposed in window title or URL bar).
+   - Non-destructive first-run data migration (`migrateFirstRunData`): copies existing data files into Electron's `userData` dir (`%APPDATA%\Retirement Portfolio`) without moving/deleting source files or overwriting existing files in `userData`.
+   - Updated `README.md` with Electron as the recommended Windows door (`npm install && npm run dist:win` / `npm start`), data location, honest unsigned-installer SmartScreen warning, and browser-tab (`python local_app.py`) + legacy Tkinter (`python portfolio_app.py`) fallback modes.
+   - Excluded `electron/` in `.gcloudignore` and `electron/node_modules/` + `electron/dist/` in `.gitignore`.
+3. **Part C — Demo parity (`main.py`, `web_demo/sample_data/profile.json`, `tests/test_web_demo.py`):**
+   - Updated `web_demo/sample_data/profile.json` to an age-50 retirement persona (`date_of_birth: "1976-06-15"`, `family_size: 2`, derived 138% FPL `magi_ceiling_annual: 29864`, gains headroom `$19,864`, before-65 spending `$45,200/yr` over 15 yrs; sample data only, zero owner figures).
+   - Reordered demo nav and sections to exact local-app parity: **Overview → Spending (Gains & MAGI folded) → Liquidity → Holdings → Allocation → Drift → Backup → How This Works**.
+   - Added **Backup & CSV** panel on demo with working `GET /api/export.csv` (template format sample CSV download + plaintext warning) and honest disabled/stateless notice for encrypted backup and upload; `/install` paste prompt unchanged in meaning.
+
+### Verification
+- `python3 -m py_compile portfolio_calc.py portfolio_app.py main.py local_app.py` + `node --check web_demo/static/app.js local_web/app.js electron/main.js electron/preload.js electron/data_migration.js` — passed.
+- `env -u DISPLAY python3 -m unittest tests/test_local_app_completion.py tests/test_drift_chart_gap.py tests/test_local_web_ui.py tests/test_drift_baseline.py tests/test_cash_balance.py tests/test_web_demo.py tests/test_rebalance_account.py tests/test_refresh_progress.py -q` — **64/64 passed**.
+- Note on Electron NSIS binary build: this Linux VM does not have Windows NSIS/Wine installed; `electron/package.json` NSIS config, `electron/main.js` security flags, `electron/assets/icon.png`, and `electron/data_migration.js` non-destructive first-run copy are all headless-verified; Windows installer build (`cd electron && npm install && npm run dist:win`) runs on Windows as the owner's manual check.
+- Demo deploy to `https://retirement-portfolio.cloud.run/` and live verification follow immediately in this pass.

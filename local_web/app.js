@@ -685,6 +685,7 @@
     el("form-upload-csv").addEventListener("submit", async function (ev) {
       ev.preventDefault();
       var inp = el("csv-file-input");
+      var out = el("backup-csv-result");
       var file = inp && inp.files && inp.files[0];
       if (!file) { showMessage("Choose a CSV file first.", true); return; }
       try {
@@ -692,9 +693,11 @@
         var res = await apiPost("/api/upload-csv", { csv_text: text, filename: file.name });
         applyDashboard(res.dashboard);
         showMessage(res.message, false);
+        if (out) { out.textContent = res.message; out.classList.remove("hidden"); }
         inp.value = "";
       } catch (err) {
         showMessage(err.message, true);
+        if (out) { out.textContent = err.message; out.classList.remove("hidden"); }
       }
     });
 

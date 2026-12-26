@@ -35,18 +35,31 @@ Your real portfolio belongs in your own private Space, never in
 this repo and never on a public page. This repo is code only: no
 holdings, no account data, no API keys.
 
-## Or run it locally on Windows (local web UI)
+## Or run it locally on Windows (installable desktop app)
 
-Same computation core (`portfolio_calc.py`), same Space flow, same local files on your PC — no Muse needed:
+Same computation core (`portfolio_calc.py`), same Space flow, same local files on your PC — no Muse needed.
+
+**Recommended — installable Electron desktop app** (no browser chrome, no visible token URL; launches the `127.0.0.1` token-gated engine internally):
 
 ```
 git clone https://github.com/ashutoshmjain/portfolio-app
 cd portfolio-app
 pip install -r requirements.txt
-python local_app.py
+cd electron
+npm install
+npm run dist:win   # builds Windows NSIS installer in electron/dist/
+# or launch directly without building the installer:
+npm start
 ```
 
-`local_app.py` binds **`127.0.0.1` only** and opens a browser tab with a per-launch token (`http://127.0.0.1:<port>/?token=...`). Your data lives beside the app in `portfolio.csv`, `profile.json`, `drift_log.csv`, `prices_cache.json`, and `accounts.json` (all gitignored, never committed). Setup values (family size / MAGI ceiling, income, DOB, SS, home address & value) live in the **How This Works** section — there is no separate Settings panel. Encrypted backup to a folder you choose; restore needs your passphrase. *(Legacy Tkinter GUI `python portfolio_app.py` remains runnable during transition but is deprecated.)*
+- **Where your data lives:** Electron stores `portfolio.csv`, `profile.json`, `drift_log.csv`, `prices_cache.json`, and `accounts.json` in your Windows user data folder (`%APPDATA%\Retirement Portfolio`). On first run, any existing data files next to the app are **copied** non-destructively (never moved or deleted).
+- **Unsigned installer warning:** The local NSIS build is unsigned, so Windows SmartScreen may show *"Windows protected your PC"* — choose **More info → Run anyway** if you built it yourself from this repo.
+- **Backup & CSV:** Encrypted backup (AES-256-GCM + passphrase) to a cloud-synced folder you choose, plus plaintext template CSV download and upload (upserts by lot key, overwrites `CASH_USD` per account, never deletes) in the **Backup** panel.
+- **Setup values:** Family size / MAGI ceiling, income, DOB, SS, and home address & value live in **How This Works** — there is no separate Settings panel.
+
+**Alternative local modes (still runnable):**
+- Browser tab (`127.0.0.1` + per-launch token): `python local_app.py`
+- Legacy Tkinter GUI (deprecated during transition): `python portfolio_app.py`
 
 ## How it works on Muse — the repo is the method
 

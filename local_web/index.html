@@ -177,15 +177,6 @@
             </div>
             <button type="submit" class="btn secondary">Add account</button>
           </form>
-
-          <form id="form-upload-csv" class="subcard form-card">
-            <h3>Upload template CSV</h3>
-            <p class="hint">Upserts equities by lot key and overwrites each account's CASH_USD balance (never inserts a duplicate cash row).</p>
-            <div class="form-row">
-              <label>Template CSV file <input type="file" id="csv-file-input" accept=".csv,text/csv"></label>
-            </div>
-            <button type="submit" class="btn secondary">Upload &amp; merge CSV</button>
-          </form>
         </div>
       </section>
 
@@ -269,11 +260,24 @@
           </form>
         </div>
 
-        <div class="warn-box" role="note">
-          <strong>Plaintext CSV download is not encrypted and not passphrase-protected</strong> — anyone with the file can read your holdings. Encrypted backup above is the safe default.
-          <div class="warn-actions">
-            <a id="btn-download-csv" class="btn secondary" href="#">Download backup CSV (plaintext)</a>
+        <div class="action-grid">
+          <div class="warn-box" role="note" style="margin-top:0">
+            <h3>Download template / backup CSV (plaintext)</h3>
+            <p><strong>Plaintext CSV download is not encrypted and not passphrase-protected</strong> — anyone with the file can read your holdings. Encrypted backup above is the safe default. Template format (<code>bank,account,account_type,asset,shares,cost_per_share,acquired_date,sold_date,sale_price_per_share</code>), one row per lot, one <code>CASH_USD</code> balance per account.</p>
+            <div class="warn-actions">
+              <a id="btn-download-csv" class="btn secondary" href="#">Download backup CSV (plaintext)</a>
+            </div>
           </div>
+
+          <form id="form-upload-csv" class="subcard form-card">
+            <h3>Upload template CSV</h3>
+            <p class="hint">Upserts equities by lot key and overwrites each account's <code>CASH_USD</code> balance (collapsing any legacy duplicate cash rows). <strong>Uploads never delete existing rows.</strong></p>
+            <div class="form-row">
+              <label>Template CSV file <input type="file" id="csv-file-input" accept=".csv,text/csv"></label>
+            </div>
+            <button type="submit" class="btn secondary">Upload &amp; merge CSV</button>
+            <pre id="backup-csv-result" class="banner-text hidden" style="margin-top:6px"></pre>
+          </form>
         </div>
       </section>
 

@@ -1,0 +1,60 @@
+{
+  "name": "retirement-portfolio",
+  "version": "1.0.0",
+  "description": "Retirement Portfolio — local desktop shell (Electron over 127.0.0.1 token-gated local_app.py)",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.retirementportfolio.local",
+    "productName": "Retirement Portfolio",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "data_migration.js",
+      "assets/icon.png",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../local_app.py",
+        "to": "app_backend/local_app.py"
+      },
+      {
+        "from": "../portfolio_calc.py",
+        "to": "app_backend/portfolio_calc.py"
+      },
+      {
+        "from": "../local_web",
+        "to": "app_backend/local_web"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  }
+}

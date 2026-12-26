@@ -9,3 +9,5 @@ __pycache__/
 *.pyc
 .venv/
 *-template.csv
+electron/node_modules/
+electron/dist/
