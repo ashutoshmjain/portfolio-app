@@ -646,3 +646,17 @@ input[type="file"] {
   white-space: normal;
 }
 
+/* Sticky copyable status banner — stays visible wherever user scrolls/navigates */
+#message-banner.banner {
+  position: sticky;
+  top: 10px;
+  z-index: 50;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+.erase-note {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+
+

@@ -1058,8 +1058,9 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
       <section class="panel" id="sec-expenses" data-panel="expenses" aria-label="Expense projection">
         <h2>Expense Projection</h2>
         <p class="panel-note" id="demo-exp-summary">
-          Four buckets (Living, Education for 2 sample children from age 18, Medical until 65/Medicare, Property tax) + informative-guess federal/CA tax gross-up, inflated 6%/yr to age 80. Age-65 row highlighted.
+          Five buckets (Living, Education for 2 sample children from age 18, Medical until 65/Medicare, Property tax — all inflated 6%/yr — plus optional fixed-nominal Mortgage P&amp;I, never inflated) + informative-guess federal/CA tax gross-up to age 80. Age-65 row highlighted.
         </p>
+        <p class="footer-note" id="demo-mort-summary"></p>
         <div class="chart-wrap" id="demo-exp-chart"></div>
         <div class="table-wrap" style="max-height:340px;overflow-y:auto">
           <table>
@@ -1071,6 +1072,7 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
                 <th class="num">Education</th>
                 <th class="num">Medical</th>
                 <th class="num">Property tax</th>
+                <th class="num">Mortgage</th>
                 <th class="num">Other income</th>
                 <th class="num">Tax (guess)</th>
                 <th class="num">Net total</th>
@@ -1084,8 +1086,9 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
       <section class="panel" id="sec-capacity" data-panel="capacity" aria-label="Capacity and Monte Carlo">
         <h2>Capacity &amp; Monte Carlo</h2>
         <p class="panel-note">
-          Five buckets grow (BTC 8% &middot; Gold 2% &middot; Equities 6% &middot; Cash 0% &middot; Home 2%, home never drawn), yearly rebalance to STANDARD, taxable first, IRA untouched until taxable exhausted or RMD at 75.
+          Five buckets grow (BTC 8% &middot; Gold 2% &middot; Equities 6% &middot; Cash 0% idle + STRC 10% ROC &middot; Home 2%, home never drawn; remaining mortgage balance netted from net worth), yearly rebalance to STANDARD, taxable first, IRA untouched until taxable exhausted or RMD at 75.
         </p>
+        <p class="footer-note" id="demo-strc-note"></p>
         <div class="demo-banner" id="demo-cap-verdict" role="status"></div>
         <div class="chart-wrap" id="demo-cap-chart"></div>
         <div class="table-wrap" style="max-height:340px;overflow-y:auto;margin-bottom:16px">
@@ -1113,7 +1116,7 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
         <div class="cards" id="demo-mc-cards" style="margin-bottom:10px"></div>
         <div class="chart-wrap" id="demo-mc-chart"></div>
         <p class="footer-note">
-          Assumptions: independent normal annual draws per bucket (vols BTC 50% / Gold 15% / Equities 16% / Cash 0% / Home 5%, inflation SD 2%), yearly rebalance to STANDARD, same expense/tax/taxable-first/RMD-at-75 model.
+          Assumptions: independent normal annual draws per bucket (vols BTC 50% / Gold 15% / Equities 16% / Cash 0% / Home 5%, inflation SD 2%), yearly rebalance to STANDARD, same expense/mortgage/tax/taxable-first/RMD-at-75 model.
         </p>
       </section>
 
@@ -1275,8 +1278,41 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
 
       <section class="panel" id="sec-how" data-panel="how" aria-label="How this works">
         <h2>How This Works</h2>
-        {_guide_note_html("The repo is the method. Family size (sample: 2 &rarr; 138% FPL MAGI ceiling $29,864) and home address/value are one-time setup questions &mdash; there is no separate Settings panel. Muse reads the computation core and this layout, then writes your private Space around your holdings &mdash; intelligence once, at build time; deterministic code renders it every day after.", "how")}
-        <a class="cta-link" href="/install#paste-prompt">Copy the Meta Muse paste prompt</a>
+
+        <h3>Install</h3>
+        <p class="panel-note">
+          Download the latest Windows installer from
+          <a href="{_esc(REPO_URL)}/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a>
+          (no Python install needed; everything stays on your computer), or paste the prompt on
+          <a href="/install#paste-prompt">/install</a> into Meta Muse to build your own private Space.
+          Sample templates live at
+          <a href="{_esc(REPO_URL)}/tree/main/sample-data" target="_blank" rel="noopener noreferrer">github.com/ashutoshmjain/portfolio-app/tree/main/sample-data</a>.
+        </p>
+
+        <h3>Guide</h3>
+        <p class="panel-note" data-guide="how">
+          The repo is the method. <strong>FI Math (FIMA)</strong> is a read-only record-keeping and planning tool &mdash; it never executes trades and never uploads your real portfolio.
+          Start by reviewing <strong>Overview</strong> (total net worth split liquid vs home, since the home does not pay grocery bills),
+          then check <strong>Rough Cut</strong> (pool &divide; years, no growth/tax/inflation) and <strong>Expenses</strong> (5 categories: Living, Education, Medical until 65/Medicare, Property tax &mdash; all inflated &mdash; plus optional fixed-nominal Mortgage P&amp;I, never inflated, with informative-guess federal/CA tax gross-up).
+          <strong>Capacity &amp; Monte Carlo</strong> grows the five buckets (Cash reflects STRC ROC yield + idle cash), nets remaining mortgage balance from net worth, rebalances yearly to STANDARD, draws taxable first, leaves the IRA untouched until taxable is exhausted or RMD at 75, and runs 1,000 seeded paths.
+          <strong>Liquidity</strong> separates money available now from IRA money locked until 59&frac12;.
+          <strong>Holdings</strong> lets you edit quantities or home value in this session; <strong>Allocation</strong> compares actual vs STANDARD; <strong>Drift</strong> plots logged closes only with honest gaps.
+        </p>
+
+        <h3>Opinionated framework</h3>
+        <ul class="small-text" style="margin:6px 0 12px 18px;line-height:1.6">
+          <li><strong>Standardized allocation hunting most diversified:</strong> STANDARD targets 15% BTC &amp; related, 15% Gold &amp; silver, 35% Equities, 15% Cash &amp; cash-like (with optional STRC ROC yield), and 20% Real Estate (home).</li>
+          <li><strong>No bonds &mdash; bonds are dead:</strong> fixed-income duration is deliberately omitted in favor of real assets, equities, and liquid cash/STRC buffer.</li>
+          <li><strong>Major expense brackets:</strong> Living, Education (ages 18&ndash;21), Medical (drops at 65/Medicare), Property tax, and optional fixed-nominal Mortgage P&amp;I.</li>
+          <li><strong>Sweat the IRA to 75:</strong> let tax-advantaged compounding run untouched as long as possible, drawing <strong>taxable first</strong> and touching the IRA only when taxable is exhausted or RMDs begin at 75.</li>
+          <li><strong>0% LTCG band:</strong> federal long-term capital gains up to the 0% threshold keep realized-gain taxes minimal while funding living expenses.</li>
+          <li><strong>Medi-Cal opportunistic:</strong> Medi-Cal / 138% FPL MAGI tracking is an optional opportunistic plugin concern, never a core planning pillar.</li>
+        </ul>
+
+        <div class="action-bar">
+          <a class="btn btn-primary" href="/install#paste-prompt">Open Meta Muse paste prompt</a>
+          <a class="btn" href="{_esc(REPO_URL)}/releases/latest" target="_blank" rel="noopener noreferrer">Download Windows app (Releases)</a>
+        </div>
       </section>
 
       <script id="initial-state" type="application/json">{payload_json}</script>
@@ -1286,7 +1322,7 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
         "demo",
         body,
         extra_nav=extra_nav,
-        sidebar_extra=_render_guide_panel(),
+        sidebar_extra="",
         include_js=True,
     )
 

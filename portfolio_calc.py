@@ -3158,6 +3158,10 @@ V2_EXPENSE_DEFAULTS = {
     "medical_per_person_monthly": 1000.0,
     "medical_persons": 2,
     "property_tax_monthly": 1000.0,
+    "mortgage_balance": 0.0,
+    "mortgage_rate_pct": 6.5,
+    "mortgage_term_years": 30,
+    "mortgage_start_year": 0,
     "inflation_pct": 6.0,
 }
 
@@ -3178,6 +3182,7 @@ V2_GROWTH_DEFAULTS = {
     "gold": 2.0,
     "equities": 6.0,
     "cash": 0.0,
+    "strc_yield_pct": 10.0,
     "home": 2.0,
 }
 
@@ -3242,6 +3247,10 @@ def v2_settings_from_profile(prof):
     else:
         child_dobs = []
 
+    mort_term = _v2_int(raw_exp.get("mortgage_term_years"), V2_EXPENSE_DEFAULTS["mortgage_term_years"])
+    if mort_term not in (10, 15, 20, 30):
+        mort_term = max(1, min(40, mort_term))
+
     exp = {
         "living_annual": _v2_float(raw_exp.get("living_annual"), V2_EXPENSE_DEFAULTS["living_annual"]),
         "child_dobs": child_dobs,
@@ -3257,6 +3266,16 @@ def v2_settings_from_profile(prof):
         "property_tax_monthly": _v2_float(
             raw_exp.get("property_tax_monthly"),
             V2_EXPENSE_DEFAULTS["property_tax_monthly"],
+        ),
+        "mortgage_balance": max(
+            0.0, _v2_float(raw_exp.get("mortgage_balance"), V2_EXPENSE_DEFAULTS["mortgage_balance"])
+        ),
+        "mortgage_rate_pct": max(
+            0.0, _v2_float(raw_exp.get("mortgage_rate_pct"), V2_EXPENSE_DEFAULTS["mortgage_rate_pct"])
+        ),
+        "mortgage_term_years": mort_term,
+        "mortgage_start_year": max(
+            0, _v2_int(raw_exp.get("mortgage_start_year"), V2_EXPENSE_DEFAULTS["mortgage_start_year"])
         ),
         "inflation_pct": _v2_float(raw_exp.get("inflation_pct"), V2_EXPENSE_DEFAULTS["inflation_pct"]),
     }
@@ -3568,8 +3587,88 @@ def _other_income_for_year(tax_in, year, age, t_index):
     }
 
 
+def mortgage_amortization(balance, rate_pct, term_years, start_year):
+    """Fixed-rate mortgage amortization schedule (payment fixed nominal, never
+    inflated). Returns dict with monthly_payment, annual_payment, payoff_year,
+    total_interest, term_previews (30/20/15/10), and by_year schedule."""
+    bal = max(0.0, float(balance or 0.0))
+    rate = max(0.0, float(rate_pct or 0.0))
+    term = max(1, int(round(float(term_years or 30))))
+    sy = int(start_year)
+
+    def _monthly_pmt(b, r_pct, yrs):
+        if b <= 0:
+            return 0.0
+        n = yrs * 12
+        r = (r_pct / 100.0) / 12.0
+        if r <= 0:
+            return b / n
+        f = (1.0 + r) ** n
+        return b * (r * f) / (f - 1.0)
+
+    term_previews = {
+        str(t): round(_monthly_pmt(bal, rate, t), 2) for t in (30, 20, 15, 10)
+    }
+    if bal <= 0:
+        return {
+            "balance": 0.0,
+            "rate_pct": rate,
+            "term_years": term,
+            "start_year": sy,
+            "monthly_payment": 0.0,
+            "annual_payment": 0.0,
+            "payoff_year": None,
+            "total_interest": 0.0,
+            "term_previews": term_previews,
+            "by_year": {},
+        }
+
+    pmt = _monthly_pmt(bal, rate, term)
+    r_mo = (rate / 100.0) / 12.0
+    rem = bal
+    total_int = 0.0
+    by_year = {}
+    for yr_idx in range(term):
+        yr = sy + yr_idx
+        yr_pmt = 0.0
+        yr_prin = 0.0
+        yr_int = 0.0
+        for _ in range(12):
+            if rem <= 1e-6:
+                break
+            interest = rem * r_mo
+            prin = min(rem, pmt - interest)
+            if prin < 0:
+                prin = 0.0
+            actual_pmt = prin + interest
+            rem = max(0.0, rem - prin)
+            yr_pmt += actual_pmt
+            yr_prin += prin
+            yr_int += interest
+            total_int += interest
+        by_year[yr] = {
+            "payment": yr_pmt,
+            "principal": yr_prin,
+            "interest": yr_int,
+            "ending_balance": rem,
+        }
+    return {
+        "balance": round(bal, 2),
+        "rate_pct": rate,
+        "term_years": term,
+        "start_year": sy,
+        "monthly_payment": round(pmt, 2),
+        "annual_payment": round(pmt * 12.0, 2),
+        "payoff_year": sy + term - 1,
+        "total_interest": round(total_int),
+        "term_previews": term_previews,
+        "by_year": by_year,
+    }
+
+
 def expense_projection(prof, today=None, max_age=80):
-    """Year-by-year Expense Projection to age 80 across 4 inflated buckets +
+    """Year-by-year Expense Projection to age 80 across 5 buckets (4 inflated:
+    Living, Education, Medical, Property tax + 1 fixed nominal: Mortgage) +
     grossed-up informative-guess tax line."""
     today = today or datetime.date.today()
     prof = prof or {}
@@ -3592,8 +3691,17 @@ def expense_projection(prof, today=None, max_age=80):
         y for y in (_parse_birth_year(d) for d in exp_in["child_dobs"]) if y is not None
     ]
 
+    mort_start = exp_in["mortgage_start_year"] or start_year
+    mort = mortgage_amortization(
+        exp_in["mortgage_balance"],
+        exp_in["mortgage_rate_pct"],
+        exp_in["mortgage_term_years"],
+        mort_start,
+    )
+    mort_by_year = mort["by_year"]
+
     rows = []
-    tot_living = tot_edu = tot_med = tot_prop = tot_other = tot_tax = tot_net = 0.0
+    tot_living = tot_edu = tot_med = tot_mort = tot_prop = tot_other = tot_tax = tot_net = 0.0
     for t in range(0, max_age - start_age + 1):
         year = start_year + t
         age = start_age + t
@@ -3606,8 +3714,18 @@ def expense_projection(prof, today=None, max_age=80):
             0.0 if age >= 65
             else exp_in["medical_per_person_monthly"] * 12.0 * exp_in["medical_persons"] * inf
         )
+        # Mortgage payment is fixed nominal — NEVER inflated
+        m_yr = mort_by_year.get(year)
+        mortgage = float(m_yr["payment"]) if m_yr else 0.0
+        if m_yr:
+            mort_rem_bal = float(m_yr["ending_balance"])
+        elif mort["balance"] > 0 and year < mort["start_year"]:
+            mort_rem_bal = float(mort["balance"])
+        else:
+            mort_rem_bal = 0.0
+
         prop_tax = exp_in["property_tax_monthly"] * 12.0 * inf
-        buckets_total = living + education + medical + prop_tax
+        buckets_total = living + education + medical + mortgage + prop_tax
 
         other_inc, ord_base, ltcg_base, _inc_parts = _other_income_for_year(tax_in, year, age, t)
         pre_tax_need = max(0.0, buckets_total - other_inc)
@@ -3634,6 +3752,7 @@ def expense_projection(prof, today=None, max_age=80):
         tot_living += living
         tot_edu += education
         tot_med += medical
+        tot_mort += mortgage
         tot_prop += prop_tax
         tot_other += other_inc
         tot_tax += tax
@@ -3647,6 +3766,8 @@ def expense_projection(prof, today=None, max_age=80):
             "living": round(living),
             "education": round(education),
             "medical": round(medical),
+            "mortgage": round(mortgage),
+            "mortgage_balance": round(mort_rem_bal),
             "property_tax": round(prop_tax),
             "buckets_total": round(buckets_total),
             "other_income": round(other_inc),
@@ -3665,11 +3786,24 @@ def expense_projection(prof, today=None, max_age=80):
         "inflation_pct": exp_in["inflation_pct"],
         "inputs": exp_in,
         "tax_inputs": tax_in,
+        "mortgage_summary": {
+            "balance": mort["balance"],
+            "rate_pct": mort["rate_pct"],
+            "term_years": mort["term_years"],
+            "start_year": mort["start_year"],
+            "monthly_payment": mort["monthly_payment"],
+            "annual_payment": mort["annual_payment"],
+            "payoff_year": mort["payoff_year"],
+            "total_interest": mort["total_interest"],
+            "term_previews": mort["term_previews"],
+            "arm_note": "ARM (5/7/10 yr fixed then adjusts): rate adjustments are not modeled; fixed-rate P&I shown.",
+        },
         "rows": rows,
         "totals": {
             "living": round(tot_living),
             "education": round(tot_edu),
             "medical": round(tot_med),
+            "mortgage": round(tot_mort),
             "property_tax": round(tot_prop),
             "other_income": round(tot_other),
             "tax": round(tot_tax),
@@ -3690,8 +3824,9 @@ def _pool_balances(lots, prices):
         sh = lot.get("shares") or 0.0
         if sh <= 0:
             continue
-        asset = lot.get("asset") or ""
-        pr = 1.0 if is_cash_row(lot) else prices.get(asset)
+        asset = _s(lot.get("asset"))
+        asset_u = norm_id(asset).upper()
+        pr = 1.0 if is_cash_row(lot) else (prices.get(asset) if asset in prices else prices.get(asset_u))
         if pr is None:
             continue
         val = float(sh) * float(pr)
@@ -3703,15 +3838,43 @@ def _pool_balances(lots, prices):
     return taxable, ira
 
 
+def _cash_bucket_strc_split(lots, prices):
+    """Return (strc_value, cash_bucket_total) over open lots in Cash & cash-like."""
+    strc_val = 0.0
+    cash_total = 0.0
+    for lot in lots or []:
+        if lot.get("sold_date"):
+            continue
+        sh = lot.get("shares") or 0.0
+        if sh <= 0:
+            continue
+        asset = _s(lot.get("asset"))
+        asset_u = norm_id(asset).upper()
+        is_cash = is_cash_row(lot)
+        bucket = "Cash & cash-like" if is_cash else TICKER_BUCKET.get(asset_u, "Equities")
+        if bucket != "Cash & cash-like":
+            continue
+        pr = 1.0 if is_cash else (prices.get(asset) if asset in prices else prices.get(asset_u))
+        if pr is None:
+            continue
+        val = float(sh) * float(pr)
+        cash_total += val
+        if asset_u == "STRC":
+            strc_val += val
+    return strc_val, cash_total
+
+
 def capacity_projection(lots, prices, home_value, prof, today=None, max_age=80):
     """Deterministic Capacity Projection to age 80:
-    - Five buckets with editable growth (BTC 8%, Gold 2%, Equities 6%, Cash 0%,
-      Home 2%; home grows, never drawn).
+    - Five buckets with editable growth (BTC 8%, Gold 2%, Equities 6%, Cash 0%
+      with editable STRC 10% ROC yield on the STRC portion of Cash, Home 2%;
+      home grows, never drawn).
     - Yearly rebalance of liquid pool to STANDARD liquid weights (15:15:35:15
       normalized over 80% liquid).
     - Draw order: taxable/non-IRA first at all ages; IRA untouched until taxable
       exhausted or RMD at age 75 (Uniform Lifetime Table; excess reinvested in
       taxable).
+    - Net worth nets remaining mortgage balance each year.
     - Verdict: liquid at 80 in nominal AND today's dollars (discounted at
       expense inflation)."""
     today = today or datetime.date.today()
@@ -3727,9 +3890,21 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=80):
     taxable_pool, ira_pool = _pool_balances(lots, prices)
     home = max(0.0, float(home_value or 0.0))
 
+    # Cash bucket effective growth: STRC portion earns editable ROC yield, idle cash earns cash rate
+    strc_val, cash_bucket_total = _cash_bucket_strc_split(lots, prices)
+    strc_share = (strc_val / cash_bucket_total) if cash_bucket_total > 0 else 0.0
+    strc_yield = growth.get("strc_yield_pct", 10.0) / 100.0
+    idle_cash_rate = growth["cash"] / 100.0
+    effective_cash_growth = strc_share * strc_yield + (1.0 - strc_share) * idle_cash_rate
+
     # STANDARD liquid weights (15:15:35:15 over 80% liquid)
     liq_w = {"bitcoin": 15.0 / 80.0, "gold": 15.0 / 80.0, "equities": 35.0 / 80.0, "cash": 15.0 / 80.0}
-    blended_liq_growth = sum(liq_w[k] * (growth[k] / 100.0) for k in liq_w)
+    blended_liq_growth = (
+        liq_w["bitcoin"] * (growth["bitcoin"] / 100.0)
+        + liq_w["gold"] * (growth["gold"] / 100.0)
+        + liq_w["equities"] * (growth["equities"] / 100.0)
+        + liq_w["cash"] * effective_cash_growth
+    )
     home_growth = growth["home"] / 100.0
     inf_rate = exp_in["inflation_pct"] / 100.0
     gain_share = tax_in["gain_share_pct"] / 100.0
@@ -3747,6 +3922,7 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=80):
         age = erow["age"]
         inf = erow["inf_factor"]
         buckets_total = float(erow["buckets_total"])
+        mort_bal = float(erow.get("mortgage_balance") or 0.0)
         other_inc, ord_base, ltcg_base, _ = _other_income_for_year(tax_in, year, age, t)
 
         # Yearly rebalance to STANDARD liquid weights + growth
@@ -3819,7 +3995,8 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=80):
             "ira_end": round(ira_pool),
             "liquid": round(liquid),
             "home": round(home),
-            "net_worth": round(liquid + home),
+            "mortgage_balance": round(mort_bal),
+            "net_worth": round(liquid + home - mort_bal),
         })
 
     years_span = max(0, len(rows) - 1)
@@ -3835,6 +4012,11 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=80):
         "start_taxable": round(start_taxable),
         "start_ira": round(start_ira),
         "start_home": round(start_home),
+        "strc_value": round(strc_val),
+        "cash_bucket_total": round(cash_bucket_total),
+        "strc_share_pct": round(strc_share * 100.0, 1),
+        "strc_yield_pct": growth.get("strc_yield_pct", 10.0),
+        "effective_cash_growth_pct": round(effective_cash_growth * 100.0, 2),
         "blended_liquid_growth_pct": round(blended_liq_growth * 100.0, 2),
         "growth_pct": growth,
         "volatility_pct": vol,

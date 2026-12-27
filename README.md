@@ -15,18 +15,18 @@ Download the latest Windows installer directly from **[GitHub Releases](https://
 3. **Windows SmartScreen note:** GitHub releases are unsigned until Microsoft Store signing is set up, so Windows may show *"Windows protected your PC"*. Click **More info → Run anyway** to install.
 4. **First run (Get Started):** The app opens to a clean empty state with four paths:
    - **Restore encrypted backup** (single-file `.rpb` or legacy backup folder),
-   - **Upload template CSV + settings JSON** (case-insensitive upsert of lots & cash without deleting existing rows),
+   - **Upload template CSV + settings JSON** (case-insensitive upsert of lots & cash without deleting existing rows; sample templates at [sample-data](https://github.com/ashutoshmjain/portfolio-app/tree/main/sample-data)),
    - **Add your first holding or cash balance**, or
    - **Complete one-time setup** (family size / MAGI ceiling, date of birth, Social Security, home value) in **How This Works** — there is no separate Settings panel.
 
 - **Where your data lives:** `%APPDATA%\FI Math` (`portfolio.csv`, `profile.json`, `drift_log.csv`, `prices_cache.json`, `accounts.json`). Upgrading from an earlier install? Existing `%APPDATA%\Retirement Portfolio` data is detected and read automatically so your data is never stranded. Startup diagnostics are written to `engine.log` in the active data folder with tokens redacted.
-- **Encrypted backup & CSV:** Choose any cloud-synced folder (Google Drive, OneDrive, Dropbox) with the native folder picker to write single-file `.rpb` AES-256-GCM + scrypt encrypted backups (passphrase is never stored or logged; legacy backup folders also restore). Plaintext template CSV and settings JSON export/import are also in the **Backup** panel.
+- **Encrypted backup & CSV:** Choose any cloud-synced folder (Google Drive, OneDrive, Dropbox) with the native folder picker to write single-file `.rpb` AES-256-GCM + scrypt encrypted backups (passphrase is never stored or logged; legacy backup folders also restore). Plaintext template CSV and settings JSON export/import are in the **Upload** panel, and encrypted backups live in the **Backup** panel.
 
 ---
 
 ## Try the live sample demo first
 
-**Live demo:** https://retirement-portfolio.cloud.run/ — runs on synthetic sample data with an interactive live guide. Look at that first; it holds nobody's real data, stores nothing, and resets on reload.
+**Live demo:** https://retirement-portfolio.cloud.run/ — runs on synthetic sample data matching the local app's layout, calculations, and How This Works guide. Look at that first; it holds nobody's real data, stores nothing, and resets on reload.
 
 ---
 

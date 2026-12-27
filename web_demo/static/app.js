@@ -555,25 +555,35 @@
       );
     }
     const clampLabelX = (xVal) => Math.max(padL + 85, Math.min(width - padR - 85, xVal));
-    if (gap && gap.note) {
-      const midX = clampLabelX((ptXDate(gap.start_date) + ptXDate(gap.end_date)) / 2);
+    const placedLabels = [];
+    const placeGapLabel = (rawX, cls, text, fSize) => {
+      const x = clampLabelX(rawX);
+      let y = padT + 14;
+      const maxY = padT + plotH - 8;
+      for (let guard = 0; guard < 12; guard++) {
+        const clash = placedLabels.some((p) => Math.abs(x - p.x) < 175 && Math.abs(y - p.y) < 14);
+        if (!clash) break;
+        y += 14;
+        if (y > maxY) {
+          y = maxY;
+          break;
+        }
+      }
+      placedLabels.push({ x, y });
       parts.push(
-        `<text class="gap-note" x="${midX.toFixed(1)}" y="${padT + 14}" text-anchor="middle" fill="var(--text-muted)" font-size="${axisFont}">${esc(gap.note)}</text>`
+        `<text class="${cls}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="middle" fill="var(--text-muted)" font-size="${fSize}">${esc(text)}</text>`
       );
+    };
+    if (gap && gap.note) {
+      placeGapLabel((ptXDate(gap.start_date) + ptXDate(gap.end_date)) / 2, "gap-note", gap.note, axisFont);
     }
-    (useChart && chart.internal_gaps ? chart.internal_gaps : []).forEach((ig, idx) => {
+    (useChart && chart.internal_gaps ? chart.internal_gaps : []).forEach((ig) => {
       if (ig.note) {
-        const iMidX = clampLabelX((ptXDate(ig.start_date) + ptXDate(ig.end_date)) / 2);
-        parts.push(
-          `<text class="internal-gap-note" x="${iMidX.toFixed(1)}" y="${padT + 28 + idx * 14}" text-anchor="middle" fill="var(--text-muted)" font-size="${axisFont - 0.5}">${esc(ig.note)}</text>`
-        );
+        placeGapLabel((ptXDate(ig.start_date) + ptXDate(ig.end_date)) / 2, "internal-gap-note", ig.note, axisFont - 0.5);
       }
     });
     if (tGap && tGap.note) {
-      const tMidX = clampLabelX((ptXDate(tGap.start_date) + ptXDate(tGap.end_date)) / 2);
-      parts.push(
-        `<text class="trailing-gap-note" x="${tMidX.toFixed(1)}" y="${padT + 42}" text-anchor="middle" fill="var(--text-muted)" font-size="${axisFont - 0.5}">${esc(tGap.note)}</text>`
-      );
+      placeGapLabel((ptXDate(tGap.start_date) + ptXDate(tGap.end_date)) / 2, "trailing-gap-note", tGap.note, axisFont - 0.5);
     }
 
     if (actDates.length && !tp) {
@@ -647,6 +657,8 @@
       expenseInputs: exp.inputs,
       taxInputs: exp.tax_inputs,
       growthPct: cap.growth_pct,
+      effectiveCashGrowthPct: cap.effective_cash_growth_pct,
+      mortgageSummary: exp.mortgage_summary,
       volatilityPct: cap.volatility_pct,
       monteCarlo: cap.monte_carlo,
     });
@@ -674,12 +686,19 @@
   function renderDemoV2Panels(data) {
     const exp = data && data.expenses;
     if (exp && exp.rows && exp.rows.length) {
+      const mortSum = document.getElementById("demo-mort-summary");
+      const ms = exp.mortgage_summary || {};
+      if (mortSum) {
+        mortSum.textContent = ms.balance > 0
+          ? `Mortgage: ${demoFmtUsd(ms.balance)} at ${ms.rate_pct}% (${ms.term_years}yr fixed) → $${Number(ms.monthly_payment || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/mo (fixed nominal, never inflated) · Payoff ${ms.payoff_year} · Total interest ${demoFmtUsd(ms.total_interest)}.`
+          : "";
+      }
       const expBody = document.getElementById("demo-exp-body");
       if (expBody) {
         expBody.innerHTML = exp.rows
           .map((r) => {
             const style = r.is_65 ? ' style="background:var(--warn-bg);color:var(--warn-text);font-weight:700"' : "";
-            return `<tr${style}><td>${r.year}</td><td class="num">${r.is_65 ? `${r.age} ★` : r.age}</td><td class="num">${demoFmtUsd(r.living)}</td><td class="num">${r.education ? demoFmtUsd(r.education) : "—"}</td><td class="num">${r.medical ? demoFmtUsd(r.medical) : "$0"}</td><td class="num">${demoFmtUsd(r.property_tax)}</td><td class="num">${r.other_income ? `−${demoFmtUsd(r.other_income)}` : "—"}</td><td class="num">${demoFmtUsd(r.tax)}</td><td class="num"><strong>${demoFmtUsd(r.net_total)}</strong></td></tr>`;
+            return `<tr${style}><td>${r.year}</td><td class="num">${r.is_65 ? `${r.age} ★` : r.age}</td><td class="num">${demoFmtUsd(r.living)}</td><td class="num">${r.education ? demoFmtUsd(r.education) : "—"}</td><td class="num">${r.medical ? demoFmtUsd(r.medical) : "$0"}</td><td class="num">${demoFmtUsd(r.property_tax)}</td><td class="num">${r.mortgage ? demoFmtUsd(r.mortgage) : "—"}</td><td class="num">${r.other_income ? `−${demoFmtUsd(r.other_income)}` : "—"}</td><td class="num">${demoFmtUsd(r.tax)}</td><td class="num"><strong>${demoFmtUsd(r.net_total)}</strong></td></tr>`;
           })
           .join("");
       }
@@ -691,10 +710,10 @@
         const cs = getComputedStyle(document.documentElement);
         const cGrid = cs.getPropertyValue("--chart-grid").trim() || "#3a3a3a";
         const cLbl = cs.getPropertyValue("--text-muted").trim() || "#a6a6a6";
-        const cols = { living: "#60a5fa", education: "#f59e0b", medical: "#f87171", property_tax: "#34d399", tax: "#a78bfa" };
+        const cols = { living: "#60a5fa", education: "#f59e0b", medical: "#f87171", property_tax: "#34d399", mortgage: "#fb923c", tax: "#a78bfa" };
         const step = plotW / exp.rows.length;
         const bw = Math.max(4, step * 0.72);
-        const parts = [`<div class="chart-legend" style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin-bottom:6px"><span style="color:${cols.living}">■ Living</span><span style="color:${cols.education}">■ Education</span><span style="color:${cols.medical}">■ Medical</span><span style="color:${cols.property_tax}">■ Property tax</span><span style="color:${cols.tax}">■ Tax (guess)</span></div>`];
+        const parts = [`<div class="chart-legend" style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin-bottom:6px"><span style="color:${cols.living}">■ Living</span><span style="color:${cols.education}">■ Education</span><span style="color:${cols.medical}">■ Medical</span><span style="color:${cols.property_tax}">■ Property tax</span><span style="color:${cols.mortgage}">■ Mortgage</span><span style="color:${cols.tax}">■ Tax (guess)</span></div>`];
         parts.push(`<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" role="img" aria-label="Expense projection stacked bar chart">`);
         for (let g = 0; g <= 3; g++) {
           const v = maxV * (g / 3);
@@ -706,9 +725,9 @@
           const x = padL + idx * step + (step - bw) / 2;
           let curY = padT + plotH;
           const tip = esc(
-            `${r.year} (Age ${r.age}) · Net draw ${demoFmtUsd(r.net_total)} (Living ${demoFmtUsd(r.living)}${r.education ? `, Edu ${demoFmtUsd(r.education)}` : ""}${r.medical ? `, Med ${demoFmtUsd(r.medical)}` : ""}, Prop ${demoFmtUsd(r.property_tax)}, Tax ${demoFmtUsd(r.tax)}${r.other_income ? `, −Income ${demoFmtUsd(r.other_income)}` : ""})`
+            `${r.year} (Age ${r.age}) · Net draw ${demoFmtUsd(r.net_total)} (Living ${demoFmtUsd(r.living)}${r.education ? `, Edu ${demoFmtUsd(r.education)}` : ""}${r.medical ? `, Med ${demoFmtUsd(r.medical)}` : ""}, Prop ${demoFmtUsd(r.property_tax)}${r.mortgage ? `, Mortgage ${demoFmtUsd(r.mortgage)}` : ""}, Tax ${demoFmtUsd(r.tax)}${r.other_income ? `, −Income ${demoFmtUsd(r.other_income)}` : ""})`
           );
-          ["living", "education", "medical", "property_tax", "tax"].forEach((k) => {
+          ["living", "education", "medical", "property_tax", "mortgage", "tax"].forEach((k) => {
             const h = plotH * (Math.max(0, r[k] || 0) / maxV);
             if (h > 0.3) {
               curY -= h;
@@ -727,6 +746,12 @@
 
     const cap = data && data.capacity;
     if (cap && cap.rows && cap.rows.length) {
+      const strcEl = document.getElementById("demo-strc-note");
+      if (strcEl) {
+        const cashIdle = cap.growth_pct && cap.growth_pct.cash != null ? cap.growth_pct.cash : 0;
+        strcEl.textContent =
+          `Effective Cash bucket growth: ${cap.effective_cash_growth_pct}%/yr (${cap.strc_share_pct}% STRC at ${cap.strc_yield_pct}% ROC yield + idle cash at ${cashIdle}%).`;
+      }
       const verd = document.getElementById("demo-cap-verdict");
       if (verd) {
         verd.innerHTML =
@@ -758,7 +783,7 @@
         const sy = (v) => padT + plotH * (1 - Math.max(0, v) / maxV);
         const liqPts = cap.rows.map((r, i) => `${sx(i).toFixed(1)},${sy(r.liquid).toFixed(1)}`).join(" ");
         const nwPts = cap.rows.map((r, i) => `${sx(i).toFixed(1)},${sy(r.net_worth).toFixed(1)}`).join(" ");
-        const parts = [`<div class="chart-legend" style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin-bottom:6px"><span style="color:${cAct}">━ Liquid portfolio</span><span style="color:${cNw}">┄ Net worth (Liquid + Home)</span></div>`];
+        const parts = [`<div class="chart-legend" style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin-bottom:6px"><span style="color:${cAct}">━ Liquid portfolio</span><span style="color:${cNw}">┄ Net worth (Liquid + Home − Mortgage)</span></div>`];
         parts.push(`<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" role="img" aria-label="Capacity projection chart">`);
         for (let g = 0; g <= 3; g++) {
           const v = maxV * (g / 3);
@@ -772,7 +797,7 @@
         cap.rows.forEach((r, i) => {
           const hx = sx(i);
           const draw = (r.from_taxable || 0) + (r.from_ira || 0);
-          const tip = esc(`${r.year} (Age ${r.age}) · Liquid ${demoFmtCompact(r.liquid)} · Home ${demoFmtCompact(r.home)} · Net worth ${demoFmtCompact(r.net_worth)} · Draw ${demoFmtUsd(draw)}`);
+          const tip = esc(`${r.year} (Age ${r.age}) · Liquid ${demoFmtCompact(r.liquid)} · Home ${demoFmtCompact(r.home)}${r.mortgage_balance ? ` · Mortgage ${demoFmtCompact(r.mortgage_balance)}` : ""} · Net worth ${demoFmtCompact(r.net_worth)} · Draw ${demoFmtUsd(draw)}`);
           parts.push(`<rect class="chart-hit" x="${Math.max(padL, hx - sliceW / 2).toFixed(1)}" y="${padT}" width="${Math.max(8, sliceW).toFixed(1)}" height="${plotH}" fill="transparent" data-tip="${tip}"><title>${tip}</title></rect>`);
         });
         parts.push(`<text x="${padL}" y="${H - 8}" font-size="11" fill="${cLbl}">Age ${cap.rows[0].age} (${cap.rows[0].year})</text>`);

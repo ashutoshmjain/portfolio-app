@@ -322,6 +322,9 @@ html[data-nav="collapsed"] .collapsed-bar {
 
 /* Persistent, copyable status messages */
 .status-stack {
+  position: sticky;
+  top: 10px;
+  z-index: 50;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -344,6 +347,7 @@ html[data-nav="collapsed"] .collapsed-bar {
   border: 1px solid var(--info-border);
   background: var(--info-bg);
   color: var(--info-text);
+  box-shadow: 0 4px 14px var(--sticky-shadow);
   user-select: text;
 }
 

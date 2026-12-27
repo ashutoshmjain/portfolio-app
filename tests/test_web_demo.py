@@ -499,17 +499,16 @@ class TestV3GuideAndFixes(unittest.TestCase):
         finally:
             _stop_test_server(server, thread)
 
-        self.assertIn('id="guide-panel"', body)
-        self.assertIn('id="quest-list"', body)
-        self.assertIn('id="guide-progress"', body)
-        self.assertIn('id="btn-dismiss-guide"', body)
-        self.assertIn('id="btn-reopen-guide"', body)
-        for qid in ("q-qty", "q-break", "q-drift", "q-refresh", "q-home", "q-home-est", "q-reset"):
-            self.assertIn(f'id="{qid}"', body)
-        self.assertIn("Now make it yours", body)
+        # Iter4: duplicate Live guide quests removed; ONE unified How This Works section remains.
+        self.assertNotIn('id="guide-panel"', body)
+        self.assertNotIn('id="quest-list"', body)
+        self.assertNotIn('id="btn-reopen-guide"', body)
+        self.assertIn('id="sec-how"', body)
+        self.assertIn("<h3>Install</h3>", body)
+        self.assertIn("<h3>Guide</h3>", body)
+        self.assertIn("<h3>Opinionated framework</h3>", body)
         self.assertIn('href="/install#paste-prompt"', body)
         self.assertNotIn("3-step", body.lower())
-        self.assertIn(web_main.DEMO_URL, body)
 
     def test_bucket_label_has_no_zillow(self):
         server, port, thread = _start_test_server()
@@ -559,19 +558,20 @@ class TestV5MobileAndCanonicalUrl(unittest.TestCase):
         self.assertIn("white-space: pre-wrap;", css)
         self.assertIn(".paste-actions {", css)
 
-    def test_live_guide_toggle_and_no_stale_run_app_url(self):
+    def test_live_guide_removed_and_no_stale_run_app_url(self):
         server, port, thread = _start_test_server()
         try:
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
             for path in ("/", "/install"):
                 conn.request("GET", path)
                 body = conn.getresponse().read().decode("utf-8")
-                self.assertIn("https://retirement-portfolio.cloud.run/", body)
                 self.assertNotIn("portfolio-demo-91672859639.us-east1.run.app", body)
+                if path == "/install":
+                    self.assertIn("https://retirement-portfolio.cloud.run/", body)
                 if path == "/":
-                    self.assertIn('id="btn-reopen-guide"', body)
-                    self.assertIn('aria-controls="guide-panel"', body)
-                    self.assertIn("Live guide", body)
+                    self.assertNotIn('id="btn-reopen-guide"', body)
+                    self.assertNotIn('id="guide-panel"', body)
+                    self.assertIn('id="sec-how"', body)
             conn.close()
         finally:
             _stop_test_server(server, thread)

@@ -127,9 +127,10 @@
         <section id="expenses" class="panel" data-panel="expenses">
           <div class="panel-head">
             <h2>Expense Projection</h2>
-            <span class="sub" id="exp-summary">Four buckets + informative-guess tax, inflated to age 80</span>
+            <span class="sub" id="exp-summary">Five buckets (4 inflated + fixed nominal mortgage) + informative-guess tax to age 80</span>
           </div>
           <div class="chart-box" id="exp-chart-box"></div>
+          <div id="exp-mort-summary" class="hint" style="margin-bottom:8px"></div>
           <div class="table-wrap table-scroll-y">
             <table class="data-table sticky-first" id="exp-table">
               <thead>
@@ -139,6 +140,7 @@
                   <th>Living</th>
                   <th>Education</th>
                   <th>Medical</th>
+                  <th>Mortgage</th>
                   <th>Property tax</th>
                   <th>Other income</th>
                   <th>Tax (guess)</th>
@@ -148,10 +150,10 @@
               <tbody id="exp-body"></tbody>
             </table>
           </div>
-          <p class="hint">Informative guess: Medical ($1,000/person/mo default) is budgeted until age 65 (Medicare); Medi-Cal is ignored in broad budgeting. Tax gross-up models federal standard deduction + 0%/15%/20% LTCG + California brackets (ordinary for IRA draws). Age-65 row is highlighted.</p>
+          <p class="hint">Informative guess: Living, Education, Medical ($1,000/person/mo until age 65/Medicare), and Property tax inflate yearly; Mortgage P&amp;I is fixed nominal (never inflated) until payoff. Tax gross-up models federal standard deduction + 0%/15%/20% LTCG + California brackets. Age-65 row is highlighted.</p>
 
           <details class="subcard full-card" id="exp-inputs-details">
-            <summary class="details-summary">Edit expense &amp; other-income assumptions</summary>
+            <summary class="details-summary">Edit expense, mortgage &amp; other-income assumptions</summary>
             <form id="form-exp-inputs" class="form-card" style="margin-top:10px" novalidate>
               <div class="form-row">
                 <label>Living base ($/yr) <input type="number" step="any" name="living_annual" id="exp-living"></label>
@@ -164,6 +166,20 @@
                 <label>Property tax ($/mo) <input type="number" step="any" name="property_tax_monthly" id="exp-prop-mo"></label>
                 <label>Expense inflation (%/yr) <input type="number" step="any" name="inflation_pct" id="exp-inf"></label>
               </div>
+              <div class="form-row">
+                <label>Mortgage balance ($) <input type="number" min="0" step="any" name="mortgage_balance" id="exp-mort-bal" placeholder="0"></label>
+                <label>Mortgage rate (%) <input type="number" min="0" step="any" name="mortgage_rate_pct" id="exp-mort-rate" placeholder="6.5"></label>
+                <label>Mortgage term
+                  <select name="mortgage_term_years" id="exp-mort-term">
+                    <option value="30">30-year fixed</option>
+                    <option value="20">20-year fixed</option>
+                    <option value="15">15-year fixed</option>
+                    <option value="10">10-year fixed</option>
+                  </select>
+                </label>
+                <label>Mortgage start year <input type="number" min="0" step="1" name="mortgage_start_year" id="exp-mort-start" placeholder="e.g. 2027"></label>
+              </div>
+              <p class="hint" id="exp-mort-preview">ARM (5/7/10 yr fixed then adjusts): rate adjustments are not modeled; fixed-rate P&amp;I shown.</p>
               <div class="form-row">
                 <label>Pension ($/yr, 3% COLA) <input type="number" step="any" name="pension_annual" id="tax-pension"></label>
                 <label>Dividends ($/yr, flat) <input type="number" step="any" name="dividends_annual" id="tax-dividends"></label>
@@ -186,9 +202,10 @@
         <section id="capacity" class="panel" data-panel="capacity">
           <div class="panel-head">
             <h2>Capacity &amp; Monte Carlo</h2>
-            <span class="sub" id="cap-meta">Yearly rebalance to STANDARD · taxable first · RMD at 75 · home never drawn</span>
+            <span class="sub" id="cap-meta">Yearly rebalance to STANDARD · taxable first · IRA pushed to 75+ RMD · home never drawn</span>
           </div>
           <div id="cap-verdict" class="verdict-banner"></div>
+          <p class="hint" id="cap-strc-note"></p>
           <div class="chart-box" id="cap-chart-box"></div>
           <div class="table-wrap table-scroll-y">
             <table class="data-table sticky-first" id="cap-table">
@@ -210,13 +227,14 @@
           </div>
 
           <details class="subcard full-card" id="cap-growth-details">
-            <summary class="details-summary">Edit 5-bucket growth &amp; Monte Carlo volatility assumptions</summary>
+            <summary class="details-summary">Edit 5-bucket growth, STRC yield &amp; Monte Carlo volatility assumptions</summary>
             <form id="form-cap-inputs" class="form-card" style="margin-top:10px" novalidate>
               <div class="form-row">
                 <label>BTC growth (%) <input type="number" step="any" name="g_bitcoin" id="gr-btc"></label>
                 <label>Gold growth (%) <input type="number" step="any" name="g_gold" id="gr-gold"></label>
                 <label>Equities growth (%) <input type="number" step="any" name="g_equities" id="gr-eq"></label>
-                <label>Cash growth (%) <input type="number" step="any" name="g_cash" id="gr-cash"></label>
+                <label>Idle cash growth (%) <input type="number" step="any" name="g_cash" id="gr-cash"></label>
+                <label>STRC yield (% ROC) <input type="number" step="any" name="g_strc_yield_pct" id="gr-strc"></label>
                 <label>Home growth (%) <input type="number" step="any" name="g_home" id="gr-home"></label>
               </div>
               <div class="form-row">
@@ -528,7 +546,7 @@
 
           <form id="form-erase-all" class="subcard warn-card full-card" novalidate>
             <h3>Erase all local app data</h3>
-            <p class="hint">Clears local <code>portfolio.csv</code>, <code>profile.json</code>, <code>drift_log.csv</code>, <code>prices_cache.json</code>, and <code>accounts.json</code> so you return to the fresh empty Get Started dashboard for a clean CSV + JSON upload. <strong>Your encrypted backups in the backup folder are never touched.</strong></p>
+            <p class="hint erase-note">Clears local portfolio, profile, drift, prices, and accounts back to a fresh Get Started state; encrypted backups in your backup folder are never touched.</p>
             <div class="form-row">
               <label>Type <code>ERASE</code> to confirm
                 <input type="text" id="erase-confirm-input" name="confirm" placeholder="Type ERASE" autocomplete="off">
@@ -543,7 +561,25 @@
 
         <section id="how" class="panel" data-panel="how">
           <h2>How This Works</h2>
-          <p>Every figure on this page is computed deterministically in <code>portfolio_calc.py</code> from your local files (<code>portfolio.csv</code>, <code>profile.json</code>, <code>drift_log.csv</code>, <code>prices_cache.json</code>, <code>accounts.json</code>). Your data stays on this computer; internally, the engine binds <code>127.0.0.1</code> only and requires a per-launch token on every API call.</p>
+
+          <div class="subcard full-card">
+            <h3>Install</h3>
+            <p>Download <strong>FI Math Setup *.exe</strong> from <a href="https://github.com/ashutoshmjain/portfolio-app/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a> (Windows 10/11, 64-bit). The Python computation engine is bundled inside — no Python or Node.js required, and the local server binds <code>127.0.0.1</code> only. Because GitHub releases are unsigned until Store signing is set up, click <strong>More info → Run anyway</strong> on Windows SmartScreen. Your data stays locally in <code>%APPDATA%\FI Math</code> (existing <code>%APPDATA%\Retirement Portfolio</code> folders are detected automatically). Sample templates: <a href="https://github.com/ashutoshmjain/portfolio-app/tree/main/sample-data" target="_blank" rel="noopener noreferrer">sample-data on GitHub</a>.</p>
+
+            <h3>Guide</h3>
+            <p>Every figure in <strong>FI Math (FIMA)</strong> is computed deterministically in <code>portfolio_calc.py</code> from your local files (<code>portfolio.csv</code>, <code>profile.json</code>, <code>drift_log.csv</code>, <code>prices_cache.json</code>, <code>accounts.json</code>) — never typed in as guesses, never placing trades, never leaving your computer. <strong>Overview</strong> shows total net worth split liquid vs home, gains headroom, and YTD drift. <strong>Rough Cut</strong> divides reachable pools by years without growth or inflation. <strong>Expense Projection</strong> models five categories (Living, Education from child DOBs, Medical until 65/Medicare, fixed nominal Mortgage P&amp;I, and Property tax) plus grossed-up federal + California tax and other income. <strong>Capacity &amp; Monte Carlo</strong> projects 5 buckets (with editable STRC ROC yield inside Cash), yearly rebalance to STANDARD, taxable-first draws, IRA pushed to age 75+ RMD, and 1,000 seeded log-normal paths. <strong>Liquidity</strong> shows what is reachable now vs locked until 59½. <strong>Holdings</strong>, <strong>Allocation</strong>, and <strong>Drift</strong> track lots, target mix, and logged closes. <strong>Upload</strong> handles CSV + settings JSON templates; <strong>Backup</strong> handles single-file <code>.rpb</code> encrypted backups and Erase all data.</p>
+
+            <h3>Opinionated framework</h3>
+            <ul>
+              <li><strong>Standardized allocation hunting most diversified:</strong> 15% BTC &amp; related / 15% Gold &amp; silver / 35% Equities / 15% Cash &amp; cash-like / 20% Real estate (home) — each sleeve has a job, rebalanced yearly in projections.</li>
+              <li><strong>No bonds — bonds are dead:</strong> real-asset and cash-buffer sleeves replace traditional fixed income.</li>
+              <li><strong>Major expense brackets:</strong> budget Living, Education, Medical (until 65/Medicare), fixed nominal Mortgage, and Property tax honestly rather than hiding behind a flat percentage rule.</li>
+              <li><strong>Sweat the IRA to 75:</strong> leave tax-advantaged IRAs compounding untouched until mandatory RMDs begin at age 75 (unless taxable funds are exhausted first).</li>
+              <li><strong>Taxable-first &amp; 0% LTCG band:</strong> draw taxable first and cap yearly realized long-term capital gains inside the 0% federal LTCG band (~$98,900 taxable MFJ indexed, above ~$30,000 standard deduction) as long as possible.</li>
+              <li><strong>Medi-Cal opportunistic:</strong> never constrains living — treat it as an optional bonus when income naturally falls under the ceiling.</li>
+            </ul>
+          </div>
+
           <p><strong>One-time setup questions:</strong> Family size derives your annual MAGI ceiling (138% FPL), and home address / applied home value feed Real Estate in net worth, allocation, and drift. There is no separate Settings panel — edit setup values here and they save directly to <code>profile.json</code>.</p>
 
           <div id="setup-first-run-note" class="notice-item hidden" role="status">

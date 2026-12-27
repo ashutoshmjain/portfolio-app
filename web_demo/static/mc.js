@@ -145,7 +145,31 @@
     var mBtc = Number(gr.bitcoin != null ? gr.bitcoin : 8) / 100;
     var mGold = Number(gr.gold != null ? gr.gold : 2) / 100;
     var mEq = Number(gr.equities != null ? gr.equities : 6) / 100;
-    var mCash = Number(gr.cash != null ? gr.cash : 0) / 100;
+    var mCash = Number(
+      params.effectiveCashGrowthPct != null
+        ? params.effectiveCashGrowthPct
+        : (gr.cash != null ? gr.cash : 0)
+    ) / 100;
+
+    // Fixed nominal mortgage payment (never inflated)
+    var mortAnnual = 0;
+    var mortStart = 0;
+    var mortPayoff = 0;
+    var ms = params.mortgageSummary;
+    if (ms && Number(ms.balance || 0) > 0 && Number(ms.annual_payment || 0) > 0) {
+      mortAnnual = Number(ms.annual_payment);
+      mortStart = Number(ms.start_year || startYear);
+      mortPayoff = Number(ms.payoff_year || (mortStart + Number(ms.term_years || 30) - 1));
+    } else if (Number(exp.mortgage_balance || 0) > 0) {
+      var mBal = Number(exp.mortgage_balance);
+      var mRate = Math.max(0, Number(exp.mortgage_rate_pct != null ? exp.mortgage_rate_pct : 6.5)) / 100 / 12;
+      var mTerm = Math.max(1, Math.round(Number(exp.mortgage_term_years != null ? exp.mortgage_term_years : 30)));
+      var mN = mTerm * 12;
+      var mMo = mRate === 0 ? (mBal / mN) : (mBal * (mRate * Math.pow(1 + mRate, mN)) / (Math.pow(1 + mRate, mN) - 1));
+      mortAnnual = mMo * 12;
+      mortStart = Number(exp.mortgage_start_year || startYear);
+      mortPayoff = mortStart + mTerm - 1;
+    }
 
     var sBtc = Math.max(0, Number(vol.bitcoin != null ? vol.bitcoin : 50)) / 100;
     var sGold = Math.max(0, Number(vol.gold != null ? vol.gold : 15)) / 100;
@@ -196,18 +220,19 @@
         taxable = Math.max(0, taxable * (1 + liqRet));
         ira = Math.max(0, ira * (1 + liqRet));
 
-        // 4 inflated expense buckets
+        // 4 inflated expense buckets + 5th fixed nominal mortgage bucket (never inflated)
         var eduKids = 0;
         for (var k = 0; k < childYears.length; k++) {
           var ca = year - childYears[k];
           if (ca >= 18 && ca <= 21) eduKids++;
         }
+        var mortPay = (mortAnnual > 0 && year >= mortStart && year <= mortPayoff) ? mortAnnual : 0;
         var buckets = (
           livingBase +
           eduKids * eduBase +
           (age >= 65 ? 0 : medMo * 12 * medPersons) +
           propMo * 12
-        ) * cumInf;
+        ) * cumInf + mortPay;
 
         // Other income
         var pension = pensionBase * Math.pow(1 + pensionCola, t);

@@ -835,28 +835,45 @@
     function clampLabelX(xVal) {
       return Math.max(padL + 95, Math.min(W - padR - 95, xVal));
     }
-    if (ch.gap && ch.gap.note) {
-      var midX = clampLabelX((sx(ch.gap.start_date) + sx(ch.gap.end_date)) / 2);
+    var placedLabels = [];
+    function placeGapLabel(rawX, cls, text, fontSize) {
+      var x = clampLabelX(rawX);
+      var y = padT + 14;
+      var maxY = padT + plotH - 8;
+      var guard = 0;
+      while (guard < 12) {
+        var clash = false;
+        for (var pi = 0; pi < placedLabels.length; pi++) {
+          var p = placedLabels[pi];
+          if (Math.abs(x - p.x) < 185 && Math.abs(y - p.y) < 14) {
+            clash = true;
+            break;
+          }
+        }
+        if (!clash) break;
+        y += 14;
+        if (y > maxY) {
+          y = maxY;
+          break;
+        }
+        guard++;
+      }
+      placedLabels.push({ x: x, y: y });
       parts.push(
-        '<text class="gap-note" x="' + midX.toFixed(1) + '" y="' + (padT + 14) + '" text-anchor="middle" font-size="11" fill="' + cLbl + '" opacity="0.85">' +
-        esc(ch.gap.note) + "</text>"
+        '<text class="' + cls + '" x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" text-anchor="middle" font-size="' + fontSize + '" fill="' + cLbl + '" opacity="0.88">' +
+        esc(text) + "</text>"
       );
     }
-    (ch.internal_gaps || []).forEach(function (ig, idx) {
+    if (ch.gap && ch.gap.note) {
+      placeGapLabel((sx(ch.gap.start_date) + sx(ch.gap.end_date)) / 2, "gap-note", ch.gap.note, "11");
+    }
+    (ch.internal_gaps || []).forEach(function (ig) {
       if (ig.note) {
-        var iMidX = clampLabelX((sx(ig.start_date) + sx(ig.end_date)) / 2);
-        parts.push(
-          '<text class="internal-gap-note" x="' + iMidX.toFixed(1) + '" y="' + (padT + 28 + idx * 14) + '" text-anchor="middle" font-size="10.5" fill="' + cLbl + '" opacity="0.85">' +
-          esc(ig.note) + "</text>"
-        );
+        placeGapLabel((sx(ig.start_date) + sx(ig.end_date)) / 2, "internal-gap-note", ig.note, "10.5");
       }
     });
     if (ch.trailing_gap && ch.trailing_gap.note) {
-      var tMidX = clampLabelX((sx(ch.trailing_gap.start_date) + sx(ch.trailing_gap.end_date)) / 2);
-      parts.push(
-        '<text class="trailing-gap-note" x="' + tMidX.toFixed(1) + '" y="' + (padT + 42) + '" text-anchor="middle" font-size="10.5" fill="' + cLbl + '" opacity="0.85">' +
-        esc(ch.trailing_gap.note) + "</text>"
-      );
+      placeGapLabel((sx(ch.trailing_gap.start_date) + sx(ch.trailing_gap.end_date)) / 2, "trailing-gap-note", ch.trailing_gap.note, "10.5");
     }
     var firstD = allDates.slice().sort()[0];
     var lastD = allDates.slice().sort().slice(-1)[0];
@@ -878,6 +895,50 @@
   }
 
   // ---------------- Version 2: Expense Projection, Capacity, Monte Carlo ----------------
+  function calcMonthlyPI(balance, ratePct, termYears) {
+    var bal = Math.max(0, Number(balance || 0));
+    var n = Math.max(1, Math.round(Number(termYears || 30))) * 12;
+    if (bal <= 0) return 0;
+    var r = Math.max(0, Number(ratePct || 0)) / 100 / 12;
+    if (r === 0) return bal / n;
+    var f = Math.pow(1 + r, n);
+    return bal * (r * f) / (f - 1);
+  }
+
+  function updateMortgagePreview() {
+    var balEl = el("exp-mort-bal");
+    var rateEl = el("exp-mort-rate");
+    var termEl = el("exp-mort-term");
+    var startEl = el("exp-mort-start");
+    var prevEl = el("exp-mort-preview");
+    if (!balEl || !rateEl || !termEl) return;
+    var bal = Math.max(0, Number(balEl.value || 0));
+    var rate = Math.max(0, Number(rateEl.value || 0));
+    var term = Number(termEl.value || 30);
+    var startYr = Number((startEl && startEl.value) || (new Date().getFullYear() + 1));
+    [30, 20, 15, 10].forEach(function (t, i) {
+      if (termEl.options[i]) {
+        var mo = calcMonthlyPI(bal, rate, t);
+        termEl.options[i].textContent = bal > 0
+          ? (t + " yr fixed — $" + mo.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + "/mo")
+          : (t + " yr fixed");
+      }
+    });
+    if (prevEl) {
+      if (bal > 0) {
+        var moSel = calcMonthlyPI(bal, rate, term);
+        var totInt = Math.max(0, Math.round(moSel * term * 12 - bal));
+        var payoffYr = startYr + term - 1;
+        prevEl.textContent =
+          "Fixed P&I: $" + moSel.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) +
+          "/mo (" + fmtUsd(moSel * 12) + "/yr, never inflated) · Payoff " + payoffYr +
+          " · Total interest " + fmtUsd(totInt) + ". ARM (5/7/10 adjusts) not modeled.";
+      } else {
+        prevEl.textContent = "Fixed P&I is never inflated. ARM (5/7/10 adjusts) is not modeled.";
+      }
+    }
+  }
+
   function renderExpensesChart(exp) {
     var box = el("exp-chart-box");
     if (!box || !exp || !exp.rows || !exp.rows.length) return;
@@ -895,6 +956,7 @@
       education: "#f59e0b",
       medical: "#f87171",
       property_tax: "#34d399",
+      mortgage: "#fb923c",
       tax: "#a78bfa"
     };
 
@@ -904,6 +966,7 @@
       '<span style="color:' + colors.education + '">■ Education</span>' +
       '<span style="color:' + colors.medical + '">■ Medical</span>' +
       '<span style="color:' + colors.property_tax + '">■ Property tax</span>' +
+      '<span style="color:' + colors.mortgage + '">■ Mortgage</span>' +
       '<span style="color:' + colors.tax + '">■ Tax (guess)</span>' +
       "</div>";
 
@@ -917,7 +980,7 @@
 
     var step = plotW / rows.length;
     var bw = Math.max(4, step * 0.72);
-    var keys = ["living", "education", "medical", "property_tax", "tax"];
+    var keys = ["living", "education", "medical", "property_tax", "mortgage", "tax"];
     rows.forEach(function (r, idx) {
       var x = padL + idx * step + (step - bw) / 2;
       var curY = padT + plotH;
@@ -927,6 +990,7 @@
         (r.education ? (", Edu " + fmtUsd(r.education)) : "") +
         (r.medical ? (", Med " + fmtUsd(r.medical)) : "") +
         ", Prop " + fmtUsd(r.property_tax) +
+        (r.mortgage ? (", Mortgage " + fmtUsd(r.mortgage)) : "") +
         ", Tax " + fmtUsd(r.tax) +
         (r.other_income ? (", −Income " + fmtUsd(r.other_income)) : "") + ")"
       );
@@ -959,6 +1023,19 @@
         "Inflated " + exp.inflation_pct + "%/yr · Ages " + exp.start_age + "–" + exp.end_age +
         " · " + exp.filing_status + (exp.dob_assumed ? " (DOB assumed age 50)" : "");
     }
+    var ms = exp.mortgage_summary || {};
+    var mortSumEl = el("exp-mort-summary");
+    if (mortSumEl) {
+      if (ms.balance > 0) {
+        mortSumEl.textContent =
+          "Mortgage: " + fmtUsd(ms.balance) + " at " + ms.rate_pct + "% (" + ms.term_years + "yr fixed) → $" +
+          Number(ms.monthly_payment || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) +
+          "/mo (" + fmtUsd(ms.annual_payment) + "/yr fixed nominal, never inflated) · Payoff " + ms.payoff_year +
+          " · Total interest " + fmtUsd(ms.total_interest) + ".";
+      } else {
+        mortSumEl.textContent = "";
+      }
+    }
     renderExpensesChart(exp);
 
     var tbody = el("exp-body");
@@ -973,6 +1050,7 @@
           "<td>" + (r.education ? fmtUsd(r.education) : "—") + "</td>" +
           "<td>" + (r.medical ? fmtUsd(r.medical) : "$0") + "</td>" +
           "<td>" + fmtUsd(r.property_tax) + "</td>" +
+          "<td>" + (r.mortgage ? fmtUsd(r.mortgage) : "—") + "</td>" +
           "<td>" + (r.other_income ? ("−" + fmtUsd(r.other_income)) : "—") + "</td>" +
           "<td>" + fmtUsd(r.tax) + "</td>" +
           "<td><strong>" + fmtUsd(r.net_total) + "</strong></td></tr>";
@@ -988,6 +1066,11 @@
     if (el("exp-med-persons")) el("exp-med-persons").value = ei.medical_persons != null ? ei.medical_persons : 2;
     if (el("exp-prop-mo")) el("exp-prop-mo").value = ei.property_tax_monthly != null ? ei.property_tax_monthly : 1000;
     if (el("exp-inf")) el("exp-inf").value = ei.inflation_pct != null ? ei.inflation_pct : 6;
+    if (el("exp-mort-bal")) el("exp-mort-bal").value = ei.mortgage_balance != null ? ei.mortgage_balance : 0;
+    if (el("exp-mort-rate")) el("exp-mort-rate").value = ei.mortgage_rate_pct != null ? ei.mortgage_rate_pct : 6.5;
+    if (el("exp-mort-term")) el("exp-mort-term").value = String(ei.mortgage_term_years != null ? ei.mortgage_term_years : 30);
+    if (el("exp-mort-start")) el("exp-mort-start").value = ei.mortgage_start_year || "";
+    updateMortgagePreview();
     if (el("tax-pension")) el("tax-pension").value = ti.pension_annual || 0;
     if (el("tax-dividends")) el("tax-dividends").value = ti.dividends_annual || 0;
     if (el("tax-wages")) el("tax-wages").value = ti.wages_annual || 0;
@@ -1018,7 +1101,7 @@
     var legend =
       '<div class="chart-legend">' +
       '<span style="color:' + cAct + '">━ Liquid portfolio (spending capacity)</span>' +
-      '<span style="color:' + cStd + '">┄ Net worth (Liquid + Home, home never drawn)</span>' +
+      '<span style="color:' + cStd + '">┄ Net worth (Liquid + Home − Mortgage, home never drawn)</span>' +
       "</div>";
 
     var parts = ['<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Capacity liquid and net worth projection chart">'];
@@ -1037,6 +1120,7 @@
       var tip = esc(
         r.year + " (Age " + r.age + ") · Liquid " + fmtCompactUsd(r.liquid) +
         " · Home " + fmtCompactUsd(r.home) +
+        (r.mortgage_balance ? (" · Mortgage " + fmtCompactUsd(r.mortgage_balance)) : "") +
         " · Net worth " + fmtCompactUsd(r.net_worth) +
         " · Draw " + fmtUsd(draw)
       );
@@ -1079,9 +1163,10 @@
       var v = d.capacity.volatility_pct || {};
       var m = d.capacity.monte_carlo || {};
       assEl.textContent =
-        "Assumptions (independent normal draws, yearly rebalance to STANDARD, same expense/tax/draw/RMD model): " +
+        "Assumptions (independent normal draws, yearly rebalance to STANDARD, same expense/mortgage/tax/draw/RMD model): " +
         "vols BTC " + v.bitcoin + "% · Gold " + v.gold + "% · Equities " + v.equities + "% · Cash " + v.cash +
-        "% · Home " + v.home + "%, inflation SD " + m.inflation_sd_pct + "%.";
+        "% (effective Cash mean " + (d.capacity.effective_cash_growth_pct != null ? d.capacity.effective_cash_growth_pct : 0) +
+        "%) · Home " + v.home + "%, inflation SD " + m.inflation_sd_pct + "%.";
     }
   }
 
@@ -1106,6 +1191,8 @@
       expenseInputs: exp.inputs,
       taxInputs: exp.tax_inputs,
       growthPct: cap.growth_pct,
+      effectiveCashGrowthPct: cap.effective_cash_growth_pct,
+      mortgageSummary: exp.mortgage_summary,
       volatilityPct: cap.volatility_pct,
       monteCarlo: cap.monte_carlo
     });
@@ -1131,6 +1218,18 @@
           " (blended liquid growth " + cap.blended_liquid_growth_pct + "%/yr · home grows to " +
           fmtUsd(cap.net_worth_at_80_nominal - cap.liquid_at_80_nominal) + ", never drawn)" +
           (warn ? (' · <span class="neg">Liquid depleted at age ' + cap.depleted_age + "</span>") : "");
+      }
+    }
+
+    var strcEl = el("cap-strc-note");
+    if (strcEl) {
+      if (empty) {
+        strcEl.textContent = "";
+      } else {
+        var cashIdle = (cap.growth_pct && cap.growth_pct.cash != null) ? cap.growth_pct.cash : 0;
+        strcEl.textContent =
+          "Effective Cash bucket growth: " + cap.effective_cash_growth_pct + "%/yr (" +
+          cap.strc_share_pct + "% STRC at " + cap.strc_yield_pct + "% ROC yield + idle cash at " + cashIdle + "%).";
       }
     }
 
@@ -1164,6 +1263,7 @@
     if (el("gr-gold")) el("gr-gold").value = gr.gold != null ? gr.gold : 2;
     if (el("gr-eq")) el("gr-eq").value = gr.equities != null ? gr.equities : 6;
     if (el("gr-cash")) el("gr-cash").value = gr.cash != null ? gr.cash : 0;
+    if (el("gr-strc")) el("gr-strc").value = gr.strc_yield_pct != null ? gr.strc_yield_pct : 10;
     if (el("gr-home")) el("gr-home").value = gr.home != null ? gr.home : 2;
     if (el("vol-btc")) el("vol-btc").value = vol.bitcoin != null ? vol.bitcoin : 50;
     if (el("vol-gold")) el("vol-gold").value = vol.gold != null ? vol.gold : 15;
@@ -1556,6 +1656,14 @@
       }
     });
 
+    ["exp-mort-bal", "exp-mort-rate", "exp-mort-term", "exp-mort-start"].forEach(function (id) {
+      var fld = el(id);
+      if (fld) {
+        fld.addEventListener("input", updateMortgagePreview);
+        fld.addEventListener("change", updateMortgagePreview);
+      }
+    });
+
     if (el("form-exp-inputs")) {
       el("form-exp-inputs").addEventListener("submit", async function (ev) {
         ev.preventDefault();
@@ -1571,7 +1679,11 @@
             medical_per_person_monthly: d.medical_per_person_monthly,
             medical_persons: d.medical_persons,
             property_tax_monthly: d.property_tax_monthly,
-            inflation_pct: d.inflation_pct
+            inflation_pct: d.inflation_pct,
+            mortgage_balance: d.mortgage_balance || 0,
+            mortgage_rate_pct: d.mortgage_rate_pct || 6.5,
+            mortgage_term_years: d.mortgage_term_years || 30,
+            mortgage_start_year: d.mortgage_start_year || 0
           },
           tax_inputs: {
             pension_annual: d.pension_annual,
@@ -1606,6 +1718,7 @@
             gold: d.g_gold,
             equities: d.g_equities,
             cash: d.g_cash,
+            strc_yield_pct: d.g_strc_yield_pct,
             home: d.g_home
           },
           volatility_pct: {
