@@ -1024,17 +1024,24 @@ class LocalStore:
                     shown += f"\n… and {len(errs) - 12} more"
                 return None, f"REJECTED — nothing changed:\n{shown}", []
             new_accts = pc.new_accounts_in_upload(lots, fixed, registry=accounts)
+            skipped_ambiguous: list[str] = []
             merged, ins, derrs, collapses = pc.merge_upload_detailed(
-                lots, fixed, registry=accounts
+                lots, fixed, registry=accounts, skipped_out=skipped_ambiguous
             )
             if derrs:
                 return None, "REJECTED — nothing changed:\n" + "\n".join(derrs), []
-            updated = len(fixed) - len(ins)
+            updated = max(0, len(fixed) - len(ins) - len(skipped_ambiguous))
             pc.save_portfolio(str(self.portfolio_csv), merged)
             self._sync_accounts(merged, accounts)
             full, _short = pc.upload_result_text(
                 len(fixed), updated, len(ins), filename, collapses=collapses
             )
+            if skipped_ambiguous:
+                full = (
+                    f"{full}\n"
+                    f"Skipped {len(skipped_ambiguous)} ambiguous row(s) to avoid duplicates:\n"
+                    + "\n".join(f"- {w}" for w in skipped_ambiguous[:10])
+                )
             if new_accts:
                 full = (
                     f"{full}\n"
@@ -1291,6 +1298,35 @@ class LocalStore:
                 msg += "\n" + pc.format_cash_collapse_notice(collapses, mode="load")
             return self.build_dashboard(), msg
 
+    def erase_all_data(self, confirm: str) -> tuple[dict | None, str]:
+        """Wipe local app data files (portfolio, profile, drift log, prices
+        cache, accounts registry) so the user returns to a fresh empty Get
+        Started dashboard. Encrypted backups in the backup folder are NEVER
+        touched."""
+        with self.lock:
+            if pc._s(confirm).upper() != "ERASE":
+                return None, "Type ERASE in the confirmation box to erase all local app data."
+            removed = []
+            for p in (
+                self.portfolio_csv,
+                self.profile_json,
+                self.drift_log,
+                self.prices_cache,
+                self.accounts_json,
+            ):
+                if p.exists():
+                    try:
+                        p.unlink()
+                        removed.append(p.name)
+                    except OSError as exc:
+                        return None, f"Could not remove {p.name}: {exc}"
+            return (
+                self.build_dashboard(),
+                f"Erased local app data ({', '.join(removed) or 'already empty'}). "
+                "Your encrypted backups in the backup folder were NOT touched. "
+                "You can now upload a clean CSV + settings JSON or restore a backup.",
+            )
+
     def seed_drift(self, date_str: str, liquid, home) -> tuple[dict | None, str]:
         with self.lock:
             row, msg = pc.seed_drift_baseline(str(self.drift_log), date_str, liquid, home)
@@ -1545,6 +1581,8 @@ def make_handler(store: LocalStore, token: str, static_dir: Path = STATIC_DIR):
                     str(body.get("set_name") or ""),
                     str(body.get("passphrase") or ""),
                 )
+            elif path == "/api/erase-all":
+                dash, msg = store.erase_all_data(str(body.get("confirm") or ""))
             elif path == "/api/drift/seed":
                 dash, msg = store.seed_drift(
                     body.get("date"), body.get("liquid"), body.get("home")

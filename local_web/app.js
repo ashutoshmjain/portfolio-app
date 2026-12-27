@@ -254,14 +254,20 @@
       '<div class="card"><div class="card-title">Liquid</div><div class="card-value">' + esc(normDash(ov.liquid_fmt)) + "</div></div>",
       '<div class="card"><div class="card-title">Home</div><div class="card-value">' + esc(normDash(ov.home_value_fmt)) + "</div></div>"
     ];
-    (ov.cards || []).forEach(function (c) {
+    // Space layout: MAGI / Gains headroom on top; post-65 AGI guardrail lives in Rough Cut.
+    var sortedCards = (ov.cards || []).filter(function (c) {
+      return String(c.title || "").toLowerCase().indexOf("guardrail") === -1;
+    }).sort(function (a, b) {
+      var aMagi = String(a.title || "").toLowerCase().indexOf("headroom") !== -1 ? 0 : 1;
+      var bMagi = String(b.title || "").toLowerCase().indexOf("headroom") !== -1 ? 0 : 1;
+      return aMagi - bMagi;
+    });
+    sortedCards.forEach(function (c) {
       var title = String(c.title || "");
       var isDrift = title.toLowerCase().indexOf("drift") !== -1;
-      var isMagiOrGuardrail =
-        title.toLowerCase().indexOf("headroom") !== -1 ||
-        title.toLowerCase().indexOf("guardrail") !== -1;
+      var isMagi = title.toLowerCase().indexOf("headroom") !== -1;
 
-      if (isMagiOrGuardrail && !setupReady) {
+      if (isMagi && !setupReady) {
         cardsHtml.push(
           '<div class="card"><div class="card-title">' + esc(title) + "</div>" +
           '<div class="card-value">—</div>' +
@@ -508,14 +514,16 @@
           "<td>—</td>" +
           "<td>—</td></tr>";
       }
-      var devCls = r.dev_pp == null ? "" : (r.dev_pp < 0 ? "neg" : "pos");
-      var rebCls = r.rebal == null ? "" : (r.rebal < 0 ? "neg" : "pos");
+      // Consistent color meaning: over target (trim) = neg, under target (add) = pos — no green/red flips
+      var isOver = r.dev_pp != null && r.dev_pp > 0;
+      var isUnder = r.dev_pp != null && r.dev_pp < 0;
+      var allocCls = isOver ? "neg" : (isUnder ? "pos" : "");
       return "<tr><td>" + esc(r.bucket) + "</td>" +
         "<td>" + esc(normDash(r.actual_fmt)) + "</td>" +
         "<td>" + esc(normDash(r.actual_pct_fmt)) + "</td>" +
         "<td>" + esc(normDash(r.target_pct_fmt)) + "</td>" +
-        '<td class="' + devCls + '">' + esc(normDash(r.dev_pp_fmt)) + "</td>" +
-        '<td class="' + rebCls + '">' + esc(normDash(r.rebal_fmt)) + "</td></tr>";
+        '<td class="' + allocCls + '">' + esc(normDash(r.dev_pp_fmt)) + "</td>" +
+        '<td class="' + allocCls + '">' + esc(normDash(r.rebal_fmt)) + "</td></tr>";
     }).join("");
     renderAllocationChart(a);
   }
@@ -758,16 +766,45 @@
         );
       }
     }
-    if (state.showStandard && ch.standard_dates && ch.standard_dates.length >= 2) {
-      parts.push('<polyline class="series-standard" fill="none" stroke="' + cStd + '" stroke-width="2.2" stroke-dasharray="7 5" points="' + poly(ch.standard_dates, ch.standard) + '"/>');
-    } else if (state.showStandard && ch.standard_dates && ch.standard_dates.length === 1) {
-      parts.push('<circle cx="' + sx(ch.standard_dates[0]).toFixed(1) + '" cy="' + sy(ch.standard[0]).toFixed(1) + '" r="4" fill="' + cStd + '"/>');
+    // Internal gaps between logged closes (>45 days): faint dotted connector + label
+    (ch.internal_gaps || []).forEach(function (ig) {
+      parts.push(
+        '<polyline class="internal-gap-actual" fill="none" stroke="' + cAct + '" stroke-width="1.6" stroke-dasharray="2 6" opacity="0.5" points="' +
+        sx(ig.start_date).toFixed(1) + "," + sy(ig.start_val).toFixed(1) + " " +
+        sx(ig.end_date).toFixed(1) + "," + sy(ig.end_val).toFixed(1) + '"/>'
+      );
+    });
+    if (state.showStandard) {
+      (ch.standard_internal_gaps || []).forEach(function (ig) {
+        parts.push(
+          '<polyline class="internal-gap-standard" fill="none" stroke="' + cStd + '" stroke-width="1.6" stroke-dasharray="2 6" opacity="0.5" points="' +
+          sx(ig.start_date).toFixed(1) + "," + sy(ig.start_val).toFixed(1) + " " +
+          sx(ig.end_date).toFixed(1) + "," + sy(ig.end_val).toFixed(1) + '"/>'
+        );
+      });
     }
-    if (ch.actual_dates && ch.actual_dates.length >= 2) {
-      parts.push('<polyline class="series-actual" fill="none" stroke="' + cAct + '" stroke-width="2.5" points="' + poly(ch.actual_dates, ch.actual) + '"/>');
-    } else if (ch.actual_dates && ch.actual_dates.length === 1) {
-      parts.push('<circle cx="' + sx(ch.actual_dates[0]).toFixed(1) + '" cy="' + sy(ch.actual[0]).toFixed(1) + '" r="4.5" fill="' + cAct + '"/>');
+    var stdSegs = (ch.standard_segments && ch.standard_segments.length)
+      ? ch.standard_segments
+      : ((ch.standard_dates && ch.standard_dates.length) ? [{ dates: ch.standard_dates, values: ch.standard }] : []);
+    if (state.showStandard) {
+      stdSegs.forEach(function (seg) {
+        if (seg.dates.length >= 2) {
+          parts.push('<polyline class="series-standard" fill="none" stroke="' + cStd + '" stroke-width="2.2" stroke-dasharray="7 5" points="' + poly(seg.dates, seg.values) + '"/>');
+        } else if (seg.dates.length === 1) {
+          parts.push('<circle cx="' + sx(seg.dates[0]).toFixed(1) + '" cy="' + sy(seg.values[0]).toFixed(1) + '" r="4" fill="' + cStd + '"/>');
+        }
+      });
     }
+    var actSegs = (ch.actual_segments && ch.actual_segments.length)
+      ? ch.actual_segments
+      : ((ch.actual_dates && ch.actual_dates.length) ? [{ dates: ch.actual_dates, values: ch.actual }] : []);
+    actSegs.forEach(function (seg) {
+      if (seg.dates.length >= 2) {
+        parts.push('<polyline class="series-actual" fill="none" stroke="' + cAct + '" stroke-width="2.5" points="' + poly(seg.dates, seg.values) + '"/>');
+      } else if (seg.dates.length === 1) {
+        parts.push('<circle cx="' + sx(seg.dates[0]).toFixed(1) + '" cy="' + sy(seg.values[0]).toFixed(1) + '" r="4.5" fill="' + cAct + '"/>');
+      }
+    });
     // Interactive hover/tap hit points on every logged close
     var stdByDate = {};
     if (ch.standard_dates && ch.standard) {
@@ -795,17 +832,29 @@
         "<title>" + tpTip + "</title></circle>"
       );
     }
+    function clampLabelX(xVal) {
+      return Math.max(padL + 95, Math.min(W - padR - 95, xVal));
+    }
     if (ch.gap && ch.gap.note) {
-      var midX = (sx(ch.gap.start_date) + sx(ch.gap.end_date)) / 2;
+      var midX = clampLabelX((sx(ch.gap.start_date) + sx(ch.gap.end_date)) / 2);
       parts.push(
         '<text class="gap-note" x="' + midX.toFixed(1) + '" y="' + (padT + 14) + '" text-anchor="middle" font-size="11" fill="' + cLbl + '" opacity="0.85">' +
         esc(ch.gap.note) + "</text>"
       );
     }
+    (ch.internal_gaps || []).forEach(function (ig, idx) {
+      if (ig.note) {
+        var iMidX = clampLabelX((sx(ig.start_date) + sx(ig.end_date)) / 2);
+        parts.push(
+          '<text class="internal-gap-note" x="' + iMidX.toFixed(1) + '" y="' + (padT + 28 + idx * 14) + '" text-anchor="middle" font-size="10.5" fill="' + cLbl + '" opacity="0.85">' +
+          esc(ig.note) + "</text>"
+        );
+      }
+    });
     if (ch.trailing_gap && ch.trailing_gap.note) {
-      var tMidX = (sx(ch.trailing_gap.start_date) + sx(ch.trailing_gap.end_date)) / 2;
+      var tMidX = clampLabelX((sx(ch.trailing_gap.start_date) + sx(ch.trailing_gap.end_date)) / 2);
       parts.push(
-        '<text class="trailing-gap-note" x="' + tMidX.toFixed(1) + '" y="' + (padT + 28) + '" text-anchor="middle" font-size="10.5" fill="' + cLbl + '" opacity="0.85">' +
+        '<text class="trailing-gap-note" x="' + tMidX.toFixed(1) + '" y="' + (padT + 42) + '" text-anchor="middle" font-size="10.5" fill="' + cLbl + '" opacity="0.85">' +
         esc(ch.trailing_gap.note) + "</text>"
       );
     }
@@ -1471,6 +1520,24 @@
         showMessage(err.message, true);
       }
     });
+
+    if (el("form-erase-all")) {
+      el("form-erase-all").addEventListener("submit", async function (ev) {
+        ev.preventDefault();
+        setFormMsg("msg-erase-all", "");
+        var inp = el("erase-confirm-input");
+        var confirmVal = inp ? inp.value.trim() : "";
+        try {
+          var res = await apiPost("/api/erase-all", { confirm: confirmVal });
+          if (inp) inp.value = "";
+          applyDashboard(res.dashboard);
+          showMessage(res.message, false);
+        } catch (err) {
+          setFormMsg("msg-erase-all", err.message);
+          showMessage(err.message, true);
+        }
+      });
+    }
 
     el("form-setup").addEventListener("submit", async function (ev) {
       ev.preventDefault();

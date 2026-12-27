@@ -69,12 +69,12 @@
     var fedOrd = married
       ? [[23850 * s, 0.10], [96950 * s, 0.12], [206700 * s, 0.22], [394600 * s, 0.24], [501050 * s, 0.32], [751600 * s, 0.35], [Infinity, 0.37]]
       : [[11925 * s, 0.10], [48475 * s, 0.12], [103350 * s, 0.22], [197300 * s, 0.24], [250525 * s, 0.32], [626350 * s, 0.35], [Infinity, 0.37]];
-    var ltcg0 = (married ? 96700 : 48350) * s;
+    var ltcg0 = (married ? 98900 : 49450) * s;
     var ltcg15 = (married ? 600050 : 533400) * s;
     var caStd = (married ? 11080 : 5540) * s;
     var caBr = married
-      ? [[21512 * s, 0.01], [50998 * s, 0.02], [80490 * s, 0.04], [111732 * s, 0.06], [141212 * s, 0.08], [721314 * s, 0.093], [865574 * s, 0.103], [1442628 * s, 0.113], [Infinity, 0.123]]
-      : [[10756 * s, 0.01], [25499 * s, 0.02], [40245 * s, 0.04], [55866 * s, 0.06], [70606 * s, 0.08], [360659 * s, 0.093], [432787 * s, 0.103], [721314 * s, 0.113], [Infinity, 0.123]];
+      ? [[20824 * s, 0.01], [49368 * s, 0.02], [77918 * s, 0.04], [108162 * s, 0.06], [136700 * s, 0.08], [698274 * s, 0.093], [837922 * s, 0.103], [1396542 * s, 0.113], [Infinity, 0.123]]
+      : [[10412 * s, 0.01], [24684 * s, 0.02], [38959 * s, 0.04], [54081 * s, 0.06], [68350 * s, 0.08], [349137 * s, 0.093], [418961 * s, 0.103], [698271 * s, 0.113], [Infinity, 0.123]];
 
     var fedTax = progressiveTax(ordTaxable, fedOrd);
     if (cgTaxable > 0) {
@@ -100,6 +100,11 @@
   function parseBirthYear(s) {
     var m = String(s || "").trim().match(/^(\d{4})/);
     return m ? Number(m[1]) : null;
+  }
+
+  function sampleBucketReturn(mu, sigma, randn) {
+    if (!sigma || sigma <= 0) return mu;
+    return Math.exp((mu - 0.5 * sigma * sigma) + sigma * randn()) - 1.0;
   }
 
   function runMonteCarlo(params) {
@@ -181,11 +186,11 @@
           cumInf *= (1 + drawInf);
         }
 
-        // Independent normal draws for each liquid bucket, rebalanced yearly to STANDARD
-        var rBtc = Math.max(-0.95, mBtc + sBtc * randn());
-        var rGold = Math.max(-0.95, mGold + sGold * randn());
-        var rEq = Math.max(-0.95, mEq + sEq * randn());
-        var rCash = Math.max(-0.95, mCash + sCash * randn());
+        // Log-normal independent draws per liquid bucket (geometric compounding), rebalanced yearly to STANDARD
+        var rBtc = sampleBucketReturn(mBtc, sBtc, randn);
+        var rGold = sampleBucketReturn(mGold, sGold, randn);
+        var rEq = sampleBucketReturn(mEq, sEq, randn);
+        var rCash = sampleBucketReturn(mCash, sCash, randn);
         var liqRet = wBtc * rBtc + wGold * rGold + wEq * rEq + wCash * rCash;
 
         taxable = Math.max(0, taxable * (1 + liqRet));

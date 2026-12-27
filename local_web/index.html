@@ -42,6 +42,7 @@
         <a href="#holdings" data-section="holdings">Holdings</a>
         <a href="#allocation" data-section="allocation">Allocation</a>
         <a href="#drift" data-section="drift">Drift</a>
+        <a href="#upload" data-section="upload">Upload</a>
         <a href="#backup" data-section="backup">Backup</a>
         <a href="#how" data-section="how">How This Works</a>
       </div>
@@ -96,7 +97,7 @@
             <p>All data stays private on this computer. Choose how you want to start:</p>
             <div class="empty-guide-actions">
               <a class="btn primary" href="#backup">Restore encrypted backup</a>
-              <a class="btn secondary" href="#backup">Upload holdings CSV + settings JSON</a>
+              <a class="btn secondary" href="#upload">Upload holdings CSV + settings JSON</a>
               <a class="btn secondary" href="#holdings">Add first holding</a>
               <a class="btn secondary" href="#how">Complete one-time setup</a>
             </div>
@@ -409,6 +410,68 @@
           </form>
         </section>
 
+        <section id="upload" class="panel" data-panel="upload">
+          <h2>Upload &amp; Templates</h2>
+          <div class="subcard full-card" role="note">
+            <h3>Easiest way to prepare your CSV &amp; settings JSON</h3>
+            <p class="hint">
+              <strong>Tip — use an AI chatbot:</strong> take screenshots of your bank and brokerage account holdings
+              (hide or crop account numbers if you are a privacy maximalist), paste them into your favorite AI chatbot,
+              and ask it to cast your holdings into the CSV template and your assumptions into the settings JSON template below.
+            </p>
+            <p class="hint">
+              <strong>Holdings CSV columns:</strong>
+              <code>bank, account, account_type, asset, shares, cost_per_share, acquired_date, sold_date, sale_price_per_share</code>
+              (use <code>CASH_USD</code> for cash balances; matching is case- and whitespace-insensitive; cost/date blanks match and fill existing lots without duplicating).<br>
+              <strong>Settings JSON (<code>format_version: 2</code>):</strong>
+              <code>profile</code> (<code>dob</code>, <code>family_size</code>, <code>home_value</code>, <code>home_purchase_price</code>),
+              <code>expense_inputs</code> (buckets + <code>child_dobs</code>), <code>tax_inputs</code>, <code>growth_pct</code>, <code>volatility_pct</code>, <code>monte_carlo</code>.
+              Sample templates in the repo:
+              <a href="https://github.com/ashutoshmjain/portfolio-app/tree/main/sample-data" target="_blank" rel="noopener noreferrer">sample-data/sample-holdings.csv &amp; sample-settings.json</a>.
+            </p>
+          </div>
+
+          <div class="action-grid equal-cards">
+            <form id="form-upload-csv" class="subcard form-card backup-card" novalidate>
+              <div class="backup-card-body">
+                <h3>Upload template CSV</h3>
+                <p class="hint">Matches equities by account + ticker (+ acquired date when known; cost is an attribute, never identity) and overwrites each account's <code>CASH_USD</code> balance. <strong>Uploads never delete existing rows.</strong></p>
+                <div class="form-row">
+                  <label>Template CSV file <input type="file" id="csv-file-input" accept=".csv,text/csv"></label>
+                </div>
+                <div class="form-msg hidden" id="msg-upload-csv" role="alert"></div>
+                <pre id="backup-csv-result" class="banner-text hidden" style="margin-top:6px"></pre>
+              </div>
+              <div class="backup-card-footer">
+                <button type="submit" class="btn primary">Upload &amp; merge CSV</button>
+              </div>
+            </form>
+
+            <form id="form-upload-settings" class="subcard form-card backup-card" novalidate>
+              <div class="backup-card-body">
+                <h3>Import settings JSON (format v2)</h3>
+                <p class="hint">Imports profile, expense buckets, child DOBs, tax/other-income components, 5-bucket growth, and Monte Carlo volatility settings. Empty or null fields never erase existing saved values.</p>
+                <div class="form-row">
+                  <label>Settings JSON file <input type="file" id="settings-file-input" accept=".json,application/json"></label>
+                </div>
+                <div class="form-msg hidden" id="msg-upload-settings" role="alert"></div>
+              </div>
+              <div class="backup-card-footer">
+                <button type="submit" class="btn secondary">Import settings JSON</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="subcard warn-card full-card" role="note">
+            <h3>Download plaintext CSV &amp; settings JSON</h3>
+            <p><strong>Plaintext CSV and settings JSON downloads are not encrypted and not passphrase-protected</strong> — anyone with the files can read your holdings and assumptions. Use <a href="#backup">Backup</a> for encrypted <code>.rpb</code> backups.</p>
+            <div class="card-footer" style="display:flex;gap:8px;flex-wrap:wrap">
+              <a id="btn-download-csv" class="btn secondary" href="#">Download holdings CSV (plaintext)</a>
+              <a id="btn-download-settings" class="btn secondary" href="#">Download settings JSON (plaintext)</a>
+            </div>
+          </div>
+        </section>
+
         <section id="backup" class="panel" data-panel="backup">
           <h2>Backup</h2>
           <div class="subcard backup-folder-card">
@@ -433,7 +496,7 @@
             <form id="form-backup-run" class="subcard form-card backup-card" novalidate>
               <div class="backup-card-body">
                 <h3>Run single-file encrypted backup (.rpb)</h3>
-                <p class="hint">Encrypts lots, accounts, settings, expense/tax/growth/volatility inputs, drift log, and prices into a <strong>single `.rpb` file</strong> (AES-256-GCM + scrypt + manifest checksum). <strong>No recovery: lost passphrase = lost backup.</strong></p>
+                <p class="hint">Encrypts lots, accounts, settings, expense/tax/growth/volatility inputs, drift log, and prices into a <strong>single <code>.rpb</code> file</strong> (AES-256-GCM + scrypt + manifest checksum). <strong>No recovery: lost passphrase = lost backup.</strong></p>
                 <div class="form-row">
                   <label>Passphrase <input type="password" name="passphrase" autocomplete="new-password" placeholder="Enter passphrase"></label>
                   <label>Confirm passphrase <input type="password" name="confirm_passphrase" autocomplete="new-password" placeholder="Retype passphrase"></label>
@@ -463,43 +526,17 @@
             </form>
           </div>
 
-          <div class="action-grid equal-cards">
-            <div class="subcard warn-card backup-card" role="note">
-              <div class="backup-card-body">
-                <h3>Download plaintext CSV &amp; settings JSON</h3>
-                <p><strong>Plaintext CSV and settings JSON downloads are not encrypted and not passphrase-protected</strong> — anyone with the files can read your holdings and assumptions. Single-file encrypted backup above is the safe default.</p>
-              </div>
-              <div class="backup-card-footer">
-                <a id="btn-download-csv" class="btn secondary" href="#">Download holdings CSV (plaintext)</a>
-                <a id="btn-download-settings" class="btn secondary" href="#">Download settings JSON (plaintext)</a>
-              </div>
-            </div>
-
-            <form id="form-upload-csv" class="subcard form-card backup-card" novalidate>
-              <div class="backup-card-body">
-                <h3>Upload template CSV</h3>
-                <p class="hint">Upserts equities by lot key and overwrites each account's <code>CASH_USD</code> balance (collapsing any legacy duplicate cash rows). <strong>Uploads never delete existing rows.</strong></p>
-                <div class="form-row">
-                  <label>Template CSV file <input type="file" id="csv-file-input" accept=".csv,text/csv"></label>
-                </div>
-                <div class="form-msg hidden" id="msg-upload-csv" role="alert"></div>
-                <pre id="backup-csv-result" class="banner-text hidden" style="margin-top:6px"></pre>
-              </div>
-              <div class="backup-card-footer">
-                <button type="submit" class="btn secondary">Upload &amp; merge CSV</button>
-              </div>
-            </form>
-          </div>
-
-          <form id="form-upload-settings" class="subcard form-card full-card" novalidate>
-            <h3>Import settings JSON (format v2)</h3>
-            <p class="hint">Imports profile, expense buckets, child DOBs, tax/other-income components, 5-bucket growth, and Monte Carlo volatility settings (e.g. from your Muse Space or <code>sample-data/sample-settings.json</code>).</p>
+          <form id="form-erase-all" class="subcard warn-card full-card" novalidate>
+            <h3>Erase all local app data</h3>
+            <p class="hint">Clears local <code>portfolio.csv</code>, <code>profile.json</code>, <code>drift_log.csv</code>, <code>prices_cache.json</code>, and <code>accounts.json</code> so you return to the fresh empty Get Started dashboard for a clean CSV + JSON upload. <strong>Your encrypted backups in the backup folder are never touched.</strong></p>
             <div class="form-row">
-              <label>Settings JSON file <input type="file" id="settings-file-input" accept=".json,application/json"></label>
+              <label>Type <code>ERASE</code> to confirm
+                <input type="text" id="erase-confirm-input" name="confirm" placeholder="Type ERASE" autocomplete="off">
+              </label>
             </div>
-            <div class="form-msg hidden" id="msg-upload-settings" role="alert"></div>
+            <div class="form-msg hidden" id="msg-erase-all" role="alert"></div>
             <div class="card-footer">
-              <button type="submit" class="btn secondary">Import settings JSON</button>
+              <button type="submit" class="btn danger" id="btn-erase-all">Erase all data</button>
             </div>
           </form>
         </section>

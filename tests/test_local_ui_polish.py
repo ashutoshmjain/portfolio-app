@@ -176,16 +176,16 @@ class TestPlaywrightThreeWidths(unittest.TestCase):
                     self.assertTrue(page.locator("#msg-backup-restore").is_visible())
                     self.assertIn("Choose a backup folder", page.locator("#msg-backup-restore").inner_text())
 
-                    # Item 2 & 11: Backup Download & Upload cards aligned and within panel right edge
+                    # Item 2 & 11: Upload CSV & Settings cards aligned and within panel right edge
                     geom = page.evaluate("""() => {
-                        const panel = document.querySelector('#backup').getBoundingClientRect();
-                        const dl = document.querySelector('#backup .warn-card').getBoundingClientRect();
+                        const panel = document.querySelector('#upload').getBoundingClientRect();
                         const ul = document.querySelector('#form-upload-csv').getBoundingClientRect();
+                        const st = document.querySelector('#form-upload-settings').getBoundingClientRect();
                         const mainRect = document.querySelector('#main-content').getBoundingClientRect();
                         return {
                             panelRight: panel.right,
-                            dlTop: dl.top, dlBottom: dl.bottom, dlRight: dl.right,
-                            ulTop: ul.top, ulBottom: ul.bottom, ulRight: ul.right,
+                            dlTop: ul.top, dlBottom: ul.bottom, dlRight: ul.right,
+                            ulTop: st.top, ulBottom: st.bottom, ulRight: st.right,
                             mainWidth: mainRect.width, mainLeft: mainRect.left,
                             vw: window.innerWidth
                         };

@@ -497,16 +497,40 @@
       }
     }
 
-    if (showStandard && stdDates.length >= 2) {
+    // Internal gaps between logged closes (>45 days): faint dotted connector
+    (useChart && chart.internal_gaps ? chart.internal_gaps : []).forEach((ig) => {
       parts.push(
-        `<polyline fill="none" stroke="var(--series-standard)" stroke-width="2" stroke-dasharray="7,5" points="${stdPts}"/>`
+        `<polyline class="internal-gap-actual" fill="none" stroke="var(--series-actual)" stroke-width="1.6" stroke-dasharray="2,6" opacity="0.5" points="${ptXDate(ig.start_date).toFixed(1)},${ptY(ig.start_val).toFixed(1)} ${ptXDate(ig.end_date).toFixed(1)},${ptY(ig.end_val).toFixed(1)}"/>`
       );
+    });
+    if (showStandard && useChart && chart.standard_internal_gaps) {
+      chart.standard_internal_gaps.forEach((ig) => {
+        parts.push(
+          `<polyline class="internal-gap-standard" fill="none" stroke="var(--series-standard)" stroke-width="1.6" stroke-dasharray="2,6" opacity="0.5" points="${ptXDate(ig.start_date).toFixed(1)},${ptY(ig.start_val).toFixed(1)} ${ptXDate(ig.end_date).toFixed(1)},${ptY(ig.end_val).toFixed(1)}"/>`
+        );
+      });
     }
-    if (actDates.length >= 2) {
-      parts.push(
-        `<polyline fill="none" stroke="var(--series-actual)" stroke-width="2.5" points="${actualPts}"/>`
-      );
+
+    const stdSegs = (useChart && chart.standard_segments && chart.standard_segments.length)
+      ? chart.standard_segments
+      : (stdDates.length ? [{ dates: stdDates, values: stdVals }] : []);
+    if (showStandard) {
+      stdSegs.forEach((seg) => {
+        if (seg.dates.length >= 2) {
+          const pts = seg.dates.map((d, i) => `${ptXDate(d).toFixed(1)},${ptY(seg.values[i]).toFixed(1)}`).join(" ");
+          parts.push(`<polyline fill="none" stroke="var(--series-standard)" stroke-width="2" stroke-dasharray="7,5" points="${pts}"/>`);
+        }
+      });
     }
+    const actSegs = (useChart && chart.actual_segments && chart.actual_segments.length)
+      ? chart.actual_segments
+      : (actDates.length ? [{ dates: actDates, values: actVals }] : []);
+    actSegs.forEach((seg) => {
+      if (seg.dates.length >= 2) {
+        const pts = seg.dates.map((d, i) => `${ptXDate(d).toFixed(1)},${ptY(seg.values[i]).toFixed(1)}`).join(" ");
+        parts.push(`<polyline fill="none" stroke="var(--series-actual)" stroke-width="2.5" points="${pts}"/>`);
+      }
+    });
     const stdMap = {};
     stdDates.forEach((d, idx) => { stdMap[d] = stdVals[idx]; });
     actDates.forEach((d, idx) => {
@@ -530,16 +554,25 @@
           `<title>${tpTip}</title></circle>`
       );
     }
+    const clampLabelX = (xVal) => Math.max(padL + 85, Math.min(width - padR - 85, xVal));
     if (gap && gap.note) {
-      const midX = (ptXDate(gap.start_date) + ptXDate(gap.end_date)) / 2;
+      const midX = clampLabelX((ptXDate(gap.start_date) + ptXDate(gap.end_date)) / 2);
       parts.push(
         `<text class="gap-note" x="${midX.toFixed(1)}" y="${padT + 14}" text-anchor="middle" fill="var(--text-muted)" font-size="${axisFont}">${esc(gap.note)}</text>`
       );
     }
+    (useChart && chart.internal_gaps ? chart.internal_gaps : []).forEach((ig, idx) => {
+      if (ig.note) {
+        const iMidX = clampLabelX((ptXDate(ig.start_date) + ptXDate(ig.end_date)) / 2);
+        parts.push(
+          `<text class="internal-gap-note" x="${iMidX.toFixed(1)}" y="${padT + 28 + idx * 14}" text-anchor="middle" fill="var(--text-muted)" font-size="${axisFont - 0.5}">${esc(ig.note)}</text>`
+        );
+      }
+    });
     if (tGap && tGap.note) {
-      const tMidX = (ptXDate(tGap.start_date) + ptXDate(tGap.end_date)) / 2;
+      const tMidX = clampLabelX((ptXDate(tGap.start_date) + ptXDate(tGap.end_date)) / 2);
       parts.push(
-        `<text class="trailing-gap-note" x="${tMidX.toFixed(1)}" y="${padT + 28}" text-anchor="middle" fill="var(--text-muted)" font-size="${axisFont - 0.5}">${esc(tGap.note)}</text>`
+        `<text class="trailing-gap-note" x="${tMidX.toFixed(1)}" y="${padT + 42}" text-anchor="middle" fill="var(--text-muted)" font-size="${axisFont - 0.5}">${esc(tGap.note)}</text>`
       );
     }
 
@@ -810,18 +843,22 @@
     const allocBody = document.getElementById("alloc-tbody");
     if (allocBody) {
       allocBody.innerHTML = (data.view3 || [])
-        .map(
-          (r) =>
+        .map((r) => {
+          const isOver = typeof r.deviation_pp === "number" && r.deviation_pp > 0;
+          const isUnder = typeof r.deviation_pp === "number" && r.deviation_pp < 0;
+          const cls = isOver ? " neg" : isUnder ? " pos" : "";
+          return (
             `<tr>` +
             `<td>${esc(r.bucket)}</td>` +
             `<td class="num">${esc(r.actual_fmt)}</td>` +
             `<td class="num">${esc(r.actual_pct_fmt)}</td>` +
             `<td class="num">${esc(r.target_pct_fmt)}</td>` +
             `<td class="num">${esc(r.target_dollar_fmt)}</td>` +
-            `<td class="num${r.deviation_neg ? " neg" : ""}">${esc(r.deviation_pp_fmt)}</td>` +
-            `<td class="num${r.rebalance_neg ? " neg" : ""}">${esc(r.rebalance_fmt)}</td>` +
+            `<td class="num${cls}">${esc(r.deviation_pp_fmt)}</td>` +
+            `<td class="num${cls}">${esc(r.rebalance_fmt)}</td>` +
             `</tr>`
-        )
+          );
+        })
         .join("");
     }
     const allocFoot = document.getElementById("alloc-tfoot");

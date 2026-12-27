@@ -1505,15 +1505,66 @@ def drift_chart_series(log_rows, year=None, today_standard_total=None,
         actual_dates = [r["date"] for r in closes]
         actual = [r["actual_total"] for r in closes]
 
+    # Split logged closes into contiguous segments wherever consecutive logged
+    # closes are separated by > DRIFT_GAP_DAYS so renderers never draw a solid
+    # straight line across an unlogged internal gap (e.g. Oct close -> Dec close).
+    def _split_segments(dates, vals):
+        segs = []
+        gaps = []
+        if not dates:
+            return segs, gaps
+        cur_d = [dates[0]]
+        cur_v = [vals[0]]
+        for idx in range(1, len(dates)):
+            prev_d = dates[idx - 1]
+            d_i = dates[idx]
+            try:
+                delta = (
+                    datetime.date.fromisoformat(d_i)
+                    - datetime.date.fromisoformat(prev_d)
+                ).days
+            except ValueError:
+                delta = 0
+            if delta > DRIFT_GAP_DAYS:
+                segs.append({"dates": cur_d, "values": cur_v})
+                gaps.append({
+                    "start_date": prev_d,
+                    "end_date": d_i,
+                    "start_val": cur_v[-1],
+                    "end_val": vals[idx],
+                    "days": delta,
+                    "note": _gap_label(prev_d, d_i),
+                })
+                cur_d = [d_i]
+                cur_v = [vals[idx]]
+            else:
+                cur_d.append(d_i)
+                cur_v.append(vals[idx])
+        segs.append({"dates": cur_d, "values": cur_v})
+        return segs, gaps
+
+    actual_segments, internal_gaps = _split_segments(actual_dates, actual)
+    if standard_source == "logged":
+        standard_segments, standard_internal_gaps = _split_segments(std_dates, standard)
+    else:
+        standard_segments = (
+            [{"dates": std_dates, "values": standard}] if std_dates else []
+        )
+        standard_internal_gaps = []
+
     return {
         "actual_dates": actual_dates,
         "actual": actual,
+        "actual_segments": actual_segments,
+        "internal_gaps": internal_gaps,
         "baseline_point": baseline_point,
         "today_point": today_point,
         "gap": gap,
         "trailing_gap": trailing_gap,
         "standard_dates": std_dates,
         "standard": standard,
+        "standard_segments": standard_segments,
+        "standard_internal_gaps": standard_internal_gaps,
         "standard_source": standard_source,
         "standard_caption": standard_caption,
         "baseline": base,
@@ -1656,7 +1707,12 @@ def normalize_account_type(raw):
 
 def _fnum(x):
     try:
-        return None if x is None or str(x).strip() == "" else float(x)
+        if x is None:
+            return None
+        s = str(x).strip().replace(",", "")
+        if s.startswith("$"):
+            s = s[1:].strip()
+        return None if s == "" else float(s)
     except (ValueError, TypeError):
         return None
 
@@ -1666,9 +1722,9 @@ def _s(x):
 
 
 def norm_id(raw):
-    """Case- and whitespace-insensitive identity key for bank, account, ticker,
-    and account type."""
-    return " ".join(_s(raw).split()).casefold()
+    """Case- and whitespace-insensitive identity key (strips all whitespace,
+    so 'Cash App' == 'cashApp')."""
+    return "".join(_s(raw).split()).casefold()
 
 
 def normalize_cash_lot(lot):
@@ -2139,13 +2195,35 @@ def new_accounts_in_upload(existing, uploaded_rows, registry=None):
     return out
 
 
-def merge_lots_detailed(existing, uploaded_rows, registry=None):
-    """Case- and whitespace-insensitive lot-key UPSERT into a new list; inputs
+def _apply_lot_update(old, new):
+    """Update mutable attributes on `old` from `new`, filling blank cost or
+    acquired_date without ever erasing existing values with blanks."""
+    if new.get("bank"):
+        old["bank"] = new["bank"]
+    if new.get("account_type"):
+        old["account_type"] = new["account_type"]
+    old["shares"] = new["shares"]
+    old["sold_date"] = new["sold_date"]
+    old["sale_price"] = new["sale_price"]
+    if new.get("acquired"):
+        old["acquired"] = new["acquired"]
+    if new.get("cost") is not None:
+        old["cost"] = new["cost"]
+
+
+def merge_lots_detailed(existing, uploaded_rows, registry=None, skipped_out=None):
+    """Case- and whitespace-insensitive lot UPSERT into a new list; inputs
     untouched. Display names are preserved from registry / first sight.
 
-    Equities/securities: matching (norm_id(account), ASSET, acquired_date,
-    cost_per_share) replaces mutable fields (shares, sold_date, sale_price,
-    account_type, and bank display); anything else inserts. NEVER deletes rows.
+    Equities/securities:
+    - Cost is an attribute, NOT identity.
+    - Identity is (account, ticker) + acquired_date when both are known.
+    - Blank cost/date matches and fills the existing (account, ticker) lot —
+      never inserts a duplicate.
+    - Ambiguous multi-lot same (account, ticker): matches by shares when
+      unique, else records a persistent warning in `skipped_out` and skips
+      (never silently inserts a duplicate).
+    - NEVER deletes rows.
 
     Cash (CASH_USD / Cash account): cash is a balance, not a lot. An uploaded
     cash row replaces that account's cash balance (never inserts a second cash
@@ -2155,12 +2233,10 @@ def merge_lots_detailed(existing, uploaded_rows, registry=None):
     Returns (merged, inserted_keys, collapses)."""
     merged = [dict(l) for l in existing]
     acct_disp, bank_disp = _canonical_maps(existing, registry=registry)
-    index = {}
-    for l in merged:
-        if not is_cash_row(l):
-            index[lot_key(l)] = l
     inserted = []
     collapses = []
+    skipped = skipped_out if isinstance(skipped_out, list) else []
+
     for r in uploaded_rows:
         new = row_to_lot(r)
         ak = norm_id(new.get("account"))
@@ -2204,16 +2280,104 @@ def merge_lots_detailed(existing, uploaded_rows, registry=None):
                 merged.append(new)
                 inserted.append(lot_key(new))
             continue
-        key = lot_key(new)
-        if key in index:
-            old = index[key]
-            old.update({k: new[k] for k in
-                        ("bank", "account_type", "shares", "sold_date",
-                         "sale_price")})
-        else:
+
+        tk = norm_id(new.get("asset")).upper()
+        acq = _s(new.get("acquired"))
+        is_closed = bool(new.get("sold_date"))
+        candidates = [
+            l for l in merged
+            if not is_cash_row(l)
+            and norm_id(l.get("account")) == ak
+            and norm_id(l.get("asset")).upper() == tk
+            and (bool(l.get("sold_date")) == is_closed)
+        ]
+
+        if acq:
+            dated_matches = [l for l in candidates if _s(l.get("acquired")) == acq]
+            if len(dated_matches) == 1:
+                _apply_lot_update(dated_matches[0], new)
+                continue
+            if len(dated_matches) > 1:
+                cost_matches = (
+                    [l for l in dated_matches
+                     if l.get("cost") is not None and new.get("cost") is not None
+                     and abs(float(l["cost"]) - float(new["cost"])) <= 1e-6]
+                    if new.get("cost") is not None else []
+                )
+                if len(cost_matches) == 1:
+                    _apply_lot_update(cost_matches[0], new)
+                    continue
+                share_matches = [
+                    l for l in dated_matches
+                    if abs((l.get("shares") or 0.0) - (new.get("shares") or 0.0)) <= 1e-6
+                ]
+                if len(share_matches) == 1:
+                    _apply_lot_update(share_matches[0], new)
+                    continue
+                skipped.append(
+                    "%s / %s (%s): ambiguous multi-lot match (%d existing lots) — skipped to avoid duplicate."
+                    % (new.get("account"), tk, acq, len(dated_matches))
+                )
+                continue
+
+            # No exact-date match; check dateless existing lot(s) for same (account, ticker)
+            dateless = [l for l in candidates if not _s(l.get("acquired"))]
+            if len(dateless) == 1:
+                dl = dateless[0]
+                dl_sh = dl.get("shares") or 0.0
+                nw_sh = new.get("shares") or 0.0
+                if abs(dl_sh - nw_sh) <= 1e-6 or nw_sh > dl_sh + 1e-6:
+                    # Same lot (or updated total) — fill date/cost in place, never duplicate
+                    _apply_lot_update(dl, new)
+                    continue
+                # Partial dated attribution (< dateless balance): insert so drawdown_dated splits cleanly
+                merged.append(new)
+                inserted.append(lot_key(new))
+                continue
+            if len(dateless) > 1:
+                share_matches = [
+                    l for l in dateless
+                    if abs((l.get("shares") or 0.0) - (new.get("shares") or 0.0)) <= 1e-6
+                ]
+                if len(share_matches) == 1:
+                    _apply_lot_update(share_matches[0], new)
+                    continue
+                skipped.append(
+                    "%s / %s (%s): ambiguous dateless lots (%d existing) — skipped to avoid duplicate."
+                    % (new.get("account"), tk, acq, len(dateless))
+                )
+                continue
+
+            # All existing candidates have distinct non-empty acquired dates (or none exist) -> genuinely new dated lot
             merged.append(new)
-            index[key] = new
-            inserted.append(key)
+            inserted.append(lot_key(new))
+            continue
+
+        # Uploaded acquired_date is blank
+        if not candidates:
+            merged.append(new)
+            inserted.append(lot_key(new))
+            continue
+        if len(candidates) == 1:
+            _apply_lot_update(candidates[0], new)
+            continue
+        # Multiple existing lots for same (account, ticker) with blank uploaded date:
+        dateless = [l for l in candidates if not _s(l.get("acquired"))]
+        if len(dateless) == 1:
+            _apply_lot_update(dateless[0], new)
+            continue
+        share_matches = [
+            l for l in candidates
+            if abs((l.get("shares") or 0.0) - (new.get("shares") or 0.0)) <= 1e-6
+        ]
+        if len(share_matches) == 1:
+            _apply_lot_update(share_matches[0], new)
+            continue
+        skipped.append(
+            "%s / %s (blank date): ambiguous multi-lot match (%d existing lots, shares %s) — skipped to avoid duplicate."
+            % (new.get("account"), tk, len(candidates), _fmt_shares(new.get("shares") or 0.0))
+        )
+
     return merged, inserted, collapses
 
 
@@ -2290,6 +2454,8 @@ def drawdown_amounts(merged, needs, exclude_keys=()):
                 and norm_id(l.get("account")) == ak
                 and not is_cash_row(l)
                 and lot_key(l) not in excluded]
+        if not pool:
+            continue  # no dateless unattributed pool to draw from (e.g. new dated purchase lot)
         balance = sum(l["shares"] or 0.0 for l in pool)
         if qty - balance > 1e-9:
             disp_acct = pre[0].get("account") or acct
@@ -2314,12 +2480,12 @@ def _fmt_shares(x):
     return ("%g" % x)
 
 
-def merge_upload_detailed(existing, uploaded_rows, registry=None):
+def merge_upload_detailed(existing, uploaded_rows, registry=None, skipped_out=None):
     """Atomic upload merge: lot-key upsert (with cash balance overwrite and
     legacy duplicate collapse) + dateless drawdown on a copy.
     Returns (merged_or_None, inserted, errors, collapses)."""
     merged, inserted, collapses = merge_lots_detailed(
-        existing, uploaded_rows, registry=registry)
+        existing, uploaded_rows, registry=registry, skipped_out=skipped_out)
     errors = drawdown_dated(merged, inserted)
     if errors:
         return None, [], errors, []
@@ -3233,11 +3399,24 @@ def import_settings_v2(existing_prof, data):
         prof["cap_note"] = _s(p_in.get("cap_note"))
     if "employer_medical_cover" in p_in and p_in.get("employer_medical_cover") is not None:
         prof["employer_medical_cover"] = bool(p_in.get("employer_medical_cover"))
-    if "home_purchase_price" in p_in and not _is_blank_import(p_in.get("home_purchase_price")):
-        hp = _fnum(p_in.get("home_purchase_price"))
+    raw_hp = None
+    for src_d in (p_in, data):
+        if isinstance(src_d, dict):
+            for hp_key in ("home_purchase_price", "home_cost", "purchase_price"):
+                if hp_key in src_d and not _is_blank_import(src_d.get(hp_key)):
+                    raw_hp = src_d.get(hp_key)
+                    break
+        if raw_hp is not None:
+            break
+    if raw_hp is not None:
+        hp = _fnum(raw_hp)
         existing_hp = _fnum(prof.get("home_purchase_price")) or 0.0
-        if hp is not None and (hp > 0 or existing_hp <= 0):
+        if hp is not None and hp > 0:
             prof["home_purchase_price"] = round(hp)
+        elif existing_hp > 0:
+            prof["home_purchase_price"] = round(existing_hp)
+    elif _fnum(prof.get("home_purchase_price")) is not None and (_fnum(prof.get("home_purchase_price")) or 0.0) > 0:
+        prof["home_purchase_price"] = round(_fnum(prof.get("home_purchase_price")))
     if "home_value" in p_in or "home_address" in p_in:
         props = prof.get("properties")
         if not isinstance(props, list) or not props:
@@ -3297,10 +3476,10 @@ def _progressive_tax(taxable_income, brackets):
 
 
 def compute_year_tax(ordinary_income, ltcg_income, filing_married=True, inf_factor=1.0):
-    """Informative-guess annual federal + California tax model.
+    """Informative-guess annual federal + California tax model (reconciled to Space):
     - Federal: standard deduction, ordinary brackets, and LTCG stacked on top
-      (0% up to threshold, then 15%, then 20%).
-    - California: standard deduction + CA brackets (CA taxes LTCG as ordinary).
+      (0% up to $98,900 MFJ / $49,450 Single indexed, then 15%, then 20%).
+    - California: standard deduction + CA FTB brackets (CA taxes LTCG as ordinary).
     Thresholds scale by `inf_factor` so real brackets remain consistent."""
     ord_inc = max(0.0, float(ordinary_income or 0.0))
     cg_inc = max(0.0, float(ltcg_income or 0.0))
@@ -3308,7 +3487,7 @@ def compute_year_tax(ordinary_income, ltcg_income, filing_married=True, inf_fact
         return 0.0
     f = max(1.0, float(inf_factor or 1.0))
 
-    # Federal standard deduction (2026 baseline)
+    # Federal standard deduction
     fed_std = (30000.0 if filing_married else 15000.0) * f
     ord_after_ded = max(0.0, ord_inc - fed_std)
     rem_ded = max(0.0, fed_std - ord_inc)
@@ -3320,13 +3499,13 @@ def compute_year_tax(ordinary_income, ltcg_income, filing_married=True, inf_fact
             (394600.0 * f, 0.24), (501050.0 * f, 0.32), (751600.0 * f, 0.35),
             (float("inf"), 0.37),
         ]
-        ltcg_0_cap = 96700.0 * f
+        ltcg_0_cap = 98900.0 * f
         ltcg_15_cap = 600050.0 * f
         ca_std = 11080.0 * f
         ca_brackets = [
-            (21512.0 * f, 0.01), (50998.0 * f, 0.02), (80490.0 * f, 0.04),
-            (111732.0 * f, 0.06), (141212.0 * f, 0.08), (721314.0 * f, 0.093),
-            (865574.0 * f, 0.103), (1442628.0 * f, 0.113), (float("inf"), 0.123),
+            (20824.0 * f, 0.01), (49368.0 * f, 0.02), (77918.0 * f, 0.04),
+            (108162.0 * f, 0.06), (136700.0 * f, 0.08), (698274.0 * f, 0.093),
+            (837922.0 * f, 0.103), (1396542.0 * f, 0.113), (float("inf"), 0.123),
         ]
     else:
         fed_ord_brackets = [
@@ -3334,13 +3513,13 @@ def compute_year_tax(ordinary_income, ltcg_income, filing_married=True, inf_fact
             (197300.0 * f, 0.24), (250525.0 * f, 0.32), (626350.0 * f, 0.35),
             (float("inf"), 0.37),
         ]
-        ltcg_0_cap = 48350.0 * f
+        ltcg_0_cap = 49450.0 * f
         ltcg_15_cap = 533400.0 * f
         ca_std = 5540.0 * f
         ca_brackets = [
-            (10756.0 * f, 0.01), (25499.0 * f, 0.02), (40245.0 * f, 0.04),
-            (55866.0 * f, 0.06), (70606.0 * f, 0.08), (360659.0 * f, 0.093),
-            (432787.0 * f, 0.103), (721314.0 * f, 0.113), (float("inf"), 0.123),
+            (10412.0 * f, 0.01), (24684.0 * f, 0.02), (38959.0 * f, 0.04),
+            (54081.0 * f, 0.06), (68350.0 * f, 0.08), (349137.0 * f, 0.093),
+            (418961.0 * f, 0.103), (698271.0 * f, 0.113), (float("inf"), 0.123),
         ]
 
     fed_ord_tax = _progressive_tax(ord_after_ded, fed_ord_brackets)
@@ -3619,6 +3798,12 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=80):
         if liquid <= 0.01 and depleted_age is None:
             depleted_age = age
 
+        fed_std_y = (30000.0 if filing_married else 15000.0) * inf
+        ltcg_0_y = (98900.0 if filing_married else 49450.0) * inf
+        ord_taxable_y = max(0.0, (ord_base + from_ira) - fed_std_y)
+        rem_std_y = max(0.0, fed_std_y - (ord_base + from_ira))
+        ltcg_0_room = max(0.0, (ltcg_0_y - ord_taxable_y) + rem_std_y - ltcg_base)
+
         rows.append({
             "year": year,
             "age": age,
@@ -3629,6 +3814,7 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=80):
             "from_taxable": round(from_taxable),
             "from_ira": round(from_ira),
             "rmd": round(rmd) if age >= 75 else None,
+            "ltcg_0pct_room": round(ltcg_0_room),
             "taxable_end": round(taxable_pool),
             "ira_end": round(ira_pool),
             "liquid": round(liquid),
@@ -3659,6 +3845,18 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=80):
         "net_worth_at_80_nominal": round(nw_nom),
         "net_worth_at_80_real": round(nw_real),
         "depleted_age": depleted_age,
+        "withdrawal_plan": {
+            "order": "Taxable first; IRA pushed to age 75+ RMD only",
+            "fed_0pct_ltcg_threshold_base": 98900 if filing_married else 49450,
+            "fed_std_deduction_base": 30000 if filing_married else 15000,
+            "medical_policy": "Medi-Cal is opportunistic — never constrains living.",
+            "summary": (
+                "Taxable-first; IRA pushed to age 75+ RMD only. "
+                "Cap yearly realized LTCG at the 0% federal band (~$98,900 taxable MFJ, "
+                "indexed, above ~$30,000 standard deduction) as long as possible. "
+                "Medi-Cal is opportunistic and never constrains living."
+            ),
+        },
         "rows": rows,
     }
 

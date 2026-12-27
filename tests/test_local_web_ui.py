@@ -134,6 +134,7 @@ class TestLocalWebUI(unittest.TestCase):
                 "holdings",
                 "allocation",
                 "drift",
+                "upload",
                 "backup",
                 "how",
             ],

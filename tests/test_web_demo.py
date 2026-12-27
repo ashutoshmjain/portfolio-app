@@ -377,6 +377,7 @@ class TestPagesPortAndFence(unittest.TestCase):
                 "sec-holdings",
                 "sec-allocation",
                 "sec-drift",
+                "sec-upload",
                 "sec-backup",
                 "sec-how",
             ]

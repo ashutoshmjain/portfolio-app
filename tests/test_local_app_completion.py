@@ -70,13 +70,13 @@ class TestPartACsvRoundTrip(unittest.TestCase):
         return resp.status, raw, dict(resp.getheaders())
 
     def test_csv_download_format_and_roundtrip_invariants(self):
-        # 1) Backup panel HTML has both Download CSV (with plaintext warning) and Upload CSV (with never-deletes note)
+        # 1) Upload panel HTML has both Download CSV (with plaintext warning) and Upload CSV (with never-deletes note)
         html = (ROOT / "local_web" / "index.html").read_text(encoding="utf-8")
-        backup_sec = html.split('id="backup"')[1].split("</section>")[0]
-        self.assertIn('id="btn-download-csv"', backup_sec)
-        self.assertIn('id="form-upload-csv"', backup_sec)
-        self.assertIn("not encrypted", backup_sec.lower())
-        self.assertIn("never delete", backup_sec.lower())
+        upload_sec = html.split('id="upload"')[1].split("</section>")[0]
+        self.assertIn('id="btn-download-csv"', upload_sec)
+        self.assertIn('id="form-upload-csv"', upload_sec)
+        self.assertIn("not encrypted", upload_sec.lower())
+        self.assertIn("never delete", upload_sec.lower())
 
         # 2) Download backup CSV -> exact template header, filename, singular cash per account
         st_dash, raw_dash, _ = self._req(
@@ -314,7 +314,7 @@ class TestPartCDemoParity(unittest.TestCase):
                 panels,
                 [
                     "overview", "rough_cut", "expenses", "capacity",
-                    "liquidity", "holdings", "allocation", "drift", "backup", "how",
+                    "liquidity", "holdings", "allocation", "drift", "upload", "backup", "how",
                 ],
             )
             self.assertIn("age ~50", html)

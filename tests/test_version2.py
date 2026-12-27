@@ -273,7 +273,7 @@ class TestVersion2Playwright(unittest.TestCase):
                         panels,
                         [
                             "overview", "rough_cut", "expenses", "capacity",
-                            "liquidity", "holdings", "allocation", "drift", "backup", "how",
+                            "liquidity", "holdings", "allocation", "drift", "upload", "backup", "how",
                         ],
                     )
                     self.assertGreater(page.locator("#exp-chart-box svg rect").count(), 10)

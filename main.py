@@ -983,6 +983,7 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
         <a class="nav-sub" href="#sec-holdings">Holdings</a>
         <a class="nav-sub" href="#sec-allocation">Allocation</a>
         <a class="nav-sub" href="#sec-drift">Drift</a>
+        <a class="nav-sub" href="#sec-upload">Upload</a>
         <a class="nav-sub" href="#sec-backup">Backup</a>
         <a class="nav-sub" href="#sec-how">How This Works</a>
     """
@@ -1244,19 +1245,32 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
         <dl class="kv kv-inline" id="drift-kv"></dl>
       </section>
 
-      <section class="panel" id="sec-backup" data-panel="backup" aria-label="Backup and CSV export">
-        <h2>Backup &amp; CSV</h2>
+      <section class="panel" id="sec-upload" data-panel="upload" aria-label="Upload and templates">
+        <h2>Upload &amp; Templates</h2>
         <p class="panel-note">
-          In the local desktop app, single-file encrypted backup (<code>.rpb</code>, AES-256-GCM + passphrase) saves all holdings, settings, expense/tax/growth/volatility inputs, drift log, and prices to your cloud-synced folder.
+          <strong>Easiest path — use an AI chatbot:</strong> take screenshots of your bank and brokerage accounts
+          (hide account numbers if you are a privacy maximalist), paste them into an AI chatbot, and ask it to cast
+          your holdings into the CSV template (<code>bank, account, account_type, asset, shares, cost_per_share, acquired_date, sold_date, sale_price_per_share</code>)
+          and your assumptions into the v2 settings JSON template.
         </p>
         <div class="action-bar" style="margin-bottom:10px">
           <a class="btn btn-primary" href="/api/export.csv" id="btn-download-sample-csv">Download sample CSV (plaintext)</a>
           <a class="btn" href="/api/export-settings.json" id="btn-download-sample-settings">Download sample settings JSON (plaintext)</a>
-          <button type="button" class="btn" disabled title="Available in the local app only">Run encrypted backup (local app only)</button>
+          <a class="btn" href="{_esc(REPO_URL)}/tree/main/sample-data" target="_blank" rel="noopener noreferrer">Sample templates on GitHub</a>
         </div>
         <p class="footer-note">
-          <strong>Demo limitation:</strong> Encrypted backup/restore and uploads are disabled on this stateless public demo (nothing is stored on the server). Plaintext CSV and settings JSON downloads are <strong>not encrypted</strong> &mdash; they export the synthetic sample dataset in exact v2 schema so you can import both into the local desktop app and reproduce this exact dashboard.
+          Plaintext CSV and settings JSON downloads are <strong>not encrypted</strong> &mdash; they export the synthetic sample dataset in exact v2 schema so you can import both into the local FI Math (FIMA) app and reproduce this exact dashboard. Uploads are disabled on this stateless public demo.
         </p>
+      </section>
+
+      <section class="panel" id="sec-backup" data-panel="backup" aria-label="Encrypted backup and reset">
+        <h2>Backup</h2>
+        <p class="panel-note">
+          In the local FI Math (FIMA) desktop app, single-file encrypted backup (<code>.rpb</code>, AES-256-GCM + passphrase) saves all holdings, settings, expense/tax/growth/volatility inputs, drift log, and prices to your cloud-synced folder (legacy backup folders also restore). You can also reset local app data via <strong>Erase all data</strong> (typed confirmation; encrypted backups in your folder are never touched).
+        </p>
+        <div class="action-bar" style="margin-bottom:10px">
+          <button type="button" class="btn" disabled title="Available in the local app only">Run encrypted backup (local app only)</button>
+        </div>
       </section>
 
       <section class="panel" id="sec-how" data-panel="how" aria-label="How this works">
