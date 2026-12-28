@@ -55,3 +55,18 @@ asar, so suite stayed green while installer was broken.
 ## Out of scope
 
 - Security/login (v3), auto-log close, new features.
+
+---
+
+## Build Summary
+
+- **Fix (`electron/package.json`):**
+  - Added `"external_links.js"` to `build.files` alongside `main.js`, `preload.js`, `data_migration.js`, `engine_spawn.js`, `assets/icon.png`, and `package.json` so `electron-builder` packs it into `app.asar`.
+- **Audit (`electron/main.js`, `electron/preload.js`, `electron/build_win.js`, `.github/workflows/release-windows.yml`):**
+  - Audited every `require()` across `electron/`: `main.js` requires `./data_migration`, `./engine_spawn`, `./external_links`; `preload.js` requires only `"electron"`.
+  - Confirmed `electron/build_win.js` and `.github/workflows/release-windows.yml` delegate Electron packaging to `electron-builder --win nsis` (reading `electron/package.json` `build.files`) with no separate Electron JS file whitelist.
+- **Structural test (`tests/test_version2_iter6.py`):**
+  - Added `TestElectronBuildFilesCompleteness.test_all_local_requires_in_main_and_preload_are_in_build_files`, which recursively parses every relative `require('./...')` starting from `electron/main.js` and `electron/preload.js` and asserts every resolved module exists on disk and is present in `electron/package.json` `build.files` (along with `main.js`, `preload.js`, `package.json`, and `win.icon`).
+  - Verified TDD failure BEFORE editing `electron/package.json`: failed with `AssertionError: Lists differ: ['external_links.js'] != []`.
+  - Verified PASS after adding `"external_links.js"` to `build.files`.
+- **Full suite:** 16 headless test modules — **107 tests ran: 106 OK, 1 explicit skip** (`test_workflow_yaml_parse_with_pyyaml`, PyYAML not installed in base VM; zero silent skips). No git tag or GitHub release created.

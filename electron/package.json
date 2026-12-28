@@ -24,6 +24,7 @@
       "preload.js",
       "data_migration.js",
       "engine_spawn.js",
+      "external_links.js",
       "assets/icon.png",
       "package.json"
     ],
