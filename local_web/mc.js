@@ -141,6 +141,7 @@
     var ssBase = Number(taxIn.social_security_owner_annual || 0) + Number(taxIn.social_security_spouse_annual || 0);
     var ssCola = Number(taxIn.ss_cola_pct != null ? taxIn.ss_cola_pct : 3) / 100;
     var gainShare = Math.max(0, Math.min(1, Number(taxIn.gain_share_pct != null ? taxIn.gain_share_pct : 100) / 100));
+    var taxIndexRate = Math.max(0, Number(taxIn.tax_index_pct != null ? taxIn.tax_index_pct : 3)) / 100;
 
     var mBtc = Number(gr.bitcoin != null ? gr.bitcoin : 8) / 100;
     var mGold = Number(gr.gold != null ? gr.gold : 2) / 100;
@@ -198,11 +199,13 @@
     for (var p = 0; p < paths; p++) {
       var taxable = startTaxable;
       var ira = startIra;
+      var priorYearEndIra = startIra;
       var cumInf = 1.0;
 
       for (var t = 0; t < steps; t++) {
         var year = startYear + t;
         var age = startAge + t;
+        var taxInf = Math.pow(1 + taxIndexRate, t);
 
         if (t > 0) {
           var drawInf = infMean + infSd * randn();
@@ -217,6 +220,7 @@
         var rCash = sampleBucketReturn(mCash, sCash, randn);
         var liqRet = wBtc * rBtc + wGold * rGold + wEq * rEq + wCash * rCash;
 
+        var rmdBasisIra = priorYearEndIra;
         taxable = Math.max(0, taxable * (1 + liqRet));
         ira = Math.max(0, ira * (1 + liqRet));
 
@@ -242,11 +246,11 @@
         var ordBase = pension + wages + ss * 0.85;
         var ltcgBase = divBase;
 
-        // RMD at 75+
+        // RMD at 75+ on prior year-end IRA balance (IRS basis), capped at current IRA balance
         var rmd = 0;
-        if (age >= 75 && ira > 0) {
+        if (age >= 75 && rmdBasisIra > 0 && ira > 0) {
           var div = RMD_DIVISORS[age] || Math.max(6.4, 20.2 - (age - 80) * 0.8);
-          rmd = Math.min(ira, ira / div);
+          rmd = Math.min(ira, rmdBasisIra / div);
         }
 
         // Solve tax + taxable-first draw (4 fixed-point iterations for speed + accuracy)
@@ -265,13 +269,14 @@
             var extraIra = Math.min(Math.max(0, ira - rmd), shortf);
             fromIra = rmd + extraIra;
           }
-          var newTax = computeYearTax(ordBase + fromIra, ltcgBase + fromTaxable * gainShare, married, cumInf);
+          var newTax = computeYearTax(ordBase + fromIra, ltcgBase + fromTaxable * gainShare, married, taxInf);
           if (Math.abs(newTax - tax) < 2) { tax = newTax; break; }
           tax = newTax;
         }
 
         taxable = Math.max(0, taxable - fromTaxable);
         ira = Math.max(0, ira - fromIra);
+        priorYearEndIra = ira;
         var surplus = (otherInc + fromIra + fromTaxable) - (buckets + tax);
         if (surplus > 0) taxable += surplus;
 

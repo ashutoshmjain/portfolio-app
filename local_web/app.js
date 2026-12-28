@@ -832,55 +832,84 @@
         "<title>" + tpTip + "</title></circle>"
       );
     }
-    function clampLabelX(xVal) {
-      return Math.max(padL + 95, Math.min(W - padR - 95, xVal));
+    function shortenGapNote(note) {
+      return String(note || "").replace(/^No closes logged\s+/i, "No closes ");
     }
-    var placedLabels = [];
-    function placeGapLabel(rawX, cls, text, fontSize) {
-      var x = clampLabelX(rawX);
-      var y = padT + 14;
-      var maxY = padT + plotH - 8;
-      var guard = 0;
-      while (guard < 12) {
-        var clash = false;
-        for (var pi = 0; pi < placedLabels.length; pi++) {
-          var p = placedLabels[pi];
-          if (Math.abs(x - p.x) < 185 && Math.abs(y - p.y) < 14) {
-            clash = true;
-            break;
-          }
-        }
-        if (!clash) break;
-        y += 14;
-        if (y > maxY) {
-          y = maxY;
-          break;
-        }
-        guard++;
-      }
-      placedLabels.push({ x: x, y: y });
-      parts.push(
-        '<text class="' + cls + '" x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" text-anchor="middle" font-size="' + fontSize + '" fill="' + cLbl + '" opacity="0.88">' +
-        esc(text) + "</text>"
-      );
-    }
+    var gapSpecs = [];
     if (ch.gap && ch.gap.note) {
-      placeGapLabel((sx(ch.gap.start_date) + sx(ch.gap.end_date)) / 2, "gap-note", ch.gap.note, "11");
+      gapSpecs.push({ rawX: (sx(ch.gap.start_date) + sx(ch.gap.end_date)) / 2, cls: "gap-note", text: shortenGapNote(ch.gap.note), fs: "10.5" });
     }
     (ch.internal_gaps || []).forEach(function (ig) {
       if (ig.note) {
-        placeGapLabel((sx(ig.start_date) + sx(ig.end_date)) / 2, "internal-gap-note", ig.note, "10.5");
+        gapSpecs.push({ rawX: (sx(ig.start_date) + sx(ig.end_date)) / 2, cls: "internal-gap-note", text: shortenGapNote(ig.note), fs: "10" });
       }
     });
     if (ch.trailing_gap && ch.trailing_gap.note) {
-      placeGapLabel((sx(ch.trailing_gap.start_date) + sx(ch.trailing_gap.end_date)) / 2, "trailing-gap-note", ch.trailing_gap.note, "10.5");
+      gapSpecs.push({ rawX: (sx(ch.trailing_gap.start_date) + sx(ch.trailing_gap.end_date)) / 2, cls: "trailing-gap-note", text: shortenGapNote(ch.trailing_gap.note), fs: "10" });
     }
+    gapSpecs.forEach(function (gs, idx) {
+      parts.push(
+        '<text class="' + gs.cls + ' drift-gap-lbl" data-raw-x="' + gs.rawX.toFixed(1) + '" x="' + gs.rawX.toFixed(1) + '" y="' + (padT + 14 + idx * 20) + '" text-anchor="middle" font-size="' + gs.fs + '" fill="' + cLbl + '" opacity="0.9">' +
+        esc(gs.text) + "</text>"
+      );
+    });
     var firstD = allDates.slice().sort()[0];
     var lastD = allDates.slice().sort().slice(-1)[0];
     parts.push('<text x="' + padL + '" y="' + (H - 8) + '" font-size="11" fill="' + cLbl + '">' + esc(firstD) + "</text>");
     parts.push('<text x="' + (W - padR) + '" y="' + (H - 8) + '" text-anchor="end" font-size="11" fill="' + cLbl + '">' + esc(lastD) + "</text>");
     parts.push("</svg>");
     box.innerHTML = legendHtml + parts.join("");
+
+    // Measured SVG getBBox() layout: clamp inside plot, stagger rows (>=18px), never collide with other labels or baseline/today dots.
+    var svgEl = box.querySelector("svg");
+    if (svgEl) {
+      var obstacles = [];
+      if (bp) {
+        obstacles.push({ x1: sx(bp.date) - 10, y1: sy(bp.value) - 10, x2: sx(bp.date) + 10, y2: sy(bp.value) + 10 });
+      }
+      if (tp) {
+        obstacles.push({ x1: sx(tp.date) - 10, y1: sy(tp.actual) - 10, x2: sx(tp.date) + 10, y2: sy(tp.actual) + 10 });
+      }
+      var placedBoxes = [];
+      var lblNodes = svgEl.querySelectorAll("text.drift-gap-lbl");
+      lblNodes.forEach(function (node) {
+        var rawX = parseFloat(node.getAttribute("data-raw-x")) || (padL + plotW / 2);
+        var wEst = (node.textContent || "").length * 6.8 + 10;
+        var hEst = 13;
+        try {
+          var bb = node.getBBox();
+          if (bb && bb.width > 0) wEst = bb.width;
+          if (bb && bb.height > 0) hEst = bb.height;
+        } catch (_e) {}
+        var halfW = wEst / 2 + 4;
+        var cx = Math.max(padL + halfW, Math.min(W - padR - halfW, rawX));
+        var rowStep = Math.max(18, Math.ceil(hEst) + 6);
+        var y = padT + Math.ceil(hEst) + 2;
+        var maxY = padT + plotH - 6;
+        function boxAt(tx, ty) {
+          return { x1: tx - halfW, y1: ty - hEst - 2, x2: tx + halfW, y2: ty + 4 };
+        }
+        function overlaps(a, b) {
+          return !(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2);
+        }
+        var guard = 0;
+        while (guard < 16) {
+          var cand = boxAt(cx, y);
+          var hit = placedBoxes.some(function (b) { return overlaps(cand, b); }) ||
+            obstacles.some(function (b) { return overlaps(cand, b); });
+          if (!hit) break;
+          y += rowStep;
+          if (y > maxY) {
+            y = maxY;
+            break;
+          }
+          guard++;
+        }
+        node.setAttribute("x", cx.toFixed(1));
+        node.setAttribute("y", y.toFixed(1));
+        placedBoxes.push(boxAt(cx, y));
+      });
+    }
     bindChartTooltips(box);
 
     if (capEl) {
@@ -1019,8 +1048,9 @@
     if (!exp) return;
     var sumEl = el("exp-summary");
     if (sumEl) {
+      var tidx = exp.tax_index_pct != null ? exp.tax_index_pct : ((exp.tax_inputs && exp.tax_inputs.tax_index_pct != null) ? exp.tax_inputs.tax_index_pct : 3);
       sumEl.textContent =
-        "Inflated " + exp.inflation_pct + "%/yr · Ages " + exp.start_age + "–" + exp.end_age +
+        "Inflated " + exp.inflation_pct + "%/yr · Tax brackets indexed " + tidx + "%/yr · Ages " + exp.start_age + "–" + exp.end_age +
         " · " + exp.filing_status + (exp.dob_assumed ? " (DOB assumed age 50)" : "");
     }
     var ms = exp.mortgage_summary || {};
@@ -1078,6 +1108,7 @@
     if (el("tax-ss-owner")) el("tax-ss-owner").value = ti.social_security_owner_annual || 0;
     if (el("tax-ss-spouse")) el("tax-ss-spouse").value = ti.social_security_spouse_annual || 0;
     if (el("tax-gain-share")) el("tax-gain-share").value = ti.gain_share_pct != null ? ti.gain_share_pct : 100;
+    if (el("tax-index")) el("tax-index").value = ti.tax_index_pct != null ? ti.tax_index_pct : 3;
   }
 
   function renderCapacityChart(cap) {
@@ -1692,7 +1723,8 @@
             wages_through_year: d.wages_through_year || 0,
             social_security_owner_annual: d.social_security_owner_annual,
             social_security_spouse_annual: d.social_security_spouse_annual,
-            gain_share_pct: d.gain_share_pct
+            gain_share_pct: d.gain_share_pct,
+            tax_index_pct: d.tax_index_pct != null && d.tax_index_pct !== "" ? d.tax_index_pct : 3
           }
         };
         try {

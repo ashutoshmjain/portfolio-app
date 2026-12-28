@@ -1,6 +1,6 @@
 "use strict";
 
-const { app, BrowserWindow, clipboard, dialog, ipcMain } = require("electron");
+const { app, BrowserWindow, clipboard, dialog, ipcMain, shell } = require("electron");
 const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -12,6 +12,7 @@ const {
   tailLogLines,
   formatStartupError,
 } = require("./engine_spawn");
+const { handleWillNavigate, handleWindowOpen } = require("./external_links");
 
 const APP_TITLE = "FI Math (FIMA)";
 const STARTUP_TIMEOUT_MS = 20000;
@@ -156,19 +157,18 @@ function createWindow(launchUrl) {
     if (mainWindow) mainWindow.setTitle(APP_TITLE);
   });
 
-  // Lock navigation strictly to our local loopback origin (no remote content).
+  // Lock navigation strictly to our local loopback origin; open external https:// links in system browser.
   mainWindow.webContents.on("will-navigate", (ev, targetUrl) => {
-    try {
-      const targetOrigin = new URL(targetUrl).origin;
-      if (targetOrigin !== allowedOrigin) {
-        ev.preventDefault();
-      }
-    } catch (_e) {
-      ev.preventDefault();
-    }
+    handleWillNavigate(ev, targetUrl, allowedOrigin, (url) => {
+      shell.openExternal(url);
+    });
   });
 
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  mainWindow.webContents.setWindowOpenHandler((details) =>
+    handleWindowOpen(details, (url) => {
+      shell.openExternal(url);
+    })
+  );
 
   mainWindow.loadURL(launchUrl);
   mainWindow.on("closed", () => {

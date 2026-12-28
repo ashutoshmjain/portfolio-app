@@ -554,37 +554,24 @@
           `<title>${tpTip}</title></circle>`
       );
     }
-    const clampLabelX = (xVal) => Math.max(padL + 85, Math.min(width - padR - 85, xVal));
-    const placedLabels = [];
-    const placeGapLabel = (rawX, cls, text, fSize) => {
-      const x = clampLabelX(rawX);
-      let y = padT + 14;
-      const maxY = padT + plotH - 8;
-      for (let guard = 0; guard < 12; guard++) {
-        const clash = placedLabels.some((p) => Math.abs(x - p.x) < 175 && Math.abs(y - p.y) < 14);
-        if (!clash) break;
-        y += 14;
-        if (y > maxY) {
-          y = maxY;
-          break;
-        }
-      }
-      placedLabels.push({ x, y });
-      parts.push(
-        `<text class="${cls}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="middle" fill="var(--text-muted)" font-size="${fSize}">${esc(text)}</text>`
-      );
-    };
+    const shortenGapNote = (note) => String(note || "").replace(/^No closes logged\s+/i, "No closes ");
+    const gapSpecs = [];
     if (gap && gap.note) {
-      placeGapLabel((ptXDate(gap.start_date) + ptXDate(gap.end_date)) / 2, "gap-note", gap.note, axisFont);
+      gapSpecs.push({ rawX: (ptXDate(gap.start_date) + ptXDate(gap.end_date)) / 2, cls: "gap-note", text: shortenGapNote(gap.note), fs: Math.max(9.5, axisFont - 0.5) });
     }
     (useChart && chart.internal_gaps ? chart.internal_gaps : []).forEach((ig) => {
       if (ig.note) {
-        placeGapLabel((ptXDate(ig.start_date) + ptXDate(ig.end_date)) / 2, "internal-gap-note", ig.note, axisFont - 0.5);
+        gapSpecs.push({ rawX: (ptXDate(ig.start_date) + ptXDate(ig.end_date)) / 2, cls: "internal-gap-note", text: shortenGapNote(ig.note), fs: Math.max(9.5, axisFont - 1) });
       }
     });
     if (tGap && tGap.note) {
-      placeGapLabel((ptXDate(tGap.start_date) + ptXDate(tGap.end_date)) / 2, "trailing-gap-note", tGap.note, axisFont - 0.5);
+      gapSpecs.push({ rawX: (ptXDate(tGap.start_date) + ptXDate(tGap.end_date)) / 2, cls: "trailing-gap-note", text: shortenGapNote(tGap.note), fs: Math.max(9.5, axisFont - 1) });
     }
+    gapSpecs.forEach((gs, idx) => {
+      parts.push(
+        `<text class="${gs.cls} drift-gap-lbl" data-raw-x="${gs.rawX.toFixed(1)}" data-pad-l="${padL}" data-pad-r="${padR}" data-pad-t="${padT}" data-plot-h="${plotH}" data-w="${width}" x="${gs.rawX.toFixed(1)}" y="${padT + 14 + idx * 20}" text-anchor="middle" fill="var(--text-muted)" font-size="${gs.fs}">${esc(gs.text)}</text>`
+      );
+    });
 
     if (actDates.length && !tp) {
       const lastIdx = actDates.length - 1;
@@ -622,6 +609,56 @@
 
     parts.push("</svg>");
     return legendHtml + parts.join("");
+  }
+
+  function layoutDemoDriftGapLabels(container) {
+    if (!container) return;
+    const svgEl = container.querySelector("svg");
+    if (!svgEl) return;
+    const obstacles = [];
+    svgEl.querySelectorAll("circle.baseline-dot, circle.today-dot").forEach((c) => {
+      const cx = parseFloat(c.getAttribute("cx"));
+      const cy = parseFloat(c.getAttribute("cy"));
+      if (Number.isFinite(cx) && Number.isFinite(cy)) {
+        obstacles.push({ x1: cx - 10, y1: cy - 10, x2: cx + 10, y2: cy + 10 });
+      }
+    });
+    const placedBoxes = [];
+    const overlaps = (a, b) => !(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2);
+    svgEl.querySelectorAll("text.drift-gap-lbl").forEach((node) => {
+      const padL = parseFloat(node.getAttribute("data-pad-l")) || 54;
+      const padR = parseFloat(node.getAttribute("data-pad-r")) || 16;
+      const padT = parseFloat(node.getAttribute("data-pad-t")) || 14;
+      const plotH = parseFloat(node.getAttribute("data-plot-h")) || 180;
+      const W = parseFloat(node.getAttribute("data-w")) || 680;
+      const rawX = parseFloat(node.getAttribute("data-raw-x")) || (W / 2);
+      let wEst = (node.textContent || "").length * 6.8 + 10;
+      let hEst = 13;
+      try {
+        const bb = node.getBBox();
+        if (bb && bb.width > 0) wEst = bb.width;
+        if (bb && bb.height > 0) hEst = bb.height;
+      } catch (_e) {}
+      const halfW = wEst / 2 + 4;
+      const cx = Math.max(padL + halfW, Math.min(W - padR - halfW, rawX));
+      const rowStep = Math.max(18, Math.ceil(hEst) + 6);
+      let y = padT + Math.ceil(hEst) + 2;
+      const maxY = padT + plotH - 6;
+      const boxAt = (tx, ty) => ({ x1: tx - halfW, y1: ty - hEst - 2, x2: tx + halfW, y2: ty + 4 });
+      for (let guard = 0; guard < 16; guard++) {
+        const cand = boxAt(cx, y);
+        const hit = placedBoxes.some((b) => overlaps(cand, b)) || obstacles.some((b) => overlaps(cand, b));
+        if (!hit) break;
+        y += rowStep;
+        if (y > maxY) {
+          y = maxY;
+          break;
+        }
+      }
+      node.setAttribute("x", cx.toFixed(1));
+      node.setAttribute("y", y.toFixed(1));
+      placedBoxes.push(boxAt(cx, y));
+    });
   }
 
   function demoFmtUsd(n) {
@@ -898,6 +935,7 @@
     const driftChart = document.getElementById("drift-chart");
     if (driftChart) {
       driftChart.innerHTML = renderDriftSvg(data.drift_series || [], data.drift_chart);
+      layoutDemoDriftGapLabels(driftChart);
       bindDemoChartTooltips(driftChart);
     }
     const driftNote = document.getElementById("drift-note");
@@ -1130,7 +1168,11 @@
     toggleStd.addEventListener("change", () => {
       showStandard = toggleStd.checked;
       const driftChart = document.getElementById("drift-chart");
-      if (driftChart) driftChart.innerHTML = renderDriftSvg(currentData.drift_series || [], currentData.drift_chart);
+      if (driftChart) {
+        driftChart.innerHTML = renderDriftSvg(currentData.drift_series || [], currentData.drift_chart);
+        layoutDemoDriftGapLabels(driftChart);
+        bindDemoChartTooltips(driftChart);
+      }
       completeQuest("q-drift");
     });
   }
@@ -1455,7 +1497,11 @@
       const allocChart = document.getElementById("alloc-chart");
       if (allocChart) allocChart.innerHTML = renderAllocationSvg(currentData.view3 || []);
       const driftChart = document.getElementById("drift-chart");
-      if (driftChart) driftChart.innerHTML = renderDriftSvg(currentData.drift_series || [], currentData.drift_chart);
+      if (driftChart) {
+        driftChart.innerHTML = renderDriftSvg(currentData.drift_series || [], currentData.drift_chart);
+        layoutDemoDriftGapLabels(driftChart);
+        bindDemoChartTooltips(driftChart);
+      }
     });
   }
 

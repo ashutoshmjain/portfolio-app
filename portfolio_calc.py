@@ -3175,6 +3175,7 @@ V2_TAX_DEFAULTS = {
     "social_security_spouse_annual": 0.0,
     "ss_cola_pct": 3.0,
     "gain_share_pct": 100.0,
+    "tax_index_pct": 3.0,
 }
 
 V2_GROWTH_DEFAULTS = {
@@ -3297,6 +3298,9 @@ def v2_settings_from_profile(prof):
         "ss_cola_pct": _v2_float(raw_tax.get("ss_cola_pct"), V2_TAX_DEFAULTS["ss_cola_pct"]),
         "gain_share_pct": max(
             0.0, min(100.0, _v2_float(raw_tax.get("gain_share_pct"), V2_TAX_DEFAULTS["gain_share_pct"]))
+        ),
+        "tax_index_pct": max(
+            0.0, _v2_float(raw_tax.get("tax_index_pct"), V2_TAX_DEFAULTS["tax_index_pct"])
         ),
     }
 
@@ -3686,6 +3690,7 @@ def expense_projection(prof, today=None, max_age=80):
     fam = _v2_int(prof.get("family_size"), 2)
     filing_married = fam >= 2
     inf_rate = exp_in["inflation_pct"] / 100.0
+    tax_index_rate = tax_in["tax_index_pct"] / 100.0
     gain_share = tax_in["gain_share_pct"] / 100.0
     child_birth_years = [
         y for y in (_parse_birth_year(d) for d in exp_in["child_dobs"]) if y is not None
@@ -3706,6 +3711,7 @@ def expense_projection(prof, today=None, max_age=80):
         year = start_year + t
         age = start_age + t
         inf = (1.0 + inf_rate) ** t
+        tax_inf = (1.0 + tax_index_rate) ** t
 
         living = exp_in["living_annual"] * inf
         edu_kids = sum(1 for cby in child_birth_years if 18 <= (year - cby) <= 21)
@@ -3738,7 +3744,7 @@ def expense_projection(prof, today=None, max_age=80):
                 ord_base,
                 ltcg_base + gross_draw * gain_share,
                 filing_married=filing_married,
-                inf_factor=inf,
+                inf_factor=tax_inf,
             )
             if abs(new_tax - tax) < 0.5:
                 tax = new_tax
@@ -3763,6 +3769,7 @@ def expense_projection(prof, today=None, max_age=80):
             "age": age,
             "is_65": age == 65,
             "inf_factor": round(inf, 6),
+            "tax_inf_factor": round(tax_inf, 6),
             "living": round(living),
             "education": round(education),
             "medical": round(medical),
@@ -3784,6 +3791,7 @@ def expense_projection(prof, today=None, max_age=80):
         "dob_assumed": dob_assumed,
         "filing_status": "Married Filing Jointly" if filing_married else "Single",
         "inflation_pct": exp_in["inflation_pct"],
+        "tax_index_pct": tax_in["tax_index_pct"],
         "inputs": exp_in,
         "tax_inputs": tax_in,
         "mortgage_summary": {
@@ -3907,6 +3915,7 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=80):
     )
     home_growth = growth["home"] / 100.0
     inf_rate = exp_in["inflation_pct"] / 100.0
+    tax_index_rate = tax_in["tax_index_pct"] / 100.0
     gain_share = tax_in["gain_share_pct"] / 100.0
     fam = _v2_int(prof.get("family_size"), 2)
     filing_married = fam >= 2
@@ -3916,25 +3925,31 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=80):
     start_taxable = taxable_pool
     start_ira = ira_pool
     start_home = home
+    prior_year_end_ira = ira_pool
 
     for t, erow in enumerate(exp_proj["rows"]):
         year = erow["year"]
         age = erow["age"]
         inf = erow["inf_factor"]
+        tax_inf = (1.0 + tax_index_rate) ** t
         buckets_total = float(erow["buckets_total"])
         mort_bal = float(erow.get("mortgage_balance") or 0.0)
         other_inc, ord_base, ltcg_base, _ = _other_income_for_year(tax_in, year, age, t)
+
+        # Save prior year-end IRA balance BEFORE current-year growth (IRS RMD basis)
+        rmd_basis_ira = prior_year_end_ira
 
         # Yearly rebalance to STANDARD liquid weights + growth
         taxable_pool *= (1.0 + blended_liq_growth)
         ira_pool *= (1.0 + blended_liq_growth)
         home *= (1.0 + home_growth)
 
-        # Mandatory RMD from IRA starting at age 75
+        # Mandatory RMD from IRA starting at age 75 on prior year-end IRA balance (IRS basis),
+        # capped at current IRA balance after growth
         rmd = 0.0
-        if age >= 75 and ira_pool > 0:
+        if age >= 75 and rmd_basis_ira > 0 and ira_pool > 0:
             divisor = RMD_DIVISORS.get(age, max(6.4, 20.2 - (age - 80) * 0.8))
-            rmd = min(ira_pool, ira_pool / divisor)
+            rmd = min(ira_pool, rmd_basis_ira / divisor)
 
         # Fixed-point solve for tax + draw split (taxable first, IRA only after taxable exhausted or via RMD)
         from_taxable = 0.0
@@ -3956,7 +3971,7 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=80):
                 ord_base + from_ira,
                 ltcg_base + from_taxable * gain_share,
                 filing_married=filing_married,
-                inf_factor=inf,
+                inf_factor=tax_inf,
             )
             if abs(new_tax - tax) < 0.5:
                 tax = new_tax
@@ -3966,6 +3981,7 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=80):
         # Apply draws & reinvest any surplus (other_inc + RMD exceeding expenses + tax) into taxable
         taxable_pool = max(0.0, taxable_pool - from_taxable)
         ira_pool = max(0.0, ira_pool - from_ira)
+        prior_year_end_ira = ira_pool
         surplus = (other_inc + from_ira + from_taxable) - (buckets_total + tax)
         if surplus > 0:
             taxable_pool += surplus
@@ -3974,8 +3990,8 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=80):
         if liquid <= 0.01 and depleted_age is None:
             depleted_age = age
 
-        fed_std_y = (30000.0 if filing_married else 15000.0) * inf
-        ltcg_0_y = (98900.0 if filing_married else 49450.0) * inf
+        fed_std_y = (30000.0 if filing_married else 15000.0) * tax_inf
+        ltcg_0_y = (98900.0 if filing_married else 49450.0) * tax_inf
         ord_taxable_y = max(0.0, (ord_base + from_ira) - fed_std_y)
         rem_std_y = max(0.0, fed_std_y - (ord_base + from_ira))
         ltcg_0_room = max(0.0, (ltcg_0_y - ord_taxable_y) + rem_std_y - ltcg_base)
@@ -3990,6 +4006,7 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=80):
             "from_taxable": round(from_taxable),
             "from_ira": round(from_ira),
             "rmd": round(rmd) if age >= 75 else None,
+            "rmd_basis_ira": round(rmd_basis_ira) if age >= 75 else None,
             "ltcg_0pct_room": round(ltcg_0_room),
             "taxable_end": round(taxable_pool),
             "ira_end": round(ira_pool),
@@ -4022,6 +4039,8 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=80):
         "volatility_pct": vol,
         "monte_carlo": mc,
         "inflation_pct": exp_in["inflation_pct"],
+        "tax_index_pct": tax_in["tax_index_pct"],
+        "rmd_basis": "RMD on prior year-end IRA balance (IRS basis)",
         "liquid_at_80_nominal": round(liq_nom),
         "liquid_at_80_real": round(liq_real),
         "net_worth_at_80_nominal": round(nw_nom),
@@ -4029,13 +4048,15 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=80):
         "depleted_age": depleted_age,
         "withdrawal_plan": {
             "order": "Taxable first; IRA pushed to age 75+ RMD only",
+            "rmd_basis": "RMD on prior year-end IRA balance (IRS basis)",
+            "tax_index_pct": tax_in["tax_index_pct"],
             "fed_0pct_ltcg_threshold_base": 98900 if filing_married else 49450,
             "fed_std_deduction_base": 30000 if filing_married else 15000,
             "medical_policy": "Medi-Cal is opportunistic — never constrains living.",
             "summary": (
-                "Taxable-first; IRA pushed to age 75+ RMD only. "
+                "Taxable-first; IRA pushed to age 75+ RMD only — RMD on prior year-end IRA balance (IRS basis). "
                 "Cap yearly realized LTCG at the 0% federal band (~$98,900 taxable MFJ, "
-                "indexed, above ~$30,000 standard deduction) as long as possible. "
+                "indexed at tax_index_pct, above ~$30,000 standard deduction) as long as possible. "
                 "Medi-Cal is opportunistic and never constrains living."
             ),
         },

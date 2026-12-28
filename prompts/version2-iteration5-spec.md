@@ -120,3 +120,28 @@ Evidence (owner screenshots + agy probe, 2026-12-27 evening):
 - Auto-log close on refresh (owner question pending).
 - ARM adjustment modeling, Roth conversions, signing/Store,
   macOS/Linux, Replace-all-lots upload mode.
+
+---
+
+## Build Summary
+
+- **Tax indexing separate from expense inflation (`portfolio_calc.py`, `local_web/`, `main.py`, `web_demo/static/`, `sample-data/sample-settings.json`):**
+  - Added `tax_index_pct` (default `3.0`) to `V2_TAX_DEFAULTS`, `v2_settings_from_profile`, settings JSON round-trip, `sample-data/sample-settings.json`, and editable UI input (`#tax-index`).
+  - Federal standard deduction, 0% LTCG threshold, federal ordinary brackets, California standard deduction/brackets, and LTCG 0% headroom all index at `tax_index_pct` (never at expense `inflation_pct`), while expense buckets keep inflating at `inflation_pct`.
+  - Monte Carlo (`local_web/mc.js` & `web_demo/static/mc.js`) uses `tax_index_pct` deterministically per year `t` so `inflation_sd_pct` randomness never leaks into tax indexing.
+  - Old profiles/settings without `tax_index_pct` default cleanly to `3.0` without blanking existing fields; 2027 (`t=0`) tax stays identically `$2,491`.
+- **RMD on prior year-end IRA balance (`portfolio_calc.py`, `local_web/mc.js`, `web_demo/static/mc.js`, `local_web/index.html`, `main.py`):**
+  - Age 75+ RMD computed from prior year-end Traditional IRA balance divided by Uniform Lifetime Table divisor (capped at current IRA balance after growth), in both deterministic Capacity and per-path Monte Carlo.
+  - Labeled `"RMD on prior year-end IRA balance (IRS basis)"` in Capacity, How This Works, and API payload (`capacity.rmd_basis`).
+- **Drift gap labels never overlap — rendered proof (`local_web/app.js`, `web_demo/static/app.js`):**
+  - Replaced fixed heuristic with a post-render measured SVG `getBBox()` layout pass (`layoutDemoDriftGapLabels` / inline pass in `renderDriftChart`), shortening `"No closes logged ..."` → `"No closes ..."` (exact dates preserved), clamping inside plot bounds, staggering rows by `>= 18px`, and avoiding baseline/today dots.
+- **Erase panel one-line instruction — rendered proof (`local_web/index.html`, `local_web/style.css`):**
+  - Shortened Erase copy to a one-line instruction (`#erase-instruction`: `"Type ERASE to confirm."`) and a 70-character detail line (`#erase-detail`).
+- **External `https://` links open in system browser (`electron/external_links.js`, `electron/main.js`):**
+  - Added `electron/external_links.js` and wired `electron/main.js` (`will-navigate` + `setWindowOpenHandler`) to open all external `https://` URLs via `shell.openExternal` while keeping the Electron window strictly locked to the `127.0.0.1` loopback server (non-https external schemes denied).
+- **Verification:**
+  - `py_compile` (`portfolio_calc.py`, `main.py`, `local_app.py`) and `node --check` (`local_web/app.js`, `local_web/mc.js`, `web_demo/static/app.js`, `web_demo/static/mc.js`, `electron/main.js`, `electron/external_links.js`) clean.
+  - Full headless test suite (15 modules, including new `tests/test_version2_iter5.py`): **106 tests ran — 105 OK, 1 explicit skip** (`test_workflow_yaml_parse_with_pyyaml`, PyYAML not installed in base VM). Verified **4/4 OK** with disposable PyYAML.
+  - Rendered Playwright assertions verified: multi-gap Drift chart (Jan–Oct, Nov–Dec, Dec trailing) has zero pairwise SVG `<text>` `getBBox()` intersections and zero dot collisions at desktop (1280×880) and mobile (390×844); Erase instruction has `getClientRects().length === 1` at desktop and zero overflow at 390px.
+  - Electron external-link unit test verified `https://` URLs route to `openExternal` (never in-window) while local `127.0.0.1` navigation stays allowed.
+  - No git tag or GitHub release created; v3 security/login not built.

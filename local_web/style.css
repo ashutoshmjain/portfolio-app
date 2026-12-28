@@ -658,5 +658,9 @@ input[type="file"] {
   overflow-wrap: anywhere;
   line-height: 1.45;
 }
+.erase-instruction {
+  display: inline;
+  white-space: normal;
+}
 
 

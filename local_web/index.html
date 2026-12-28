@@ -190,6 +190,7 @@
                 <label>Owner SS ($/yr at 65+) <input type="number" step="any" name="social_security_owner_annual" id="tax-ss-owner"></label>
                 <label>Spouse SS ($/yr at 65+) <input type="number" step="any" name="social_security_spouse_annual" id="tax-ss-spouse"></label>
                 <label>Gain share of taxable draw (%) <input type="number" min="0" max="100" step="any" name="gain_share_pct" id="tax-gain-share"></label>
+                <label>Tax bracket index (%/yr) <input type="number" min="0" step="any" name="tax_index_pct" id="tax-index"></label>
               </div>
               <div class="form-msg hidden" id="msg-exp-inputs" role="alert"></div>
               <div class="card-footer">
@@ -202,7 +203,7 @@
         <section id="capacity" class="panel" data-panel="capacity">
           <div class="panel-head">
             <h2>Capacity &amp; Monte Carlo</h2>
-            <span class="sub" id="cap-meta">Yearly rebalance to STANDARD · taxable first · IRA pushed to 75+ RMD · home never drawn</span>
+            <span class="sub" id="cap-meta">Yearly rebalance to STANDARD · taxable first · RMD on prior year-end IRA balance (IRS basis) · home never drawn</span>
           </div>
           <div id="cap-verdict" class="verdict-banner"></div>
           <p class="hint" id="cap-strc-note"></p>
@@ -546,9 +547,10 @@
 
           <form id="form-erase-all" class="subcard warn-card full-card" novalidate>
             <h3>Erase all local app data</h3>
-            <p class="hint erase-note">Clears local portfolio, profile, drift, prices, and accounts back to a fresh Get Started state; encrypted backups in your backup folder are never touched.</p>
+            <p class="hint erase-note" id="erase-detail">Clears local data back to Get Started. Encrypted backups are untouched.</p>
             <div class="form-row">
-              <label>Type <code>ERASE</code> to confirm
+              <label for="erase-confirm-input">
+                <span class="erase-instruction" id="erase-instruction">Type <code>ERASE</code> to confirm.</span>
                 <input type="text" id="erase-confirm-input" name="confirm" placeholder="Type ERASE" autocomplete="off">
               </label>
             </div>
@@ -567,14 +569,14 @@
             <p>Download <strong>FI Math Setup *.exe</strong> from <a href="https://github.com/ashutoshmjain/portfolio-app/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a> (Windows 10/11, 64-bit). The Python computation engine is bundled inside — no Python or Node.js required, and the local server binds <code>127.0.0.1</code> only. Because GitHub releases are unsigned until Store signing is set up, click <strong>More info → Run anyway</strong> on Windows SmartScreen. Your data stays locally in <code>%APPDATA%\FI Math</code> (existing <code>%APPDATA%\Retirement Portfolio</code> folders are detected automatically). Sample templates: <a href="https://github.com/ashutoshmjain/portfolio-app/tree/main/sample-data" target="_blank" rel="noopener noreferrer">sample-data on GitHub</a>.</p>
 
             <h3>Guide</h3>
-            <p>Every figure in <strong>FI Math (FIMA)</strong> is computed deterministically in <code>portfolio_calc.py</code> from your local files (<code>portfolio.csv</code>, <code>profile.json</code>, <code>drift_log.csv</code>, <code>prices_cache.json</code>, <code>accounts.json</code>) — never typed in as guesses, never placing trades, never leaving your computer. <strong>Overview</strong> shows total net worth split liquid vs home, gains headroom, and YTD drift. <strong>Rough Cut</strong> divides reachable pools by years without growth or inflation. <strong>Expense Projection</strong> models five categories (Living, Education from child DOBs, Medical until 65/Medicare, fixed nominal Mortgage P&amp;I, and Property tax) plus grossed-up federal + California tax and other income. <strong>Capacity &amp; Monte Carlo</strong> projects 5 buckets (with editable STRC ROC yield inside Cash), yearly rebalance to STANDARD, taxable-first draws, IRA pushed to age 75+ RMD, and 1,000 seeded log-normal paths. <strong>Liquidity</strong> shows what is reachable now vs locked until 59½. <strong>Holdings</strong>, <strong>Allocation</strong>, and <strong>Drift</strong> track lots, target mix, and logged closes. <strong>Upload</strong> handles CSV + settings JSON templates; <strong>Backup</strong> handles single-file <code>.rpb</code> encrypted backups and Erase all data.</p>
+            <p>Every figure in <strong>FI Math (FIMA)</strong> is computed deterministically in <code>portfolio_calc.py</code> from your local files (<code>portfolio.csv</code>, <code>profile.json</code>, <code>drift_log.csv</code>, <code>prices_cache.json</code>, <code>accounts.json</code>) — never typed in as guesses, never placing trades, never leaving your computer. <strong>Overview</strong> shows total net worth split liquid vs home, gains headroom, and YTD drift. <strong>Rough Cut</strong> divides reachable pools by years without growth or inflation. <strong>Expense Projection</strong> models five categories (Living, Education from child DOBs, Medical until 65/Medicare, fixed nominal Mortgage P&amp;I, and Property tax) plus grossed-up federal + California tax (indexed at <code>tax_index_pct</code>, default 3%, separate from expense inflation) and other income. <strong>Capacity &amp; Monte Carlo</strong> projects 5 buckets (with editable STRC ROC yield inside Cash), yearly rebalance to STANDARD, taxable-first draws, RMD on prior year-end IRA balance (IRS basis) starting at age 75, and 1,000 seeded log-normal paths. <strong>Liquidity</strong> shows what is reachable now vs locked until 59½. <strong>Holdings</strong>, <strong>Allocation</strong>, and <strong>Drift</strong> track lots, target mix, and logged closes. <strong>Upload</strong> handles CSV + settings JSON templates; <strong>Backup</strong> handles single-file <code>.rpb</code> encrypted backups and Erase all data.</p>
 
             <h3>Opinionated framework</h3>
             <ul>
               <li><strong>Standardized allocation hunting most diversified:</strong> 15% BTC &amp; related / 15% Gold &amp; silver / 35% Equities / 15% Cash &amp; cash-like / 20% Real estate (home) — each sleeve has a job, rebalanced yearly in projections.</li>
               <li><strong>No bonds — bonds are dead:</strong> real-asset and cash-buffer sleeves replace traditional fixed income.</li>
               <li><strong>Major expense brackets:</strong> budget Living, Education, Medical (until 65/Medicare), fixed nominal Mortgage, and Property tax honestly rather than hiding behind a flat percentage rule.</li>
-              <li><strong>Sweat the IRA to 75:</strong> leave tax-advantaged IRAs compounding untouched until mandatory RMDs begin at age 75 (unless taxable funds are exhausted first).</li>
+              <li><strong>Sweat the IRA to 75:</strong> leave tax-advantaged IRAs compounding untouched until mandatory RMDs begin at age 75 — RMD on prior year-end IRA balance (IRS basis) (unless taxable funds are exhausted first).</li>
               <li><strong>Taxable-first &amp; 0% LTCG band:</strong> draw taxable first and cap yearly realized long-term capital gains inside the 0% federal LTCG band (~$98,900 taxable MFJ indexed, above ~$30,000 standard deduction) as long as possible.</li>
               <li><strong>Medi-Cal opportunistic:</strong> never constrains living — treat it as an optional bonus when income naturally falls under the ceiling.</li>
             </ul>
