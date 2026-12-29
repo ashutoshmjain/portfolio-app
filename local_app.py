@@ -425,6 +425,18 @@ class LocalStore:
                     key=lambda kv: kv[1]["under"] + kv[1]["over"],
                     reverse=True,
                 ):
+                    acct_lots = []
+                    for lrow in aval.get("lots") or []:
+                        acct_lots.append({
+                            "asset": lrow["asset"],
+                            "label": lrow["label"],
+                            "is_cash": lrow["is_cash"],
+                            "shares": lrow["shares"],
+                            "price": lrow["price"],
+                            "price_fmt": "$1" if lrow["is_cash"] else ("$%.2f" % lrow["price"]),
+                            "value": lrow["value"],
+                            "value_fmt": pc.fmt_usd(lrow["value"]),
+                        })
                     accts_out.append({
                         "account": aname,
                         "available": aval["under"],
@@ -433,6 +445,7 @@ class LocalStore:
                         "unlocks_59half_fmt": pc.fmt_usd(aval["over"]) if aval["over"] else "—",
                         "total": aval["under"] + aval["over"],
                         "total_fmt": pc.fmt_usd(aval["under"] + aval["over"]),
+                        "lots": acct_lots,
                     })
                 banks_out.append({
                     "bank": bank["display"],
@@ -649,6 +662,9 @@ class LocalStore:
                         "last_asof": primary_prop.get("last_asof") or "",
                     },
                 },
+                "dividends": pc.dividends_summary(
+                    lots, prices, profile, fetched_yields=price_meta.get("yields")
+                ),
                 "allocation": {
                     "rows": alloc_out,
                     "total": comp["tnw"],
@@ -1060,6 +1076,37 @@ class LocalStore:
             stamp = datetime.date.today().strftime("%Y%m%d")
             return buf.getvalue().encode("utf-8"), f"portfolio-backup-{stamp}.csv"
 
+    @staticmethod
+    def _fetch_yahoo_trailing_yield(ticker: str, price: float | None) -> float | None:
+        """Best-effort trailing 12-month dividend yield (%) from Yahoo chart events=div."""
+        if not price or price <= 0:
+            return None
+        sym = pc.YAHOO_SYMBOL.get(ticker, ticker)
+        url = (
+            f"https://query1.finance.yahoo.com/v8/finance/chart/"
+            f"{urllib.parse.quote(sym)}?range=1y&interval=1mo&events=div"
+        )
+        req = urllib.request.Request(url, headers={"User-Agent": "FI-Math-Local/2.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            res = (data.get("chart") or {}).get("result") or []
+            if not res:
+                return None
+            divs = ((res[0].get("events") or {}).get("dividends") or {})
+            if not isinstance(divs, dict) or not divs:
+                return None
+            annual_div = sum(
+                float(ev.get("amount") or 0.0)
+                for ev in divs.values()
+                if isinstance(ev, dict) and float(ev.get("amount") or 0.0) > 0
+            )
+            if annual_div <= 0:
+                return None
+            return round((annual_div / float(price)) * 100.0, 4)
+        except Exception:  # noqa: BLE001 - best-effort yield fetch never breaks quote refresh
+            return None
+
     def refresh_quotes(self) -> tuple[dict, str, dict]:
         with self.lock:
             lots, _prof, _accts, cached_prices, price_meta, _dr = self._load_state()
@@ -1069,6 +1116,7 @@ class LocalStore:
             } | set(pc.STD_START_TICKERS))
             prices = dict(cached_prices)
             day_pct = dict(price_meta.get("day_pct") or {})
+            yields = dict(price_meta.get("yields") or {})
             refreshed = []
             errors = []
             for t in tickers:
@@ -1078,11 +1126,24 @@ class LocalStore:
                     refreshed.append(t)
                     if dp is not None:
                         day_pct[t] = dp
+                    tu = pc._s(t).upper()
+                    if pc.DIVIDEND_DEFAULT_CHARACTER.get(tu) != "None":
+                        y_fetcher = getattr(self, "yield_fetcher", None)
+                        if y_fetcher is not None:
+                            yv = y_fetcher(tu, p)
+                        elif self.quote_fetcher is fetch_yahoo_quote:
+                            yv = self._fetch_yahoo_trailing_yield(tu, p)
+                        else:
+                            yv = None
+                        if yv is not None and yv >= 0:
+                            yields[tu] = round(float(yv), 4)
                 elif err:
                     errors.append(err)
             now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
             if refreshed:
-                pc.save_price_cache(str(self.prices_cache), prices, now_str, day_pct=day_pct)
+                pc.save_price_cache(
+                    str(self.prices_cache), prices, now_str, day_pct=day_pct, yields=yields
+                )
             # Fill missing year-start prices for current year (once per year)
             year = datetime.date.today().year
             have_ys = pc.cached_year_start(str(self.prices_cache), year)
@@ -1117,6 +1178,43 @@ class LocalStore:
                     f"({'; '.join(errors[:3]) or 'no tickers'})."
                 )
             return dash, msg, {"refreshed": refreshed, "errors": errors, "as_of": now_str}
+
+    def update_dividend_override(self, payload: dict) -> tuple[dict | None, str]:
+        with self.lock:
+            tk = pc._s(payload.get("ticker")).upper()
+            if not tk:
+                return None, "Ticker is required for dividend override."
+            profile = pc.load_profile(str(self.profile_json))
+            overrides = pc.normalize_dividend_overrides(profile.get("dividend_overrides"))
+            entry = dict(overrides.get(tk) or {})
+
+            if "yield_pct" in payload:
+                raw_y = payload.get("yield_pct")
+                if raw_y is None or str(raw_y).strip() == "":
+                    entry.pop("yield_pct", None)
+                else:
+                    yv = pc._fnum(raw_y)
+                    if yv is None or yv < 0 or yv > 100:
+                        return None, f"Invalid yield % for {tk} (must be 0–100 or blank to clear)."
+                    entry["yield_pct"] = round(float(yv), 4)
+
+            if "character" in payload:
+                raw_c = payload.get("character")
+                if raw_c is None or str(raw_c).strip() == "":
+                    entry.pop("character", None)
+                else:
+                    ch = pc.normalize_dividend_character(raw_c)
+                    if ch is None:
+                        return None, f"Invalid dividend character for {tk}."
+                    entry["character"] = ch
+
+            if entry:
+                overrides[tk] = entry
+            else:
+                overrides.pop(tk, None)
+            profile["dividend_overrides"] = overrides
+            pc.save_profile(str(self.profile_json), profile)
+            return self.build_dashboard(), f"Saved dividend override for {tk}."
 
     def set_backup_folder(self, folder: str) -> tuple[dict | None, str]:
         with self.lock:
@@ -1544,6 +1642,8 @@ def make_handler(store: LocalStore, token: str, static_dir: Path = STATIC_DIR):
                 dash, msg = store.update_setup(body)
             elif path == "/api/v2-inputs":
                 dash, msg = store.update_v2_inputs(body)
+            elif path == "/api/dividend-override":
+                dash, msg = store.update_dividend_override(body)
             elif path == "/api/upload-settings":
                 dash, msg = store.upload_settings_json(
                     body.get("json_text") or "",

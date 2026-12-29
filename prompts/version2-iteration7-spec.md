@@ -38,3 +38,24 @@ Standing instructions: save this spec at `prompts/version2-iteration7-spec.md`; 
 
 ## Out of scope
 Security/login (v3), auto-log close, ARM adjustment, Roth conversions, signing/Store, macOS/Linux, dividend reinvestment modeling, ex-date calendar.
+
+---
+
+## Build Summary
+
+- **1. Expenses Mortgage / Property-tax column fix (`local_web/index.html`):**
+  - Fixed swapped `<th>Mortgage</th>` / `<th>Property tax</th>` headers in `#exp-table` to match `#exp-body` cell order (`Property tax` then `Mortgage`), matching `main.py` demo.
+  - Verified via rendered Playwright header-lookup test (looks up column indices by header text, never hardcoded cell index): default 2027 row shows `Mortgage == "—"` and `Property tax == "$12,000"`; with `$400K/6.5%/30yr` mortgage (start 2027), `Mortgage == "$30,339"` fixed nominal across years while `Property tax` inflates.
+- **2. Liquidity account holdings (`portfolio_calc.py`, `local_app.py`, `local_web/`, `main.py`, `web_demo/static/`):**
+  - Extended `liquidity_by_bank` to attach per-account `lots` (`asset`, `label`, `is_cash`, `shares`, `price`, `value`, sorted by value desc; `CASH_USD` shown as `Cash balance`), summing to account total.
+  - Added expandable account → lot rows + `Expand all` / `Collapse all` buttons + `localStorage` persistence across reload in both local app (`fima_liq_expand_v1`) and public demo (`demo_liq_expand_v1`), read-only, zero overflow at 390px.
+- **3. Dividends panel after Holdings (`portfolio_calc.py`, `local_app.py`, `local_web/`, `main.py`, `web_demo/static/`, `web_demo/sample_data/prices_cache.json`):**
+  - Added `dividends_summary`, `DIVIDEND_DEFAULT_CHARACTER` (`VTI/VTSAX/VPU/TOPT` Qualified; `STRC` ROC; `GLD/SLV/IBIT/TBIT/BTC/ETH` None; unknown `?`), `normalize_dividend_overrides`, and `dividend_overrides` round-trip in `export_settings_v2` / `import_settings_v2` (old settings import cleanly).
+  - Taxable/non-IRA accounts only (Traditional IRA, Roth IRA, HSA excluded with explanation; Cash excluded unless explicit yield known). Missing yield displays `"?"` (never silently zero); None-character displays `"—"`.
+  - Totals & summary cards: Annual distributions, Qualified, Ordinary, Return of capital (ROC), and **MAGI-countable (Qualified + Ordinary, ROC excluded)**, plus December MAGI warning linking to Rough Cut MAGI.
+  - Added best-effort Yahoo trailing 12-month yield fetch in `refresh_quotes` (persisted in `prices_cache.json` `yields`) and `POST /api/dividend-override` for per-ticker editable yield % & character overrides.
+  - Populated sample yields (`VTI: 1.35%`, `STRC: 10.0%`) in `web_demo/sample_data/prices_cache.json` for demo parity (`$3,024` Qualified on sample taxable VTI; IRA VTI excluded).
+- **Verification:**
+  - `py_compile` (`portfolio_calc.py`, `local_app.py`, `main.py`) and `node --check` (`local_web/app.js`, `local_web/mc.js`, `web_demo/static/app.js`, `web_demo/static/mc.js`) clean.
+  - Full headless test suite (17 modules, including new `tests/test_version2_iter7.py`): **112 tests ran — 111 OK, 1 explicit skip** (`test_workflow_yaml_parse_with_pyyaml`, PyYAML not installed in base VM; zero silent skips).
+  - No git tag or GitHub release created; v3 security/login not built.

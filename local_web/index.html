@@ -40,6 +40,7 @@
         <a href="#capacity" data-section="capacity">Capacity</a>
         <a href="#liquidity" data-section="liquidity">Liquidity</a>
         <a href="#holdings" data-section="holdings">Holdings</a>
+        <a href="#dividends" data-section="dividends">Dividends</a>
         <a href="#allocation" data-section="allocation">Allocation</a>
         <a href="#drift" data-section="drift">Drift</a>
         <a href="#upload" data-section="upload">Upload</a>
@@ -140,8 +141,8 @@
                   <th>Living</th>
                   <th>Education</th>
                   <th>Medical</th>
-                  <th>Mortgage</th>
                   <th>Property tax</th>
+                  <th>Mortgage</th>
                   <th>Other income</th>
                   <th>Tax (guess)</th>
                   <th>Net total</th>
@@ -271,7 +272,11 @@
         <section id="liquidity" class="panel" data-panel="liquidity">
           <div class="panel-head">
             <h2>Liquidity by Bank &amp; Account</h2>
-            <span class="sub" id="liq-summary">Available — · Unlocks 59½ —</span>
+            <div class="inline-controls">
+              <span class="sub" id="liq-summary">Available — · Unlocks 59½ —</span>
+              <button type="button" class="btn secondary sm" id="btn-liq-expand-all">Expand all</button>
+              <button type="button" class="btn secondary sm" id="btn-liq-collapse-all">Collapse all</button>
+            </div>
           </div>
           <div class="table-wrap">
             <table class="data-table sticky-first" id="liq-table">
@@ -377,6 +382,37 @@
               </div>
             </form>
           </div>
+        </section>
+
+        <section id="dividends" class="panel" data-panel="dividends">
+          <div class="panel-head">
+            <h2>Dividends &amp; Distributions (Taxable Accounts)</h2>
+            <span class="sub" id="div-summary">Annual — · MAGI-countable —</span>
+          </div>
+          <p class="hint" id="div-scope-note">Taxable accounts only — dividends inside Traditional IRA, Roth IRA, and HSA accounts are excluded because they do not count toward MAGI.</p>
+          <div class="div-warn-banner" id="div-dec-warning" role="note">
+            <strong>Year-end MAGI check:</strong> December distributions count in that year's MAGI — check before year-end gain sales.
+            <a href="#rough-cut">Check Rough Cut MAGI →</a>
+          </div>
+          <div class="cards" id="div-cards"></div>
+          <div class="table-wrap">
+            <table class="data-table sticky-first" id="div-table">
+              <thead>
+                <tr>
+                  <th>Ticker</th>
+                  <th>Account</th>
+                  <th>Shares</th>
+                  <th>Price</th>
+                  <th>Yield %</th>
+                  <th>Annual income</th>
+                  <th>Character</th>
+                </tr>
+              </thead>
+              <tbody id="div-body"></tbody>
+              <tfoot id="div-foot"></tfoot>
+            </table>
+          </div>
+          <p class="hint">Yield % uses fetched trailing yield (via Refresh quotes) unless overridden. Leave override blank to revert to fetched yield. "?" means yield is unknown (never silently zero); "—" means non-dividend asset.</p>
         </section>
 
         <section id="allocation" class="panel" data-panel="allocation">

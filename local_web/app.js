@@ -8,6 +8,7 @@
   var tokenMeta = document.querySelector('meta[name="portfolio-token"]');
   var TOKEN = tokenMeta ? tokenMeta.getAttribute("content") : "";
   var NAV_STORAGE_KEY = "rp_local_nav";
+  var LIQ_EXPAND_KEY = "fima_liq_expand_v1";
   var SECTION_LABELS = {
     overview: "Overview",
     "rough-cut": "Rough Cut",
@@ -15,18 +16,47 @@
     capacity: "Capacity",
     liquidity: "Liquidity",
     holdings: "Holdings",
+    dividends: "Dividends",
     allocation: "Allocation",
     drift: "Drift",
+    upload: "Upload",
     backup: "Backup",
     how: "How This Works"
   };
 
+  function loadLiqExpandState() {
+    try {
+      var raw = window.localStorage.getItem(LIQ_EXPAND_KEY);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          return {
+            banks: (parsed.banks && typeof parsed.banks === "object") ? parsed.banks : {},
+            accounts: (parsed.accounts && typeof parsed.accounts === "object") ? parsed.accounts : {}
+          };
+        }
+      }
+    } catch (_e) {}
+    return { banks: {}, accounts: {} };
+  }
+
+  function saveLiqExpandState() {
+    try {
+      window.localStorage.setItem(LIQ_EXPAND_KEY, JSON.stringify({
+        banks: state.expandedBanks,
+        accounts: state.expandedAccounts
+      }));
+    } catch (_e) {}
+  }
+
+  var initLiq = loadLiqExpandState();
   var state = {
     dashboard: null,
     sortKey: "value",
     sortDir: -1,
     expandedAssets: {},
-    expandedBanks: {},
+    expandedBanks: initLiq.banks,
+    expandedAccounts: initLiq.accounts,
     showStandard: true,
     lastMc: null
   };
@@ -344,7 +374,7 @@
       var arrow = expanded ? "▾ " : "▸ ";
       rows.push(
         '<tr class="bank-row" data-bank="' + esc(b.bank) + '">' +
-        '<td><button type="button" class="sort-btn bank-toggle" data-bank="' + esc(b.bank) + '">' +
+        '<td><button type="button" class="sort-btn bank-toggle" data-bank="' + esc(b.bank) + '" aria-expanded="' + (expanded ? "true" : "false") + '">' +
         arrow + esc(b.bank) + "</button></td>" +
         "<td>" + esc(normDash(b.available_fmt)) + "</td>" +
         "<td>" + esc(normDash(b.unlocks_59half_fmt)) + "</td>" +
@@ -352,12 +382,32 @@
       );
       if (expanded) {
         (b.accounts || []).forEach(function (a) {
+          var acctKey = b.bank + "::" + a.account;
+          var acctExp = !!state.expandedAccounts[acctKey];
+          var lots = a.lots || [];
+          var aArrow = lots.length ? (acctExp ? "▾ " : "▸ ") : "";
           rows.push(
-            '<tr class="sub-row"><td>' + esc(a.account) + "</td>" +
+            '<tr class="sub-row acct-sub-row" data-acct-key="' + esc(acctKey) + '">' +
+            "<td>" + (lots.length
+              ? '<button type="button" class="sort-btn acct-toggle" data-acct-key="' + esc(acctKey) + '" aria-expanded="' + (acctExp ? "true" : "false") + '">' + aArrow + esc(a.account) + "</button>"
+              : esc(a.account)) + "</td>" +
             "<td>" + esc(normDash(a.available_fmt)) + "</td>" +
             "<td>" + esc(normDash(a.unlocks_59half_fmt)) + "</td>" +
             "<td>" + esc(normDash(a.total_fmt)) + "</td></tr>"
           );
+          if (acctExp && lots.length) {
+            lots.forEach(function (lot) {
+              var qtyTxt = lot.is_cash
+                ? "Cash balance"
+                : (Number(lot.shares || 0).toLocaleString("en-US", { maximumFractionDigits: 4 }) + " sh @ " + normDash(lot.price_fmt));
+              rows.push(
+                '<tr class="lot-sub-row" data-acct-key="' + esc(acctKey) + '" data-lot-asset="' + esc(lot.asset) + '">' +
+                "<td>" + esc(lot.label) + "</td>" +
+                '<td colspan="2">' + esc(qtyTxt) + "</td>" +
+                "<td>" + esc(normDash(lot.value_fmt)) + "</td></tr>"
+              );
+            });
+          }
         });
       }
     });
@@ -375,7 +425,122 @@
       btn.addEventListener("click", function () {
         var name = btn.getAttribute("data-bank");
         state.expandedBanks[name] = !state.expandedBanks[name];
+        saveLiqExpandState();
         renderLiquidity(state.dashboard);
+      });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll(".acct-toggle"), function (btn) {
+      btn.addEventListener("click", function () {
+        var key = btn.getAttribute("data-acct-key");
+        state.expandedAccounts[key] = !state.expandedAccounts[key];
+        saveLiqExpandState();
+        renderLiquidity(state.dashboard);
+      });
+    });
+    var expAllBtn = el("btn-liq-expand-all");
+    if (expAllBtn && !expAllBtn._liqBound) {
+      expAllBtn._liqBound = true;
+      expAllBtn.addEventListener("click", function () {
+        if (!state.dashboard || !state.dashboard.liquidity) return;
+        (state.dashboard.liquidity.banks || []).forEach(function (b) {
+          state.expandedBanks[b.bank] = true;
+          (b.accounts || []).forEach(function (a) {
+            state.expandedAccounts[b.bank + "::" + a.account] = true;
+          });
+        });
+        saveLiqExpandState();
+        renderLiquidity(state.dashboard);
+      });
+    }
+    var colAllBtn = el("btn-liq-collapse-all");
+    if (colAllBtn && !colAllBtn._liqBound) {
+      colAllBtn._liqBound = true;
+      colAllBtn.addEventListener("click", function () {
+        state.expandedBanks = {};
+        state.expandedAccounts = {};
+        saveLiqExpandState();
+        renderLiquidity(state.dashboard);
+      });
+    }
+  }
+
+  function renderDividends(d) {
+    var dv = d && d.dividends;
+    if (!dv) return;
+    if (el("div-summary")) {
+      el("div-summary").textContent =
+        "Annual " + normDash(dv.annual_total_fmt) + " · MAGI-countable " + normDash(dv.magi_countable_total_fmt) +
+        (dv.unknown_yield_count ? (" · " + dv.unknown_yield_count + " unknown yield") : "");
+    }
+    if (el("div-scope-note")) {
+      el("div-scope-note").textContent = dv.scope_note || "";
+    }
+    if (el("div-cards")) {
+      el("div-cards").innerHTML = [
+        '<div class="card"><div class="card-title">Annual distributions</div><div class="card-value">' + esc(normDash(dv.annual_total_fmt)) + '</div><div class="card-detail">' + (dv.unknown_yield_count ? (dv.unknown_yield_count + ' row(s) missing yield "?"') : "All taxable rows priced") + "</div></div>",
+        '<div class="card"><div class="card-title">MAGI-countable</div><div class="card-value">' + esc(normDash(dv.magi_countable_total_fmt)) + '</div><div class="card-detail">Qualified + Ordinary (ROC excluded)</div></div>',
+        '<div class="card"><div class="card-title">Qualified</div><div class="card-value">' + esc(normDash(dv.qualified_total_fmt)) + '</div><div class="card-detail">LTCG rates</div></div>',
+        '<div class="card"><div class="card-title">Ordinary</div><div class="card-value">' + esc(normDash(dv.ordinary_total_fmt)) + '</div><div class="card-detail">Ordinary income rates</div></div>',
+        '<div class="card"><div class="card-title">Return of capital (ROC)</div><div class="card-value">' + esc(normDash(dv.roc_total_fmt)) + '</div><div class="card-detail">Excluded from MAGI</div></div>'
+      ].join("");
+    }
+    var tbody = el("div-body");
+    var tfoot = el("div-foot");
+    if (!tbody) return;
+    var rows = dv.rows || [];
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="7" class="sub">No taxable holdings yet.</td></tr>';
+      if (tfoot) tfoot.innerHTML = "";
+      return;
+    }
+    var chars = ["Qualified", "Ordinary", "ROC", "None", "?"];
+    tbody.innerHTML = rows.map(function (r) {
+      var shTxt = Number(r.shares || 0).toLocaleString("en-US", { maximumFractionDigits: 4 });
+      var yVal = r.yield_pct != null ? String(r.yield_pct) : "";
+      var yPh = r.character === "None" ? "—" : "?";
+      var opts = chars.map(function (c) {
+        var lbl = c === "ROC" ? "Return of capital (ROC)" : c;
+        return '<option value="' + esc(c) + '"' + (r.character === c ? " selected" : "") + ">" + esc(lbl) + "</option>";
+      }).join("");
+      return '<tr data-div-ticker="' + esc(r.ticker) + '">' +
+        "<td><strong>" + esc(r.ticker) + "</strong></td>" +
+        "<td>" + esc(r.account) + "</td>" +
+        "<td>" + esc(shTxt) + "</td>" +
+        "<td>" + esc(normDash(r.price_fmt)) + "</td>" +
+        '<td><input type="number" step="any" min="0" max="100" class="div-override-input" data-div-yield="' + esc(r.ticker) + '" value="' + esc(yVal) + '" placeholder="' + esc(yPh) + '" aria-label="Yield % for ' + esc(r.ticker) + '"></td>' +
+        "<td><strong>" + esc(r.annual_income_fmt) + "</strong></td>" +
+        '<td><div class="inline-controls"><select class="div-char-select" data-div-char="' + esc(r.ticker) + '" aria-label="Character for ' + esc(r.ticker) + '">' + opts + '</select><button type="button" class="btn secondary sm div-save-btn" data-div-save="' + esc(r.ticker) + '">Save</button></div></td>' +
+        "</tr>";
+    }).join("");
+
+    if (tfoot) {
+      tfoot.innerHTML =
+        '<tr class="total-row">' +
+        '<td colspan="5">Total annual · Qualified ' + esc(normDash(dv.qualified_total_fmt)) +
+        " · Ordinary " + esc(normDash(dv.ordinary_total_fmt)) +
+        " · ROC " + esc(normDash(dv.roc_total_fmt)) +
+        " · <strong>MAGI-countable " + esc(normDash(dv.magi_countable_total_fmt)) + "</strong> (ROC excluded)</td>" +
+        "<td><strong>" + esc(normDash(dv.annual_total_fmt)) + "</strong></td>" +
+        "<td></td></tr>";
+    }
+
+    Array.prototype.forEach.call(tbody.querySelectorAll(".div-save-btn"), function (btn) {
+      btn.addEventListener("click", async function () {
+        var tk = btn.getAttribute("data-div-save");
+        var rowEl = btn.closest("tr");
+        var yInp = rowEl ? rowEl.querySelector(".div-override-input") : null;
+        var cSel = rowEl ? rowEl.querySelector(".div-char-select") : null;
+        try {
+          var res = await apiPost("/api/dividend-override", {
+            ticker: tk,
+            yield_pct: yInp ? yInp.value : "",
+            character: cSel ? cSel.value : ""
+          });
+          applyDashboard(res.dashboard);
+          showMessage(res.message, false);
+        } catch (err) {
+          showMessage(err.message, true);
+        }
       });
     });
   }
@@ -1388,6 +1553,7 @@
     renderCapacity(dash);
     renderLiquidity(dash);
     renderHoldings(dash);
+    renderDividends(dash);
     renderAllocation(dash);
     renderDrift(dash);
     renderBackup(dash);

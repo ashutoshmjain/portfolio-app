@@ -132,6 +132,7 @@ class TestLocalWebUI(unittest.TestCase):
                 "capacity",
                 "liquidity",
                 "holdings",
+                "dividends",
                 "allocation",
                 "drift",
                 "upload",

@@ -662,5 +662,35 @@ input[type="file"] {
   display: inline;
   white-space: normal;
 }
+.lot-sub-row td {
+  background: var(--bg);
+  font-size: 12px;
+  color: var(--muted);
+}
+.lot-sub-row td:first-child {
+  padding-left: 34px;
+}
+.acct-sub-row td:first-child {
+  padding-left: 20px;
+}
+.div-warn-banner {
+  margin-bottom: 10px;
+  padding: 9px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--warn, #d29922);
+  background: rgba(210, 153, 34, 0.12);
+  font-size: 13px;
+}
+.div-override-input {
+  width: 72px;
+  padding: 4px 6px;
+  font-size: 12px;
+}
+.div-char-select {
+  width: auto;
+  min-width: 104px;
+  padding: 4px 6px;
+  font-size: 12px;
+}
 
 

@@ -994,30 +994,111 @@
         `${esc(sp.magi_fmt)} vs ${esc(sp.ceiling_fmt)} ceiling.`;
     }
 
-    // Liquidity
+    // Liquidity (bank -> accounts -> lots/cash, persisted)
     const liq = data.liquidity || {};
     const liqHdr = document.getElementById("liq-unlock-hdr");
     if (liqHdr) liqHdr.innerHTML = `Unlocks at 59&frac12; (${esc(liq.unlock_59_half)})`;
-    const liqBody = document.getElementById("liq-tbody");
-    if (liqBody) {
+    const DEMO_LIQ_KEY = "demo_liq_expand_v1";
+    const loadDemoLiqState = () => {
+      try {
+        const parsed = JSON.parse(window.localStorage.getItem(DEMO_LIQ_KEY) || "{}");
+        return {
+          banks: parsed && typeof parsed.banks === "object" ? parsed.banks : {},
+          accounts: parsed && typeof parsed.accounts === "object" ? parsed.accounts : {},
+        };
+      } catch (_e) {
+        return { banks: {}, accounts: {} };
+      }
+    };
+    const saveDemoLiqState = (st) => {
+      try { window.localStorage.setItem(DEMO_LIQ_KEY, JSON.stringify(st)); } catch (_e) {}
+    };
+    const renderDemoLiqTable = () => {
+      const liqBody = document.getElementById("liq-tbody");
+      if (!liqBody) return;
+      const st = loadDemoLiqState();
       const rows = [];
       (liq.banks || []).forEach((b) => {
+        const bExp = st.banks[b.display] !== false; // default expanded for banks in demo
+        const bArrow = bExp ? "▾ " : "▸ ";
         rows.push(
-          `<tr class="bank-row"><td>${esc(b.display)}</td>` +
+          `<tr class="bank-row"><td><button type="button" class="btn btn-sm btn-ghost demo-bank-toggle" data-bank="${esc(b.display)}" style="padding:2px 4px;font-weight:700">${bArrow}${esc(b.display)}</button></td>` +
             `<td class="num">${esc(b.under65_fmt)}</td>` +
             `<td class="num">${esc(b.over65_fmt)}</td>` +
             `<td class="num">${esc(b.total_fmt)}</td></tr>`
         );
-        (b.accounts || []).forEach((a) => {
-          rows.push(
-            `<tr class="acct-row"><td>${esc(a.account)}</td>` +
-              `<td class="num">${esc(a.under_fmt)}</td>` +
-              `<td class="num">${esc(a.over_fmt)}</td>` +
-              `<td class="num">${esc(a.total_fmt)}</td></tr>`
-          );
-        });
+        if (bExp) {
+          (b.accounts || []).forEach((a) => {
+            const aKey = `${b.display}::${a.account}`;
+            const lots = a.lots || [];
+            const aExp = !!st.accounts[aKey];
+            const aArrow = lots.length ? (aExp ? "▾ " : "▸ ") : "";
+            rows.push(
+              `<tr class="acct-row"><td style="padding-left:18px">${lots.length ? `<button type="button" class="btn btn-sm btn-ghost demo-acct-toggle" data-acct-key="${esc(aKey)}" style="padding:2px 4px">${aArrow}${esc(a.account)}</button>` : esc(a.account)}</td>` +
+                `<td class="num">${esc(a.under_fmt)}</td>` +
+                `<td class="num">${esc(a.over_fmt)}</td>` +
+                `<td class="num">${esc(a.total_fmt)}</td></tr>`
+            );
+            if (aExp && lots.length) {
+              lots.forEach((lot) => {
+                const qtyTxt = lot.is_cash
+                  ? "Cash balance"
+                  : `${Number(lot.shares || 0).toLocaleString("en-US", { maximumFractionDigits: 4 })} sh @ ${lot.price_fmt}`;
+                rows.push(
+                  `<tr class="lot-sub-row" data-acct-key="${esc(aKey)}" style="font-size:12px;color:var(--text-muted)"><td style="padding-left:34px">${esc(lot.label)}</td>` +
+                    `<td colspan="2">${esc(qtyTxt)}</td>` +
+                    `<td class="num">${esc(lot.value_fmt)}</td></tr>`
+                );
+              });
+            }
+          });
+        }
       });
       liqBody.innerHTML = rows.join("");
+      liqBody.querySelectorAll(".demo-bank-toggle").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const cur = loadDemoLiqState();
+          const k = btn.getAttribute("data-bank");
+          cur.banks[k] = cur.banks[k] === false ? true : false;
+          saveDemoLiqState(cur);
+          renderDemoLiqTable();
+        });
+      });
+      liqBody.querySelectorAll(".demo-acct-toggle").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const cur = loadDemoLiqState();
+          const k = btn.getAttribute("data-acct-key");
+          cur.accounts[k] = !cur.accounts[k];
+          saveDemoLiqState(cur);
+          renderDemoLiqTable();
+        });
+      });
+    };
+    renderDemoLiqTable();
+    const btnDemoExp = document.getElementById("btn-demo-liq-expand");
+    if (btnDemoExp && !btnDemoExp._bound) {
+      btnDemoExp._bound = true;
+      btnDemoExp.addEventListener("click", () => {
+        const cur = { banks: {}, accounts: {} };
+        ((currentData && currentData.liquidity && currentData.liquidity.banks) || []).forEach((b) => {
+          cur.banks[b.display] = true;
+          (b.accounts || []).forEach((a) => { cur.accounts[`${b.display}::${a.account}`] = true; });
+        });
+        saveDemoLiqState(cur);
+        renderDemoLiqTable();
+      });
+    }
+    const btnDemoCol = document.getElementById("btn-demo-liq-collapse");
+    if (btnDemoCol && !btnDemoCol._bound) {
+      btnDemoCol._bound = true;
+      btnDemoCol.addEventListener("click", () => {
+        const cur = { banks: {}, accounts: {} };
+        ((currentData && currentData.liquidity && currentData.liquidity.banks) || []).forEach((b) => {
+          cur.banks[b.display] = false;
+        });
+        saveDemoLiqState(cur);
+        renderDemoLiqTable();
+      });
     }
     const liqFoot = document.getElementById("liq-tfoot");
     if (liqFoot) {
@@ -1031,6 +1112,40 @@
       liqFootNote.textContent =
         `Liquid total ${data.liquid_fmt} + home ${data.home_value_fmt} = net worth ${data.tnw_fmt}. ` +
         `Available-now pool covers ${liq.years_covered} of before-65 spending.`;
+    }
+
+    // Dividends panel (taxable accounts only)
+    const dv = data.dividends || {};
+    const divSum = document.getElementById("demo-div-summary");
+    if (divSum) {
+      divSum.textContent = `Annual ${dv.annual_total_fmt || "$0"} · MAGI-countable ${dv.magi_countable_total_fmt || "$0"} (ROC excluded)`;
+    }
+    const divCards = document.getElementById("demo-div-cards");
+    if (divCards) {
+      divCards.innerHTML = [
+        `<div class="card"><div class="card-title">Annual distributions</div><div class="card-value">${esc(dv.annual_total_fmt || "$0")}</div><div class="card-detail">Taxable accounts only</div></div>`,
+        `<div class="card"><div class="card-title">MAGI-countable</div><div class="card-value">${esc(dv.magi_countable_total_fmt || "$0")}</div><div class="card-detail">Qualified + Ordinary (ROC excluded)</div></div>`,
+        `<div class="card"><div class="card-title">Qualified</div><div class="card-value">${esc(dv.qualified_total_fmt || "$0")}</div><div class="card-detail">LTCG rates</div></div>`,
+        `<div class="card"><div class="card-title">Ordinary</div><div class="card-value">${esc(dv.ordinary_total_fmt || "$0")}</div><div class="card-detail">Ordinary income</div></div>`,
+        `<div class="card"><div class="card-title">Return of capital (ROC)</div><div class="card-value">${esc(dv.roc_total_fmt || "$0")}</div><div class="card-detail">Excluded from MAGI</div></div>`,
+      ].join("");
+    }
+    const divBody = document.getElementById("demo-div-body");
+    const divFoot = document.getElementById("demo-div-foot");
+    if (divBody) {
+      const drows = dv.rows || [];
+      divBody.innerHTML = drows.length
+        ? drows.map((r) => {
+            const shTxt = Number(r.shares || 0).toLocaleString("en-US", { maximumFractionDigits: 4 });
+            const charLbl = r.character === "ROC" ? "Return of capital (ROC)" : r.character;
+            return `<tr><td><strong>${esc(r.ticker)}</strong></td><td>${esc(r.account)}</td><td class="num">${esc(shTxt)}</td><td class="num">${esc(r.price_fmt)}</td><td class="num">${esc(r.yield_fmt)}</td><td class="num"><strong>${esc(r.annual_income_fmt)}</strong></td><td>${esc(charLbl)}</td></tr>`;
+          }).join("")
+        : '<tr><td colspan="7" class="muted">No taxable holdings.</td></tr>';
+    }
+    if (divFoot && (dv.rows || []).length) {
+      divFoot.innerHTML =
+        `<tr><td colspan="5">Total · Qualified ${esc(dv.qualified_total_fmt)} · Ordinary ${esc(dv.ordinary_total_fmt)} · ROC ${esc(dv.roc_total_fmt)} · <strong>MAGI-countable ${esc(dv.magi_countable_total_fmt)}</strong> (ROC excluded)</td>` +
+        `<td class="num"><strong>${esc(dv.annual_total_fmt)}</strong></td><td></td></tr>`;
     }
 
     // Home input

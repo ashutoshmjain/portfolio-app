@@ -134,6 +134,7 @@ def load_sample_bundle(sample_dir: Path = SAMPLE_DIR) -> dict[str, Any]:
     lots = pc.load_portfolio(str(lots_path))
     profile = pc.load_profile(str(profile_path))
     prices = pc.load_price_cache(str(prices_path))
+    price_meta = pc.load_price_cache_meta(str(prices_path))
     drift_start = pc.cached_year_start(str(prices_path), SNAPSHOT_YEAR)
     drift_rows = pc.load_drift_log(str(drift_path))
     drift_baseline = pc.year_baseline(drift_rows, SNAPSHOT_YEAR)
@@ -156,6 +157,7 @@ def load_sample_bundle(sample_dir: Path = SAMPLE_DIR) -> dict[str, Any]:
         "lots": lots,
         "profile": profile,
         "prices": prices,
+        "yields": price_meta.get("yields") or {},
         "as_of": as_of,
         "price_as_of": {k: as_of for k in prices.keys()},
         "home_value": home_value,
@@ -429,6 +431,19 @@ def compute_view_payload(
         for aname in sorted(bank["accounts"].keys()):
             a = bank["accounts"][aname]
             at = a["under"] + a["over"]
+            acct_lots = [
+                {
+                    "asset": lrow["asset"],
+                    "label": lrow["label"],
+                    "is_cash": lrow["is_cash"],
+                    "shares": lrow["shares"],
+                    "price": lrow["price"],
+                    "price_fmt": "$1" if lrow["is_cash"] else _fmt_price(lrow["price"]),
+                    "value": lrow["value"],
+                    "value_fmt": pc.fmt_usd(lrow["value"]),
+                }
+                for lrow in (a.get("lots") or [])
+            ]
             accts.append(
                 {
                     "account": aname,
@@ -438,6 +453,7 @@ def compute_view_payload(
                     "under_fmt": pc.fmt_usd(a["under"]),
                     "over_fmt": pc.fmt_usd(a["over"]),
                     "total_fmt": pc.fmt_usd(at),
+                    "lots": acct_lots,
                 }
             )
         liq_rows.append(
@@ -524,6 +540,9 @@ def compute_view_payload(
             "years_covered": years_covered,
         },
         "lots": ui_lots,
+        "dividends": pc.dividends_summary(
+            lots_copy, prices, profile, fetched_yields=bundle.get("yields")
+        ),
         "prices": {k: v for k, v in prices.items() if k != "CASH_USD"},
         "price_as_of": as_of_map,
         "accounts": bundle["accounts"],
@@ -981,6 +1000,7 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
         <a class="nav-sub" href="#sec-capacity">Capacity</a>
         <a class="nav-sub" href="#sec-liquidity">Liquidity</a>
         <a class="nav-sub" href="#sec-holdings">Holdings</a>
+        <a class="nav-sub" href="#sec-dividends">Dividends</a>
         <a class="nav-sub" href="#sec-allocation">Allocation</a>
         <a class="nav-sub" href="#sec-drift">Drift</a>
         <a class="nav-sub" href="#sec-upload">Upload</a>
@@ -1121,7 +1141,13 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
       </section>
 
       <section class="panel" id="sec-liquidity" data-panel="liquidity" aria-label="Liquidity by bank and account">
-        <h2>Liquidity by Bank &amp; Account</h2>
+        <div class="panel-head-row">
+          <h2>Liquidity by Bank &amp; Account</h2>
+          <div class="action-bar">
+            <button type="button" class="btn btn-sm" id="btn-demo-liq-expand">Expand all</button>
+            <button type="button" class="btn btn-sm" id="btn-demo-liq-collapse">Collapse all</button>
+          </div>
+        </div>
         {_guide_note_html("Net worth is not access. Cash, taxable, and HSA money is available now; Traditional and Roth IRA money unlocks at 59&frac12;. Grouped by when you can touch it, so rich-on-paper cannot disguise a thin bridge to 59&frac12;.", "liquidity")}
         <div class="table-wrap">
           <table>
@@ -1201,6 +1227,38 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
           <p class="footer-note">
             Sample tickers with live quote support: <code>{_esc(ticker_hints)}</code>.
           </p>
+        </div>
+      </section>
+
+      <section class="panel" id="sec-dividends" data-panel="dividends" aria-label="Dividends and distributions">
+        <div class="panel-head-row">
+          <h2>Dividends &amp; Distributions (Taxable Accounts)</h2>
+          <span class="muted small-text" id="demo-div-summary"></span>
+        </div>
+        <p class="panel-note" id="demo-div-scope">
+          Taxable accounts only &mdash; dividends inside Traditional IRA, Roth IRA, and HSA accounts are excluded because they do not count toward MAGI.
+        </p>
+        <div class="demo-banner" id="demo-div-warning" role="note">
+          <strong>Year-end MAGI check:</strong> December distributions count in that year&rsquo;s MAGI &mdash; check before year-end gain sales.
+          <a href="#sec-gains">Check Rough Cut MAGI &rarr;</a>
+        </div>
+        <div class="cards" id="demo-div-cards" style="margin-bottom:10px"></div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Ticker</th>
+                <th>Account</th>
+                <th class="num">Shares</th>
+                <th class="num">Price</th>
+                <th class="num">Yield %</th>
+                <th class="num">Annual income</th>
+                <th>Character</th>
+              </tr>
+            </thead>
+            <tbody id="demo-div-body"></tbody>
+            <tfoot id="demo-div-foot"></tfoot>
+          </table>
         </div>
       </section>
 

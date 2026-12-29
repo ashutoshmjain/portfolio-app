@@ -169,27 +169,32 @@ def load_price_cache(path):
 
 
 def load_price_cache_meta(path):
-    """Return {as_of, day_pct} from prices_cache.json (empty defaults if absent)."""
+    """Return {as_of, day_pct, yields} from prices_cache.json (empty defaults if absent)."""
     if os.path.exists(path):
         try:
             with open(path) as f:
                 d = json.load(f)
             if isinstance(d, dict):
                 dp = d.get("day_pct")
+                yd = d.get("yields")
                 return {
                     "as_of": str(d.get("as_of") or ""),
                     "day_pct": {
                         k: float(v) for k, v in dp.items()
                         if isinstance(v, (int, float))
                     } if isinstance(dp, dict) else {},
+                    "yields": {
+                        str(k).strip().upper(): float(v) for k, v in yd.items()
+                        if isinstance(v, (int, float))
+                    } if isinstance(yd, dict) else {},
                 }
         except (ValueError, OSError):
             pass
-    return {"as_of": "", "day_pct": {}}
+    return {"as_of": "", "day_pct": {}, "yields": {}}
 
 
-def save_price_cache(path, prices, as_of, day_pct=None):
-    # Preserve the watchlist, year_start, and day_pct sections — a price
+def save_price_cache(path, prices, as_of, day_pct=None, yields=None):
+    # Preserve the watchlist, year_start, day_pct, and yields sections — a price
     # refresh must not wipe them.
     d = {}
     try:
@@ -202,6 +207,8 @@ def save_price_cache(path, prices, as_of, day_pct=None):
                 d["year_start"] = old["year_start"]
             if isinstance(old.get("day_pct"), dict):
                 d["day_pct"] = dict(old["day_pct"])
+            if isinstance(old.get("yields"), dict):
+                d["yields"] = dict(old["yields"])
     except (ValueError, OSError):
         pass
     if isinstance(day_pct, dict):
@@ -210,6 +217,12 @@ def save_price_cache(path, prices, as_of, day_pct=None):
             if isinstance(v, (int, float)):
                 merged_dp[k] = round(float(v), 6)
         d["day_pct"] = merged_dp
+    if isinstance(yields, dict):
+        merged_yd = dict(d.get("yields") or {})
+        for k, v in yields.items():
+            if isinstance(v, (int, float)) and float(v) >= 0:
+                merged_yd[str(k).strip().upper()] = round(float(v), 4)
+        d["yields"] = merged_yd
     d.update({k: v for k, v in prices.items()
               if isinstance(v, (int, float))})
     d["as_of"] = as_of
@@ -2544,24 +2557,26 @@ def liquidity_by_bank(lots, prices):
     per institution, grouped case-insensitively. Classified by
     account_type: Cash/Taxable/HSA → Available now (key under65);
     Traditional/Roth IRA → Unlocks at 59½ (key over65, == at59half subset).
-    Key names are historical; the Liquidity tab labels them by true access
-    age — 65 appears nowhere on that tab."""
+    Each account also carries `lots` (ticker, label, is_cash, shares, price, value)
+    summing to the account total so account rows can expand to holdings + cash."""
     banks = {}
     for lot in open_lots(lots):
         if lot.get("shares") is None:
             continue
         asset = lot.get("asset")
-        price = 1.0 if asset == CASH_ASSET else prices.get(asset)
+        is_cash = is_cash_row(lot)
+        price = 1.0 if is_cash else prices.get(asset)
         if price is None:
             continue
-        value = lot["shares"] * price
+        shares = float(lot["shares"])
+        value = shares * float(price)
         norm = (lot.get("bank") or "?").strip().casefold()
         bank = banks.setdefault(norm, {"display": (lot.get("bank") or "?"),
                                        "under65": 0.0, "over65": 0.0,
                                        "at59half": 0.0, "accounts": {}})
         atype = lot.get("account_type")
         acct = bank["accounts"].setdefault(lot.get("account"),
-                                           {"under": 0.0, "over": 0.0})
+                                           {"under": 0.0, "over": 0.0, "lots": []})
         if atype in RETIREMENT_TYPES_UNLOCK65:
             bank["over65"] += value
             bank["at59half"] += value
@@ -2569,8 +2584,18 @@ def liquidity_by_bank(lots, prices):
         else:
             bank["under65"] += value
             acct["under"] += value
+        acct["lots"].append({
+            "asset": CASH_ASSET if is_cash else _s(asset).upper(),
+            "label": "Cash balance" if is_cash else _s(asset).upper(),
+            "is_cash": is_cash,
+            "shares": shares,
+            "price": float(price),
+            "value": value,
+        })
     for bank in banks.values():
         bank["total"] = bank["under65"] + bank["over65"]
+        for acct in bank["accounts"].values():
+            acct["lots"].sort(key=lambda r: (-r["value"], r["label"]))
     return banks
 
 
@@ -3318,12 +3343,234 @@ def v2_settings_from_profile(prof):
         ),
         "seed": _v2_int(raw_mc.get("seed"), V2_MC_DEFAULTS["seed"]),
     }
+    div_ov = normalize_dividend_overrides(prof.get("dividend_overrides"))
     return {
         "expense_inputs": exp,
         "tax_inputs": tax,
         "growth_pct": growth,
         "volatility_pct": vol,
         "monte_carlo": mc,
+        "dividend_overrides": div_ov,
+    }
+
+
+DIVIDEND_DEFAULT_CHARACTER = {
+    "VTI": "Qualified",
+    "VTSAX": "Qualified",
+    "VPU": "Qualified",
+    "TOPT": "Qualified",
+    "STRC": "ROC",
+    "GLD": "None",
+    "SLV": "None",
+    "IBIT": "None",
+    "TBIT": "None",
+    "BTC": "None",
+    "ETH": "None",
+}
+
+DIVIDEND_VALID_CHARACTERS = ("Qualified", "Ordinary", "ROC", "None", "?")
+
+DIVIDEND_EXCLUDED_ACCOUNT_TYPES = ("Traditional IRA", "Roth IRA", "HSA")
+
+DIVIDEND_DECEMBER_WARNING = (
+    "December distributions count in that year's MAGI — check before year-end gain sales."
+)
+
+
+def normalize_dividend_character(val):
+    s = _s(val)
+    if not s:
+        return None
+    low = s.casefold()
+    if low in ("qualified", "qual"):
+        return "Qualified"
+    if low in ("ordinary", "ord", "non-qualified", "nonqualified"):
+        return "Ordinary"
+    if low in ("roc", "return of capital", "return_of_capital"):
+        return "ROC"
+    if low in ("none", "no dividend", "n/a", "—", "-"):
+        return "None"
+    if low == "?":
+        return "?"
+    return None
+
+
+def normalize_dividend_overrides(raw):
+    """Normalize {TICKER: {yield_pct, character}} overrides map cleanly."""
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for k, v in raw.items():
+        tk = _s(k).upper()
+        if not tk or not isinstance(v, dict):
+            continue
+        entry = {}
+        if "yield_pct" in v and v["yield_pct"] not in (None, ""):
+            yv = _fnum(v["yield_pct"])
+            if yv is not None and yv >= 0:
+                entry["yield_pct"] = round(float(yv), 4)
+        if "character" in v and v["character"] not in (None, ""):
+            ch = normalize_dividend_character(v["character"])
+            if ch is not None:
+                entry["character"] = ch
+        if entry:
+            out[tk] = entry
+    return out
+
+
+def dividends_summary(lots, prices, prof=None, fetched_yields=None):
+    """Compute annual dividend & distribution projection for taxable/non-IRA accounts.
+    - Excludes Traditional IRA, Roth IRA, and HSA (dividends inside IRA/HSA are not MAGI).
+    - Excludes Cash accounts / CASH_USD except when an explicit interest yield is known (>0).
+    - Yield resolution: override > fetched yield; None-character shows '—'; missing yield shows '?'
+      (never silently zero).
+    - MAGI-countable subtotal = Qualified + Ordinary (ROC excluded)."""
+    prof = prof or {}
+    overrides = normalize_dividend_overrides(prof.get("dividend_overrides"))
+    fy = {}
+    if isinstance(fetched_yields, dict):
+        for k, v in fetched_yields.items():
+            if isinstance(v, (int, float)) and float(v) >= 0:
+                fy[_s(k).upper()] = float(v)
+
+    # Aggregate open taxable lots by (account, asset) case-insensitively
+    agg = {}
+    order = []
+    excluded_ira_hsa_lots = 0
+    for lot in open_lots(lots or []):
+        sh = lot.get("shares")
+        if sh is None or float(sh) <= 0:
+            continue
+        atype = normalize_account_type(lot.get("account_type"))
+        if atype in DIVIDEND_EXCLUDED_ACCOUNT_TYPES:
+            excluded_ira_hsa_lots += 1
+            continue
+        is_cash = is_cash_row(lot)
+        asset_disp = CASH_ASSET if is_cash else _s(lot.get("asset")).upper()
+        if is_cash or atype == "Cash":
+            ov_c = overrides.get(asset_disp) or {}
+            y_known = ov_c.get("yield_pct") if "yield_pct" in ov_c else fy.get(asset_disp)
+            if y_known is None or float(y_known) <= 0:
+                continue
+        acct_disp = _s(lot.get("account")) or "(unnamed)"
+        key = (norm_id(acct_disp), asset_disp)
+        if key not in agg:
+            agg[key] = {
+                "ticker": asset_disp,
+                "account": acct_disp,
+                "bank": _s(lot.get("bank")),
+                "account_type": atype,
+                "is_cash": is_cash,
+                "shares": 0.0,
+            }
+            order.append(key)
+        agg[key]["shares"] += float(sh)
+
+    rows = []
+    annual_total = 0.0
+    qualified_total = 0.0
+    ordinary_total = 0.0
+    roc_total = 0.0
+    unknown_yield_count = 0
+
+    for key in order:
+        item = agg[key]
+        tk = item["ticker"]
+        sh = item["shares"]
+        pr = 1.0 if item["is_cash"] else (
+            prices.get(tk) if tk in (prices or {}) else None
+        )
+        val = (sh * float(pr)) if pr is not None else None
+
+        ov = overrides.get(tk) or {}
+        default_char = "Ordinary" if item["is_cash"] else DIVIDEND_DEFAULT_CHARACTER.get(tk, "?")
+        char = ov.get("character") or default_char
+        char_overridden = "character" in ov
+
+        yield_overridden = "yield_pct" in ov
+        if yield_overridden:
+            y_pct = float(ov["yield_pct"])
+            y_source = "override"
+        elif char == "None":
+            y_pct = None
+            y_source = "none"
+        elif tk in fy:
+            y_pct = float(fy[tk])
+            y_source = "fetched"
+        else:
+            y_pct = None
+            y_source = "missing"
+
+        if char == "None" and not yield_overridden:
+            annual_inc = None
+            yield_fmt = "—"
+            annual_fmt = "—"
+        elif y_pct is None or val is None:
+            annual_inc = None
+            yield_fmt = "?" if y_pct is None else ("%.2f%%" % y_pct)
+            annual_fmt = "?"
+            unknown_yield_count += 1
+        else:
+            annual_inc = val * (y_pct / 100.0)
+            yield_fmt = "%.2f%%" % y_pct
+            annual_fmt = fmt_usd(annual_inc)
+            annual_total += annual_inc
+            if char == "Qualified":
+                qualified_total += annual_inc
+            elif char == "Ordinary":
+                ordinary_total += annual_inc
+            elif char == "ROC":
+                roc_total += annual_inc
+
+        rows.append({
+            "ticker": tk,
+            "account": item["account"],
+            "bank": item["bank"],
+            "account_type": item["account_type"],
+            "shares": round(sh, 6),
+            "price": float(pr) if pr is not None else None,
+            "price_fmt": "$1" if item["is_cash"] else (
+                ("$%.2f" % float(pr)) if pr is not None else "?"
+            ),
+            "value": round(val, 2) if val is not None else None,
+            "value_fmt": fmt_usd(val) if val is not None else "?",
+            "yield_pct": round(y_pct, 4) if y_pct is not None else None,
+            "yield_fmt": yield_fmt,
+            "yield_source": y_source,
+            "yield_overridden": yield_overridden,
+            "annual_income": round(annual_inc, 2) if annual_inc is not None else None,
+            "annual_income_fmt": annual_fmt,
+            "character": char,
+            "character_overridden": char_overridden,
+        })
+
+    rows.sort(key=lambda r: (
+        -(r["annual_income"] if r["annual_income"] is not None else -1.0),
+        r["ticker"],
+        r["account"],
+    ))
+
+    magi_countable = qualified_total + ordinary_total
+    return {
+        "rows": rows,
+        "annual_total": round(annual_total, 2),
+        "annual_total_fmt": fmt_usd(annual_total),
+        "qualified_total": round(qualified_total, 2),
+        "qualified_total_fmt": fmt_usd(qualified_total),
+        "ordinary_total": round(ordinary_total, 2),
+        "ordinary_total_fmt": fmt_usd(ordinary_total),
+        "roc_total": round(roc_total, 2),
+        "roc_total_fmt": fmt_usd(roc_total),
+        "magi_countable_total": round(magi_countable, 2),
+        "magi_countable_total_fmt": fmt_usd(magi_countable),
+        "unknown_yield_count": unknown_yield_count,
+        "excluded_ira_hsa_lots": excluded_ira_hsa_lots,
+        "scope_note": (
+            "Taxable accounts only — dividends inside Traditional IRA, Roth IRA, and HSA "
+            "accounts are excluded because they do not count toward MAGI."
+        ),
+        "december_warning": DIVIDEND_DECEMBER_WARNING,
+        "overrides": overrides,
     }
 
 
@@ -3357,7 +3604,6 @@ def export_settings_v2(prof):
         p_out["cap_note"] = _s(prof.get("cap_note"))
     if prof.get("employer_medical_cover"):
         p_out["employer_medical_cover"] = True
-
     return {
         "format_version": 2,
         "profile": p_out,
@@ -3366,6 +3612,7 @@ def export_settings_v2(prof):
         "growth_pct": v2["growth_pct"],
         "volatility_pct": v2["volatility_pct"],
         "monte_carlo": v2["monte_carlo"],
+        "dividend_overrides": v2["dividend_overrides"],
     }
 
 
@@ -3464,6 +3711,15 @@ def import_settings_v2(existing_prof, data):
                     continue
                 cur[k] = v
             prof[section_key] = cur
+
+    if isinstance(data.get("dividend_overrides"), dict):
+        cur_div = normalize_dividend_overrides(prof.get("dividend_overrides"))
+        inc_div = normalize_dividend_overrides(data.get("dividend_overrides"))
+        for tk, ov in inc_div.items():
+            merged_ov = dict(cur_div.get(tk) or {})
+            merged_ov.update(ov)
+            cur_div[tk] = merged_ov
+        prof["dividend_overrides"] = cur_div
 
     # Sync annual SS in tax_inputs <-> monthly SS in legacy profile fields
     tax_in = prof.get("tax_inputs") if isinstance(prof.get("tax_inputs"), dict) else {}

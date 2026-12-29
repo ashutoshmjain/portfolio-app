@@ -314,7 +314,7 @@ class TestPartCDemoParity(unittest.TestCase):
                 panels,
                 [
                     "overview", "rough_cut", "expenses", "capacity",
-                    "liquidity", "holdings", "allocation", "drift", "upload", "backup", "how",
+                    "liquidity", "holdings", "dividends", "allocation", "drift", "upload", "backup", "how",
                 ],
             )
             self.assertIn("age ~50", html)
