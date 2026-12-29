@@ -150,7 +150,7 @@ class TestPlaywrightThreeWidths(unittest.TestCase):
 
                     # Item 6: Empty state suppresses misleading MAGI/headroom/guardrail verdicts
                     ov_text = page.locator("#overview").inner_text()
-                    sp_text = page.locator("#rough-cut").inner_text()
+                    sp_text = page.locator("#magi").inner_text()
                     self.assertIn("Welcome — your portfolio is empty", ov_text)
                     self.assertNotIn("UNDER by", ov_text)
                     self.assertNotIn("25,000", ov_text)

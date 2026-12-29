@@ -313,8 +313,8 @@ class TestPartCDemoParity(unittest.TestCase):
             self.assertEqual(
                 panels,
                 [
-                    "overview", "rough_cut", "expenses", "capacity",
-                    "liquidity", "holdings", "dividends", "allocation", "drift", "upload", "backup", "how",
+                    "overview", "fi_score", "expenses", "capacity",
+                    "liquidity", "holdings", "dividends", "allocation", "drift", "magi", "upload", "backup", "how",
                 ],
             )
             self.assertIn("age ~50", html)

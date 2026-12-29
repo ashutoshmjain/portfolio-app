@@ -35,7 +35,7 @@
       </div>
       <div class="nav-links" id="nav-links">
         <a href="#overview" class="on" data-section="overview">Overview</a>
-        <a href="#rough-cut" data-section="rough-cut">Rough Cut</a>
+        <a href="#fi-score" data-section="fi-score">FI Score</a>
         <a href="#expenses" data-section="expenses">Expenses</a>
         <a href="#capacity" data-section="capacity">Capacity</a>
         <a href="#liquidity" data-section="liquidity">Liquidity</a>
@@ -43,6 +43,7 @@
         <a href="#dividends" data-section="dividends">Dividends</a>
         <a href="#allocation" data-section="allocation">Allocation</a>
         <a href="#drift" data-section="drift">Drift</a>
+        <a href="#magi" data-section="magi">MAGI</a>
         <a href="#upload" data-section="upload">Upload</a>
         <a href="#backup" data-section="backup">Backup</a>
         <a href="#how" data-section="how">How This Works</a>
@@ -90,8 +91,7 @@
 
         <section id="overview" class="panel" data-panel="overview">
           <div class="panel-head">
-            <h1>Overview — <span id="ov-tnw">—</span></h1>
-            <span class="sub" id="ov-split">Liquid — · Home —</span>
+            <h1>Net worth — <span id="ov-tnw">—</span></h1>
           </div>
           <div id="ov-empty-guide" class="empty-guide hidden" role="region" aria-label="Get started">
             <h3>Welcome — your portfolio is empty</h3>
@@ -105,30 +105,21 @@
           </div>
           <div id="ov-notices" class="notices"></div>
           <div id="ov-cards" class="cards"></div>
+          <div id="ov-fi-score" class="fi-score-summary hidden" aria-label="Financial Independence Score summary"></div>
         </section>
 
-        <section id="rough-cut" class="panel" data-panel="rough_cut">
+        <section id="fi-score" class="panel" data-panel="fi_score">
           <div class="panel-head">
-            <h2>Rough Cut</h2>
-            <span class="sub">Pool divided by years — no growth, tax, or inflation. Refined projection below.</span>
+            <h2>FI Score</h2>
+            <span class="sub" id="fi-score-sub">10 weighted items totaling 100 — deterministic score (Monte Carlo shown as confidence badge only)</span>
           </div>
-          <div class="two-col">
-            <div class="subcard">
-              <h3>Rough Cut capacity</h3>
-              <div id="sp-capacity" class="kv-list"></div>
-            </div>
-            <div class="subcard">
-              <h3>Gains Headroom &amp; MAGI</h3>
-              <div id="sp-magi" class="kv-list"></div>
-              <p class="hint">Medi-Cal eligibility is an optional plugin concern, not a core planning pillar.</p>
-            </div>
-          </div>
+          <div id="fi-score-list" class="fi-score-list"></div>
         </section>
 
         <section id="expenses" class="panel" data-panel="expenses">
           <div class="panel-head">
-            <h2>Expense Projection</h2>
-            <span class="sub" id="exp-summary">Five buckets (4 inflated + fixed nominal mortgage) + informative-guess tax to age 80</span>
+            <h2>Expenses</h2>
+            <span class="sub" id="exp-summary">Expense Projection · Six buckets (5 inflated + fixed nominal mortgage) + Tax to age 80</span>
           </div>
           <div class="chart-box" id="exp-chart-box"></div>
           <div id="exp-mort-summary" class="hint" style="margin-bottom:8px"></div>
@@ -139,25 +130,27 @@
                   <th>Year</th>
                   <th>Age</th>
                   <th>Living</th>
+                  <th>Travel</th>
                   <th>Education</th>
                   <th>Medical</th>
                   <th>Property tax</th>
                   <th>Mortgage</th>
                   <th>Other income</th>
-                  <th>Tax (guess)</th>
+                  <th>Tax</th>
                   <th>Net total</th>
                 </tr>
               </thead>
               <tbody id="exp-body"></tbody>
             </table>
           </div>
-          <p class="hint">Informative guess: Living, Education, Medical ($1,000/person/mo until age 65/Medicare), and Property tax inflate yearly; Mortgage P&amp;I is fixed nominal (never inflated) until payoff. Tax gross-up models federal standard deduction + 0%/15%/20% LTCG + California brackets. Age-65 row is highlighted.</p>
+          <p class="hint">Expense Projection: Living, Travel, Education, Medical ($1,000/person/mo until age 65/Medicare), and Property tax inflate yearly; Mortgage P&amp;I is fixed nominal (never inflated) until payoff. Tax gross-up models federal standard deduction + 0%/15%/20% LTCG + California brackets. Age-65 row is highlighted.</p>
 
           <details class="subcard full-card" id="exp-inputs-details">
             <summary class="details-summary">Edit expense, mortgage &amp; other-income assumptions</summary>
             <form id="form-exp-inputs" class="form-card" style="margin-top:10px" novalidate>
               <div class="form-row">
                 <label>Living base ($/yr) <input type="number" step="any" name="living_annual" id="exp-living"></label>
+                <label>Travel ($/yr) <input type="number" step="any" name="travel_annual" id="exp-travel"></label>
                 <label>Child DOBs (comma-sep YYYY-MM-DD) <input type="text" name="child_dobs" id="exp-child-dobs" placeholder="e.g. 2012-05-01, 2015-09-01"></label>
                 <label>Education ($/yr/child) <input type="number" step="any" name="education_annual_per_child" id="exp-edu"></label>
               </div>
@@ -168,6 +161,7 @@
                 <label>Expense inflation (%/yr) <input type="number" step="any" name="inflation_pct" id="exp-inf"></label>
               </div>
               <div class="form-row">
+                <label>Mortgage original balance ($) <input type="number" min="0" step="any" name="mortgage_original_balance" id="exp-mort-orig" placeholder="0"></label>
                 <label>Mortgage balance ($) <input type="number" min="0" step="any" name="mortgage_balance" id="exp-mort-bal" placeholder="0"></label>
                 <label>Mortgage rate (%) <input type="number" min="0" step="any" name="mortgage_rate_pct" id="exp-mort-rate" placeholder="6.5"></label>
                 <label>Mortgage term
@@ -203,8 +197,8 @@
 
         <section id="capacity" class="panel" data-panel="capacity">
           <div class="panel-head">
-            <h2>Capacity &amp; Monte Carlo</h2>
-            <span class="sub" id="cap-meta">Yearly rebalance to STANDARD · taxable first · RMD on prior year-end IRA balance (IRS basis) · home never drawn</span>
+            <h2>Capacity</h2>
+            <span class="sub" id="cap-meta">Capacity &amp; Monte Carlo · yearly rebalance to STANDARD · taxable first · RMD on prior year-end IRA balance (IRS basis) · home never drawn</span>
           </div>
           <div id="cap-verdict" class="verdict-banner"></div>
           <p class="hint" id="cap-strc-note"></p>
@@ -271,7 +265,7 @@
 
         <section id="liquidity" class="panel" data-panel="liquidity">
           <div class="panel-head">
-            <h2>Liquidity by Bank &amp; Account</h2>
+            <h2>Liquidity</h2>
             <div class="inline-controls">
               <span class="sub" id="liq-summary">Available — · Unlocks 59½ —</span>
               <button type="button" class="btn secondary sm" id="btn-liq-expand-all">Expand all</button>
@@ -295,7 +289,7 @@
 
         <section id="holdings" class="panel" data-panel="holdings">
           <div class="panel-head">
-            <h2>Holdings &amp; Home Value</h2>
+            <h2>Holdings</h2>
             <span class="sub" id="hold-total">Total —</span>
           </div>
           <div class="table-wrap">
@@ -386,13 +380,13 @@
 
         <section id="dividends" class="panel" data-panel="dividends">
           <div class="panel-head">
-            <h2>Dividends &amp; Distributions (Taxable Accounts)</h2>
+            <h2>Dividends</h2>
             <span class="sub" id="div-summary">Annual — · MAGI-countable —</span>
           </div>
           <p class="hint" id="div-scope-note">Taxable accounts only — dividends inside Traditional IRA, Roth IRA, and HSA accounts are excluded because they do not count toward MAGI.</p>
           <div class="div-warn-banner" id="div-dec-warning" role="note">
             <strong>Year-end MAGI check:</strong> December distributions count in that year's MAGI — check before year-end gain sales.
-            <a href="#rough-cut">Check Rough Cut MAGI →</a>
+            <a href="#magi">Check MAGI &amp; gains headroom →</a>
           </div>
           <div class="cards" id="div-cards"></div>
           <div class="table-wrap">
@@ -417,8 +411,8 @@
 
         <section id="allocation" class="panel" data-panel="allocation">
           <div class="panel-head">
-            <h2>Allocation vs STANDARD 15/15/35/15/20</h2>
-            <span class="sub" id="alloc-total">Total —</span>
+            <h2>Allocation</h2>
+            <span class="sub" id="alloc-total">STANDARD 15/15/35/15/20 · Total —</span>
           </div>
           <div class="table-wrap">
             <table class="data-table sticky-first" id="alloc-table">
@@ -440,7 +434,7 @@
 
         <section id="drift" class="panel" data-panel="drift">
           <div class="panel-head">
-            <h2>Drift vs STANDARD</h2>
+            <h2>Drift</h2>
             <div class="inline-controls">
               <label class="check-label"><input type="checkbox" id="chk-show-std" checked> Show standard</label>
               <button type="button" id="btn-log-close" class="btn secondary sm">Log today's close</button>
@@ -463,6 +457,17 @@
               <button type="submit" class="btn secondary">Save baseline row</button>
             </div>
           </form>
+        </section>
+
+        <section id="magi" class="panel" data-panel="magi">
+          <div class="panel-head">
+            <h2>MAGI</h2>
+            <span class="sub">Medi-Cal gains headroom, annual cap, and after-65 AGI guardrail</span>
+          </div>
+          <div class="subcard full-card">
+            <div id="sp-magi" class="kv-list"></div>
+            <p class="hint">Medi-Cal is opportunistic — never constrains living. After-65 AGI guardrail tracks projected post-65 AGI for IRMAA / tax planning.</p>
+          </div>
         </section>
 
         <section id="upload" class="panel" data-panel="upload">
@@ -605,13 +610,17 @@
             <p>Download <strong>FI Math Setup *.exe</strong> from <a href="https://github.com/ashutoshmjain/portfolio-app/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a> (Windows 10/11, 64-bit). The Python computation engine is bundled inside — no Python or Node.js required, and the local server binds <code>127.0.0.1</code> only. Because GitHub releases are unsigned until Store signing is set up, click <strong>More info → Run anyway</strong> on Windows SmartScreen. Your data stays locally in <code>%APPDATA%\FI Math</code> (existing <code>%APPDATA%\Retirement Portfolio</code> folders are detected automatically). Sample templates: <a href="https://github.com/ashutoshmjain/portfolio-app/tree/main/sample-data" target="_blank" rel="noopener noreferrer">sample-data on GitHub</a>.</p>
 
             <h3>Guide</h3>
-            <p>Every figure in <strong>FI Math (FIMA)</strong> is computed deterministically in <code>portfolio_calc.py</code> from your local files (<code>portfolio.csv</code>, <code>profile.json</code>, <code>drift_log.csv</code>, <code>prices_cache.json</code>, <code>accounts.json</code>) — never typed in as guesses, never placing trades, never leaving your computer. <strong>Overview</strong> shows total net worth split liquid vs home, gains headroom, and YTD drift. <strong>Rough Cut</strong> divides reachable pools by years without growth or inflation. <strong>Expense Projection</strong> models five categories (Living, Education from child DOBs, Medical until 65/Medicare, fixed nominal Mortgage P&amp;I, and Property tax) plus grossed-up federal + California tax (indexed at <code>tax_index_pct</code>, default 3%, separate from expense inflation) and other income. <strong>Capacity &amp; Monte Carlo</strong> projects 5 buckets (with editable STRC ROC yield inside Cash), yearly rebalance to STANDARD, taxable-first draws, RMD on prior year-end IRA balance (IRS basis) starting at age 75, and 1,000 seeded log-normal paths. <strong>Liquidity</strong> shows what is reachable now vs locked until 59½. <strong>Holdings</strong>, <strong>Allocation</strong>, and <strong>Drift</strong> track lots, target mix, and logged closes. <strong>Upload</strong> handles CSV + settings JSON templates; <strong>Backup</strong> handles single-file <code>.rpb</code> encrypted backups and Erase all data.</p>
+            <p>Every figure in <strong>FI Math (FIMA)</strong> is computed deterministically in <code>portfolio_calc.py</code> from your local files (<code>portfolio.csv</code>, <code>profile.json</code>, <code>drift_log.csv</code>, <code>prices_cache.json</code>, <code>accounts.json</code>) — never typed in as guesses, never placing trades, never leaving your computer. <strong>Overview</strong> shows Net worth, Liquid, Home, Medi-Cal gains headroom, Drift YTD, and your FI Score summary with Monte Carlo confidence badge. <strong>FI Score</strong> breaks down 10 weighted items totaling 100. <strong>Expenses</strong> (Expense Projection) models six categories (Living, Travel, Education from child DOBs, Medical until 65/Medicare, Property tax, and fixed nominal Mortgage P&amp;I) plus grossed-up federal + California Tax (indexed at <code>tax_index_pct</code>, default 3%, separate from expense inflation) and other income. <strong>Capacity</strong> projects 5 buckets (with editable STRC ROC yield inside Cash), yearly rebalance to STANDARD, taxable-first draws, RMD on prior year-end IRA balance (IRS basis) starting at age 75, and 1,000 seeded log-normal Monte Carlo paths. <strong>Liquidity</strong> shows what is reachable now vs locked until 59½ (expandable to holdings and cash). <strong>Holdings</strong>, <strong>Dividends</strong> (taxable accounts only, MAGI-countable excluding ROC), <strong>Allocation</strong>, and <strong>Drift</strong> track lots, distributions, target mix, and logged closes. <strong>MAGI</strong> tracks Medi-Cal gains headroom, annual cap, cash + remaining gains cap, and the after-65 AGI guardrail (IRMAA / tax planning). <strong>Upload</strong> handles CSV + settings JSON templates; <strong>Backup</strong> handles single-file <code>.rpb</code> encrypted backups and Erase all data.</p>
+
+            <h3>FI Score formula (deterministic, 100 points)</h3>
+            <p>The FI Score is purely deterministic (Monte Carlo success rate is displayed alongside as a confidence badge only, never added into the score). Six provisioned lifetime buckets (<strong>Living &amp; groceries 20</strong>, <strong>Medical 15</strong>, <strong>Education 10</strong>, <strong>Tax 5</strong>, <strong>Property tax 5</strong>, <strong>Travel 5</strong> = 60 pts) discount each year's Expense Projection cost to present value at the blended liquid growth rate; your funded fraction <code>min(1, (Liquid + PV(other income) − PV(mortgage)) / PV(provisioned buckets))</code> multiplies each weight (buckets with zero remaining need earn full weight). <strong>Mortgage (15)</strong> scores paid fraction <code>(original − current) / original × 15</code> (no mortgage = 15). <strong>Liquidity (10)</strong> scores years of next-year net expenses in your Available-now pool (5+ yrs = 10, linear below). <strong>Allocation / drift (10)</strong> scores 5 at 0pp drift, scaling linearly to 10 at +5pp and 0 at −5pp. <strong>Cash flow (5)</strong> scores <code>(MAGI-countable dividends + pension + active SS) / (Living + Travel) × 5</code> capped at 5. Verdict bands: <strong>90+ FI Achieved</strong>, <strong>75+ On Track</strong>, <strong>60+ Building</strong>, <strong>&lt;60 At Risk</strong>.</p>
+            <p class="hint"><strong>Worked mean example (~60.5 average household):</strong> 60% funded across the 6 provisioned buckets (36.0/60) + half-paid mortgage (7.5/15) + 3.5 years of liquid runway (7.0/10) + on-STANDARD 0.0pp drift (5.0/10) + cash flow covering living + travel (5.0/5) = <strong>60.5 / 100 (Building)</strong>.</p>
 
             <h3>Opinionated framework</h3>
             <ul>
               <li><strong>Standardized allocation hunting most diversified:</strong> 15% BTC &amp; related / 15% Gold &amp; silver / 35% Equities / 15% Cash &amp; cash-like / 20% Real estate (home) — each sleeve has a job, rebalanced yearly in projections.</li>
               <li><strong>No bonds — bonds are dead:</strong> real-asset and cash-buffer sleeves replace traditional fixed income.</li>
-              <li><strong>Major expense brackets:</strong> budget Living, Education, Medical (until 65/Medicare), fixed nominal Mortgage, and Property tax honestly rather than hiding behind a flat percentage rule.</li>
+              <li><strong>Major expense brackets:</strong> budget Living, Travel, Education, Medical (until 65/Medicare), fixed nominal Mortgage, and Property tax honestly rather than hiding behind a flat percentage rule.</li>
               <li><strong>Sweat the IRA to 75:</strong> leave tax-advantaged IRAs compounding untouched until mandatory RMDs begin at age 75 — RMD on prior year-end IRA balance (IRS basis) (unless taxable funds are exhausted first).</li>
               <li><strong>Taxable-first &amp; 0% LTCG band:</strong> draw taxable first and cap yearly realized long-term capital gains inside the 0% federal LTCG band (~$98,900 taxable MFJ indexed, above ~$30,000 standard deduction) as long as possible.</li>
               <li><strong>Medi-Cal opportunistic:</strong> never constrains living — treat it as an optional bonus when income naturally falls under the ceiling.</li>

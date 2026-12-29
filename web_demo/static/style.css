@@ -1595,3 +1595,104 @@ code {
   white-space: normal;
 }
 
+/* FI Score summary (Overview) and 10-item detail panel */
+.fi-score-summary {
+  margin: 0 0 18px 0;
+  padding: 16px 18px;
+  border-radius: 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 20px;
+}
+.fi-score-big {
+  font-size: 52px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+.fi-score-big .fi-score-denom {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.fi-score-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.fi-score-verdict {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+.fi-mc-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  width: fit-content;
+  background: rgba(74, 222, 128, 0.16);
+  color: var(--ok-text, #4ade80);
+  border: 1px solid rgba(74, 222, 128, 0.35);
+}
+.fi-mc-badge.warn {
+  background: rgba(248, 81, 73, 0.14);
+  color: var(--neg-text, #f87171);
+  border-color: rgba(248, 81, 73, 0.35);
+}
+.fi-score-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.fi-row {
+  display: grid;
+  grid-template-columns: 185px 1fr 78px;
+  gap: 10px 12px;
+  align-items: center;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-subtle, rgba(255, 255, 255, 0.02));
+  border: 1px solid var(--border);
+}
+.fi-row-name {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--text);
+}
+.fi-bar {
+  height: 11px;
+  background: var(--border);
+  border-radius: 99px;
+  overflow: hidden;
+}
+.fi-bar-fill {
+  height: 100%;
+  background: var(--accent, #4a9eff);
+  border-radius: 99px;
+}
+.fi-row-pts {
+  text-align: right;
+  font-weight: 700;
+  font-size: 13px;
+  white-space: nowrap;
+  color: var(--text);
+}
+.fi-row-why {
+  grid-column: 1 / 4;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  margin-top: -4px;
+}
+@media (max-width: 700px) {
+  .fi-score-big { font-size: 44px; }
+  .fi-row { grid-template-columns: 125px 1fr 64px; gap: 8px; }
+  .fi-row-name { font-size: 13px; }
+}

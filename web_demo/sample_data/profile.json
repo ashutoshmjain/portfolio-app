@@ -11,8 +11,11 @@
   "education_annual_per_child": 100000.0,
   "inflation_pct": 6.0,
   "living_annual": 50000.0,
+  "travel_annual": 10000.0,
   "medical_per_person_monthly": 1000.0,
   "medical_persons": 2,
+  "mortgage_balance": 0.0,
+  "mortgage_original_balance": 0.0,
   "property_tax_monthly": 1000.0
  },
  "family_size": 2,
@@ -21,7 +24,8 @@
   "cash": 0.0,
   "equities": 6.0,
   "gold": 2.0,
-  "home": 2.0
+  "home": 2.0,
+  "strc_yield_pct": 10.0
  },
  "home_purchase_price": 280000,
  "magi_ceiling_annual": 29864,
@@ -56,6 +60,7 @@
   "social_security_owner_annual": 24000.0,
   "social_security_spouse_annual": 12000.0,
   "ss_cola_pct": 3.0,
+  "tax_index_pct": 3.0,
   "wages_annual": 40000.0,
   "wages_through_year": 2040
  },

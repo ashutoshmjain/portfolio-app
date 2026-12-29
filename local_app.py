@@ -16,6 +16,7 @@ Architecture (prompts/local-web-ui-spec.md):
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import csv
 import datetime
 import hmac
@@ -26,6 +27,7 @@ import secrets
 import shutil
 import sys
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -50,7 +52,9 @@ YAHOO_YEAR_START_URL = (
     "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
     "?period1={p1}&period2={p2}&interval=1d"
 )
-YAHOO_TIMEOUT_S = 8
+YAHOO_TIMEOUT_S = 5
+YIELD_PER_TICKER_TIMEOUT_S = 2.5
+YIELD_TOTAL_BUDGET_S = 8.0
 YAHOO_USER_AGENT = "Mozilla/5.0 (compatible; RetirementPortfolioLocal/1.0)"
 
 
@@ -243,6 +247,8 @@ class LocalStore:
         self.lock = threading.RLock()
         self.quote_fetcher = quote_fetcher or fetch_yahoo_quote
         self.year_start_fetcher = year_start_fetcher or fetch_yahoo_year_start
+        self.yield_budget_sec = YIELD_TOTAL_BUDGET_S
+        self.yield_ticker_timeout_sec = YIELD_PER_TICKER_TIMEOUT_S
         self.startup_notices: list[str] = []
         self._check_startup_migration()
 
@@ -544,7 +550,24 @@ class LocalStore:
 
             exp_proj = pc.expense_projection(profile, today=today)
             cap_proj = pc.capacity_projection(lots, prices, home_value, profile, today=today)
+            div_summary = pc.dividends_summary(
+                lots, prices, profile, fetched_yields=price_meta.get("yields")
+            )
+            _d_pp_raw = drift.get("drift_pp")
+            fi_score_obj = pc.fi_score(
+                exp_proj,
+                cap_proj,
+                liquidity_lt=comp["view2"]["lt"],
+                drift_pp=(_d_pp_raw * 100.0 if _d_pp_raw is not None else None),
+                dividends_magi_countable=div_summary.get("magi_countable_annual", 0.0),
+                profile=profile,
+            )
             settings_v2 = pc.export_settings_v2(profile)
+            all_notices = list(self.startup_notices)
+            t_notice = str(exp_proj.get("travel_migration_notice") or "").strip()
+            if t_notice and t_notice not in all_notices:
+                all_notices.append(t_notice)
+
             spending_obj = {
                 "before65": sp["before65"],
                 "before65_fmt": pc.fmt_usd(sp["before65"]),
@@ -589,7 +612,7 @@ class LocalStore:
                     "has_holdings": has_holdings,
                     "setup_configured": setup_configured,
                 },
-                "startup_notices": list(self.startup_notices),
+                "startup_notices": all_notices,
                 "overview": {
                     "tnw": comp["tnw"],
                     "tnw_fmt": "$0" if not has_holdings else pc.fmt_usd(comp["tnw"]),
@@ -599,45 +622,14 @@ class LocalStore:
                     "home_value_fmt": "$0" if not home_value else pc.fmt_usd(home_value),
                     "cards": cards,
                     "baseline_notice": local_notice,
+                    "travel_migration_notice": t_notice,
                 },
-                "rough_cut": spending_obj,
+                "fi_score": fi_score_obj,
                 "expenses": exp_proj,
                 "capacity": cap_proj,
                 "settings_v2": settings_v2,
-                "spending": {
-                    "before65": sp["before65"],
-                    "before65_fmt": pc.fmt_usd(sp["before65"]),
-                    "before65_mo_fmt": (
-                        pc.fmt_usd(sp["before65"] / 12.0)
-                        if sp["before65"] is not None else "—"
-                    ),
-                    "after65_base": sp["after65_base"],
-                    "after65_base_fmt": pc.fmt_usd(sp["after65_base"]),
-                    "after65_allin": sp["after65_allin"],
-                    "after65_allin_fmt": pc.fmt_usd(sp["after65_allin"]),
-                    "turns65": sp["turns65"],
-                    "div_years": sp["div_years"],
-                    "under65_fmt": pc.fmt_usd(sp["under65"]),
-                    "ira_fmt": pc.fmt_usd(sp["ira"]),
-                    "realizable": sp["realizable"],
-                    "realizable_fmt": pc.fmt_usd(sp["realizable"]),
-                    "real_cash_fmt": pc.fmt_usd(sp["real_cash"]),
-                    "cap": sp["cap"],
-                    "cap_fmt": pc.fmt_usd(sp["cap"]),
-                    "cap_note": cap_note,
-                    "realized": sp["realized"],
-                    "realized_fmt": pc.fmt_usd(sp["realized"]),
-                    "headroom": sp["headroom"],
-                    "headroom_fmt": pc.fmt_usd(sp["headroom"]),
-                    "magi": sp["magi"],
-                    "magi_fmt": pc.fmt_usd(sp["magi"]),
-                    "ceiling": sp["ceiling"],
-                    "ceiling_fmt": pc.fmt_usd(sp["ceiling"]),
-                    "other_fmt": pc.fmt_usd(sp["other"]),
-                    "magi_status": sp["magi_status"],
-                    "agi_total_fmt": pc.fmt_usd(sp["agi_total"]),
-                    "agi_threshold_fmt": pc.fmt_usd(sp["agi_threshold"]),
-                },
+                "magi": spending_obj,
+                "spending": spending_obj,
                 "liquidity": {
                     "banks": banks_out,
                     "available_total": tot_avail,
@@ -662,9 +654,7 @@ class LocalStore:
                         "last_asof": primary_prop.get("last_asof") or "",
                     },
                 },
-                "dividends": pc.dividends_summary(
-                    lots, prices, profile, fetched_yields=price_meta.get("yields")
-                ),
+                "dividends": div_summary,
                 "allocation": {
                     "rows": alloc_out,
                     "total": comp["tnw"],
@@ -1077,19 +1067,23 @@ class LocalStore:
             return buf.getvalue().encode("utf-8"), f"portfolio-backup-{stamp}.csv"
 
     @staticmethod
-    def _fetch_yahoo_trailing_yield(ticker: str, price: float | None) -> float | None:
+    def _fetch_yahoo_trailing_yield(
+        ticker: str,
+        price: float | None,
+        timeout: float = YIELD_PER_TICKER_TIMEOUT_S,
+    ) -> float | None:
         """Best-effort trailing 12-month dividend yield (%) from Yahoo chart events=div."""
         if not price or price <= 0:
             return None
-        sym = pc.YAHOO_SYMBOL.get(ticker, ticker)
+        sym = pc.YAHOO.get(ticker, ticker)
         url = (
             f"https://query1.finance.yahoo.com/v8/finance/chart/"
-            f"{urllib.parse.quote(sym)}?range=1y&interval=1mo&events=div"
+            f"{urllib.parse.quote(sym, safe='')}?range=1y&interval=1mo&events=div"
         )
-        req = urllib.request.Request(url, headers={"User-Agent": "FI-Math-Local/2.0"})
+        req = urllib.request.Request(url, headers={"User-Agent": YAHOO_USER_AGENT})
         try:
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
             res = (data.get("chart") or {}).get("result") or []
             if not res:
                 return None
@@ -1117,28 +1111,76 @@ class LocalStore:
             prices = dict(cached_prices)
             day_pct = dict(price_meta.get("day_pct") or {})
             yields = dict(price_meta.get("yields") or {})
-            refreshed = []
-            errors = []
-            for t in tickers:
-                p, dp, err = self.quote_fetcher(t)
-                if p is not None:
-                    prices[t] = p
-                    refreshed.append(t)
-                    if dp is not None:
-                        day_pct[t] = dp
-                    tu = pc._s(t).upper()
+            refreshed: list[str] = []
+            errors: list[str] = []
+
+            def _safe_quote(tk: str):
+                try:
+                    return tk, self.quote_fetcher(tk)
+                except Exception as exc:  # noqa: BLE001
+                    return tk, (None, None, f"{tk}: {exc}")
+
+            if tickers:
+                max_w = min(6, max(1, len(tickers)))
+                with concurrent.futures.ThreadPoolExecutor(max_workers=max_w) as qpool:
+                    for tk, (p, dp, err) in qpool.map(_safe_quote, tickers):
+                        if p is not None:
+                            prices[tk] = p
+                            refreshed.append(tk)
+                            if dp is not None:
+                                day_pct[tk] = dp
+                        elif err:
+                            errors.append(err)
+
+            # Yield fetch runs in parallel with a strict capped budget so slow/hung
+            # Yahoo dividend endpoints can never block or fail quote refresh.
+            yield_candidates: list[tuple[str, float]] = []
+            y_fetcher = getattr(self, "yield_fetcher", None)
+            should_fetch_yields = y_fetcher is not None or self.quote_fetcher is fetch_yahoo_quote
+            if should_fetch_yields and refreshed:
+                for tk in refreshed:
+                    tu = pc._s(tk).upper()
                     if pc.DIVIDEND_DEFAULT_CHARACTER.get(tu) != "None":
-                        y_fetcher = getattr(self, "yield_fetcher", None)
+                        yield_candidates.append((tu, prices[tk]))
+
+            yields_updated: list[str] = []
+            yields_failed: list[str] = []
+            if yield_candidates:
+                budget = max(0.05, float(getattr(self, "yield_budget_sec", YIELD_TOTAL_BUDGET_S)))
+                per_t = max(0.05, float(getattr(self, "yield_ticker_timeout_sec", YIELD_PER_TICKER_TIMEOUT_S)))
+
+                def _safe_yield(item: tuple[str, float]):
+                    tu, px = item
+                    try:
                         if y_fetcher is not None:
-                            yv = y_fetcher(tu, p)
-                        elif self.quote_fetcher is fetch_yahoo_quote:
-                            yv = self._fetch_yahoo_trailing_yield(tu, p)
-                        else:
-                            yv = None
-                        if yv is not None and yv >= 0:
-                            yields[tu] = round(float(yv), 4)
-                elif err:
-                    errors.append(err)
+                            return tu, y_fetcher(tu, px), None
+                        return tu, self._fetch_yahoo_trailing_yield(tu, px, timeout=per_t), None
+                    except Exception as exc:  # noqa: BLE001
+                        return tu, None, str(exc)
+
+                ypool = concurrent.futures.ThreadPoolExecutor(
+                    max_workers=min(6, len(yield_candidates))
+                )
+                try:
+                    fut_map = {ypool.submit(_safe_yield, item): item[0] for item in yield_candidates}
+                    done, not_done = concurrent.futures.wait(fut_map.keys(), timeout=budget)
+                    for fut in done:
+                        tu_key = fut_map[fut]
+                        try:
+                            tu, yv, yerr = fut.result(timeout=0)
+                            if yerr is not None:
+                                yields_failed.append(tu)
+                            elif yv is not None and float(yv) >= 0:
+                                yields[tu] = round(float(yv), 4)
+                                yields_updated.append(tu)
+                        except Exception:  # noqa: BLE001
+                            yields_failed.append(tu_key)
+                    for fut in not_done:
+                        fut.cancel()
+                        yields_failed.append(fut_map[fut])
+                finally:
+                    ypool.shutdown(wait=False, cancel_futures=True)
+
             now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
             if refreshed:
                 pc.save_price_cache(
@@ -1150,7 +1192,10 @@ class LocalStore:
             missing_ys = [t for t in pc.STD_START_TICKERS if t not in have_ys]
             if missing_ys:
                 for t in missing_ys:
-                    ys_val = self.year_start_fetcher(t, year)
+                    try:
+                        ys_val = self.year_start_fetcher(t, year)
+                    except Exception:  # noqa: BLE001
+                        ys_val = None
                     if ys_val is not None:
                         have_ys[t] = ys_val
                 if have_ys:
@@ -1165,19 +1210,31 @@ class LocalStore:
                     with open(self.prices_cache, "w", encoding="utf-8") as fh:
                         json.dump(raw_cache, fh, indent=1, sort_keys=True)
             dash = self.build_dashboard()
+            yield_note = ""
+            if yields_failed:
+                yield_note = (
+                    f"; {len(yields_failed)} yield(s) timed out/unavailable "
+                    f"(kept last-known yields)"
+                )
             if refreshed and not errors:
-                msg = f"Refreshed {len(refreshed)} quotes as of {now_str}."
+                msg = f"Refreshed {len(refreshed)} quotes as of {now_str}{yield_note}."
             elif refreshed and errors:
                 msg = (
                     f"Refreshed {len(refreshed)} quotes as of {now_str}; "
-                    f"{len(errors)} kept last-known ({'; '.join(errors[:3])})."
+                    f"{len(errors)} kept last-known ({'; '.join(errors[:3])}){yield_note}."
                 )
             else:
                 msg = (
                     "Quote refresh unavailable — kept last-known prices "
                     f"({'; '.join(errors[:3]) or 'no tickers'})."
                 )
-            return dash, msg, {"refreshed": refreshed, "errors": errors, "as_of": now_str}
+            return dash, msg, {
+                "refreshed": refreshed,
+                "errors": errors,
+                "yields_updated": yields_updated,
+                "yields_kept_last_known": yields_failed,
+                "as_of": now_str,
+            }
 
     def update_dividend_override(self, payload: dict) -> tuple[dict | None, str]:
         with self.lock:

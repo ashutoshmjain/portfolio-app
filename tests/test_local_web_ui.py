@@ -127,7 +127,7 @@ class TestLocalWebUI(unittest.TestCase):
             panels,
             [
                 "overview",
-                "rough_cut",
+                "fi_score",
                 "expenses",
                 "capacity",
                 "liquidity",
@@ -135,6 +135,7 @@ class TestLocalWebUI(unittest.TestCase):
                 "dividends",
                 "allocation",
                 "drift",
+                "magi",
                 "upload",
                 "backup",
                 "how",

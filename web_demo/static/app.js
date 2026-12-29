@@ -677,6 +677,67 @@
     return `${sign}$${Math.round(a)}`;
   }
 
+  function demoNiceAxis(rawMax, steps = 3) {
+    const val = Math.max(1, Number(rawMax) || 1);
+    const rawStep = val / steps;
+    const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+    const norm = rawStep / mag;
+    const niceStep = norm <= 1 ? 1 * mag : norm <= 2 ? 2 * mag : norm <= 2.5 ? 2.5 * mag : norm <= 5 ? 5 * mag : 10 * mag;
+    const ticks = [];
+    for (let i = 0; i <= steps; i++) ticks.push(niceStep * i);
+    return { max: niceStep * steps, ticks };
+  }
+
+  function demoFmtSignedDrift(rawVal) {
+    const s = String(rawVal == null ? "" : rawVal).trim();
+    if (!s || s === "--" || s === "—") return "—";
+    if (s === "-") return "+0.0pp";
+    if (s.startsWith("(") && s.endsWith(")")) return `-${s.slice(1, -1)}`;
+    if (!s.startsWith("+") && !s.startsWith("-") && s.includes("pp")) return `+${s}`;
+    return s;
+  }
+
+  let lastDemoMc = null;
+
+  function renderDemoFiScore(data) {
+    const fs = data && data.fi_score;
+    const ovBox = document.getElementById("demo-ov-fi-score");
+    if (ovBox && fs) {
+      const scoreTxt = fs.score_int != null ? fs.score_int : Math.round(fs.score || 0);
+      const mcHtml = lastDemoMc && typeof lastDemoMc.successPct === "number"
+        ? `<span class="fi-mc-badge${lastDemoMc.successPct < 75 ? " warn" : ""}" id="demo-ov-mc-badge">Monte Carlo ${lastDemoMc.successPct.toFixed(0)}% success</span>`
+        : `<span class="fi-mc-badge" id="demo-ov-mc-badge">Monte Carlo confidence badge</span>`;
+      ovBox.innerHTML =
+        `<div class="fi-score-big">${esc(scoreTxt)}<span class="fi-score-denom">/100</span></div>` +
+        `<div class="fi-score-meta">` +
+        `<div class="fi-score-verdict">Financial Independence Score &mdash; ${esc(fs.verdict || "")}</div>` +
+        mcHtml +
+        `<a href="#sec-fi-score">See score detail &rarr;</a>` +
+        `</div>`;
+    }
+    const subEl = document.getElementById("demo-fi-score-sub");
+    if (subEl && fs) {
+      subEl.textContent = `Score ${fs.score} / 100 (${fs.verdict}) · 10 weighted items totaling 100 · discounted at ${fs.discount_rate_pct}%/yr`;
+    }
+    const listEl = document.getElementById("demo-fi-score-list");
+    if (listEl && fs) {
+      listEl.innerHTML = (fs.items || [])
+        .map((it) => {
+          const pct = Math.max(0, Math.min(100, Number(it.pct || 0)));
+          const ptsStr = Math.abs(it.points - Math.round(it.points)) < 0.05
+            ? String(Math.round(it.points))
+            : Number(it.points).toFixed(1);
+          return `<div class="fi-row" data-fi-item="${esc(it.name)}">` +
+            `<div class="fi-row-name">${esc(it.name)}</div>` +
+            `<div class="fi-bar"><div class="fi-bar-fill" style="width:${pct.toFixed(1)}%"></div></div>` +
+            `<div class="fi-row-pts">${esc(ptsStr)} / ${esc(it.weight)}</div>` +
+            `<div class="fi-row-why">${esc(it.why || "")}</div>` +
+            `</div>`;
+        })
+        .join("");
+    }
+  }
+
   function renderDemoMonteCarlo(data) {
     const cardsEl = document.getElementById("demo-mc-cards");
     const chartEl = document.getElementById("demo-mc-chart");
@@ -699,6 +760,8 @@
       volatilityPct: cap.volatility_pct,
       monteCarlo: cap.monte_carlo,
     });
+    lastDemoMc = mc;
+    renderDemoFiScore(data);
     if (cardsEl) {
       cardsEl.innerHTML = [
         `<div class="card"><div class="card-title">Success rate (liquid &gt; $0 at 80)</div><div class="card-value">${mc.successPct.toFixed(1)}%</div><div class="card-detail">${mc.paths} seeded paths (seed ${mc.seed})</div></div>`,
@@ -721,6 +784,7 @@
   }
 
   function renderDemoV2Panels(data) {
+    renderDemoFiScore(data);
     const exp = data && data.expenses;
     if (exp && exp.rows && exp.rows.length) {
       const mortSum = document.getElementById("demo-mort-summary");
@@ -735,36 +799,37 @@
         expBody.innerHTML = exp.rows
           .map((r) => {
             const style = r.is_65 ? ' style="background:var(--warn-bg);color:var(--warn-text);font-weight:700"' : "";
-            return `<tr${style}><td>${r.year}</td><td class="num">${r.is_65 ? `${r.age} ★` : r.age}</td><td class="num">${demoFmtUsd(r.living)}</td><td class="num">${r.education ? demoFmtUsd(r.education) : "—"}</td><td class="num">${r.medical ? demoFmtUsd(r.medical) : "$0"}</td><td class="num">${demoFmtUsd(r.property_tax)}</td><td class="num">${r.mortgage ? demoFmtUsd(r.mortgage) : "—"}</td><td class="num">${r.other_income ? `−${demoFmtUsd(r.other_income)}` : "—"}</td><td class="num">${demoFmtUsd(r.tax)}</td><td class="num"><strong>${demoFmtUsd(r.net_total)}</strong></td></tr>`;
+            return `<tr${style}><td>${r.year}</td><td class="num">${r.is_65 ? `${r.age} ★` : r.age}</td><td class="num">${demoFmtUsd(r.living)}</td><td class="num">${r.travel ? demoFmtUsd(r.travel) : "$0"}</td><td class="num">${r.education ? demoFmtUsd(r.education) : "—"}</td><td class="num">${r.medical ? demoFmtUsd(r.medical) : "$0"}</td><td class="num">${demoFmtUsd(r.property_tax)}</td><td class="num">${r.mortgage ? demoFmtUsd(r.mortgage) : "—"}</td><td class="num">${r.other_income ? `−${demoFmtUsd(r.other_income)}` : "—"}</td><td class="num">${demoFmtUsd(r.tax)}</td><td class="num"><strong>${demoFmtUsd(r.net_total)}</strong></td></tr>`;
           })
           .join("");
       }
       const expChart = document.getElementById("demo-exp-chart");
       if (expChart) {
-        const W = 680, H = 210, padL = 62, padR = 16, padT = 18, padB = 34;
+        const W = 680, H = 224, padL = 62, padR = 16, padT = 22, padB = 34;
         const plotW = W - padL - padR, plotH = H - padT - padB;
-        const maxV = Math.max(50000, ...exp.rows.map((r) => r.gross_total || ((r.buckets_total || 0) + (r.tax || 0)) || r.net_total || 0)) * 1.08;
+        const rawMax = Math.max(50000, ...exp.rows.map((r) => r.gross_total || ((r.buckets_total || 0) + (r.tax || 0)) || r.net_total || 0)) * 1.06;
+        const axis = demoNiceAxis(rawMax, 3);
+        const maxV = axis.max;
         const cs = getComputedStyle(document.documentElement);
         const cGrid = cs.getPropertyValue("--chart-grid").trim() || "#3a3a3a";
         const cLbl = cs.getPropertyValue("--text-muted").trim() || "#a6a6a6";
-        const cols = { living: "#60a5fa", education: "#f59e0b", medical: "#f87171", property_tax: "#34d399", mortgage: "#fb923c", tax: "#a78bfa" };
+        const cols = { living: "#60a5fa", travel: "#38bdf8", education: "#f59e0b", medical: "#f87171", property_tax: "#34d399", mortgage: "#fb923c", tax: "#a78bfa" };
         const step = plotW / exp.rows.length;
         const bw = Math.max(4, step * 0.72);
-        const parts = [`<div class="chart-legend" style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin-bottom:6px"><span style="color:${cols.living}">■ Living</span><span style="color:${cols.education}">■ Education</span><span style="color:${cols.medical}">■ Medical</span><span style="color:${cols.property_tax}">■ Property tax</span><span style="color:${cols.mortgage}">■ Mortgage</span><span style="color:${cols.tax}">■ Tax (guess)</span></div>`];
+        const parts = [`<div class="chart-legend" style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin-bottom:6px"><span style="color:${cols.living}">■ Living</span><span style="color:${cols.travel}">■ Travel</span><span style="color:${cols.education}">■ Education</span><span style="color:${cols.medical}">■ Medical</span><span style="color:${cols.property_tax}">■ Property tax</span><span style="color:${cols.mortgage}">■ Mortgage</span><span style="color:${cols.tax}">■ Tax</span></div>`];
         parts.push(`<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" role="img" aria-label="Expense projection stacked bar chart">`);
-        for (let g = 0; g <= 3; g++) {
-          const v = maxV * (g / 3);
+        axis.ticks.forEach((v) => {
           const y = padT + plotH * (1 - v / maxV);
           parts.push(`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${cGrid}"/>`);
           parts.push(`<text x="${padL - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="${cLbl}">${demoFmtCompact(v)}</text>`);
-        }
+        });
         exp.rows.forEach((r, idx) => {
           const x = padL + idx * step + (step - bw) / 2;
           let curY = padT + plotH;
           const tip = esc(
-            `${r.year} (Age ${r.age}) · Net draw ${demoFmtUsd(r.net_total)} (Living ${demoFmtUsd(r.living)}${r.education ? `, Edu ${demoFmtUsd(r.education)}` : ""}${r.medical ? `, Med ${demoFmtUsd(r.medical)}` : ""}, Prop ${demoFmtUsd(r.property_tax)}${r.mortgage ? `, Mortgage ${demoFmtUsd(r.mortgage)}` : ""}, Tax ${demoFmtUsd(r.tax)}${r.other_income ? `, −Income ${demoFmtUsd(r.other_income)}` : ""})`
+            `${r.year} (Age ${r.age}) · Net draw ${demoFmtUsd(r.net_total)} (Living ${demoFmtUsd(r.living)}${r.travel ? `, Travel ${demoFmtUsd(r.travel)}` : ""}${r.education ? `, Edu ${demoFmtUsd(r.education)}` : ""}${r.medical ? `, Med ${demoFmtUsd(r.medical)}` : ""}, Prop ${demoFmtUsd(r.property_tax)}${r.mortgage ? `, Mortgage ${demoFmtUsd(r.mortgage)}` : ""}, Tax ${demoFmtUsd(r.tax)}${r.other_income ? `, −Income ${demoFmtUsd(r.other_income)}` : ""})`
           );
-          ["living", "education", "medical", "property_tax", "mortgage", "tax"].forEach((k) => {
+          ["living", "travel", "education", "medical", "property_tax", "mortgage", "tax"].forEach((k) => {
             const h = plotH * (Math.max(0, r[k] || 0) / maxV);
             if (h > 0.3) {
               curY -= h;
@@ -772,6 +837,10 @@
             }
           });
           parts.push(`<rect class="chart-hit" x="${(padL + idx * step).toFixed(1)}" y="${padT}" width="${step.toFixed(1)}" height="${plotH}" fill="transparent" data-tip="${tip}"><title>${tip}</title></rect>`);
+          if (r.is_65) {
+            parts.push(`<line x1="${(x + bw / 2).toFixed(1)}" y1="${padT}" x2="${(x + bw / 2).toFixed(1)}" y2="${padT + plotH}" stroke="${cLbl}" stroke-dasharray="3 3" opacity="0.55"/>`);
+            parts.push(`<text x="${(x + bw / 2).toFixed(1)}" y="${padT - 6}" text-anchor="middle" font-size="10" font-weight="700" fill="${cLbl}">Age 65</text>`);
+          }
         });
         parts.push(`<text x="${padL}" y="${H - 8}" font-size="11" fill="${cLbl}">Age ${exp.rows[0].age} (${exp.rows[0].year})</text>`);
         parts.push(`<text x="${W - padR}" y="${H - 8}" text-anchor="end" font-size="11" fill="${cLbl}">Age ${exp.rows[exp.rows.length - 1].age} (${exp.rows[exp.rows.length - 1].year})</text>`);
@@ -807,10 +876,12 @@
       }
       const capChart = document.getElementById("demo-cap-chart");
       if (capChart) {
-        const W = 680, H = 210, padL = 62, padR = 18, padT = 18, padB = 34;
+        const W = 680, H = 224, padL = 62, padR = 18, padT = 22, padB = 34;
         const plotW = W - padL - padR, plotH = H - padT - padB;
         const n = cap.rows.length;
-        const maxV = Math.max(100000, ...cap.rows.map((r) => r.net_worth || 0)) * 1.08;
+        const rawMax = Math.max(100000, ...cap.rows.map((r) => r.net_worth || 0)) * 1.06;
+        const axis = demoNiceAxis(rawMax, 3);
+        const maxV = axis.max;
         const cs = getComputedStyle(document.documentElement);
         const cAct = cs.getPropertyValue("--series-actual").trim() || "#4a9eff";
         const cNw = cs.getPropertyValue("--ok-text").trim() || "#4ade80";
@@ -820,19 +891,22 @@
         const sy = (v) => padT + plotH * (1 - Math.max(0, v) / maxV);
         const liqPts = cap.rows.map((r, i) => `${sx(i).toFixed(1)},${sy(r.liquid).toFixed(1)}`).join(" ");
         const nwPts = cap.rows.map((r, i) => `${sx(i).toFixed(1)},${sy(r.net_worth).toFixed(1)}`).join(" ");
-        const parts = [`<div class="chart-legend" style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin-bottom:6px"><span style="color:${cAct}">━ Liquid portfolio</span><span style="color:${cNw}">┄ Net worth (Liquid + Home − Mortgage)</span></div>`];
+        const parts = [`<div class="chart-legend" style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin-bottom:6px"><span style="color:${cAct}">━ Liquid</span><span style="color:${cNw}">┄ Net worth (Liquid + Home − Mortgage)</span></div>`];
         parts.push(`<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" role="img" aria-label="Capacity projection chart">`);
-        for (let g = 0; g <= 3; g++) {
-          const v = maxV * (g / 3);
+        axis.ticks.forEach((v) => {
           const y = sy(v);
           parts.push(`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${cGrid}"/>`);
           parts.push(`<text x="${padL - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="${cLbl}">${demoFmtCompact(v)}</text>`);
-        }
+        });
         parts.push(`<polyline fill="none" stroke="${cNw}" stroke-width="2" stroke-dasharray="6 4" points="${nwPts}"/>`);
         parts.push(`<polyline fill="none" stroke="${cAct}" stroke-width="2.6" points="${liqPts}"/>`);
         const sliceW = n > 1 ? plotW / (n - 1) : plotW;
         cap.rows.forEach((r, i) => {
           const hx = sx(i);
+          if (r.is_65) {
+            parts.push(`<line x1="${hx.toFixed(1)}" y1="${padT}" x2="${hx.toFixed(1)}" y2="${padT + plotH}" stroke="${cLbl}" stroke-dasharray="3 3" opacity="0.55"/>`);
+            parts.push(`<text x="${hx.toFixed(1)}" y="${padT - 6}" text-anchor="middle" font-size="10" font-weight="700" fill="${cLbl}">Age 65</text>`);
+          }
           const draw = (r.from_taxable || 0) + (r.from_ira || 0);
           const tip = esc(`${r.year} (Age ${r.age}) · Liquid ${demoFmtCompact(r.liquid)} · Home ${demoFmtCompact(r.home)}${r.mortgage_balance ? ` · Mortgage ${demoFmtCompact(r.mortgage_balance)}` : ""} · Net worth ${demoFmtCompact(r.net_worth)} · Draw ${demoFmtUsd(draw)}`);
           parts.push(`<rect class="chart-hit" x="${Math.max(padL, hx - sliceW / 2).toFixed(1)}" y="${padT}" width="${Math.max(8, sliceW).toFixed(1)}" height="${plotH}" fill="transparent" data-tip="${tip}"><title>${tip}</title></rect>`);
@@ -857,32 +931,45 @@
 
     // Header
     const hdrTnw = document.getElementById("hdr-tnw");
-    if (hdrTnw) hdrTnw.textContent = `Total net worth: ${data.tnw_fmt}`;
+    if (hdrTnw) hdrTnw.textContent = data.tnw_fmt;
     const hdrSub = document.getElementById("hdr-sub");
     if (hdrSub) {
       hdrSub.textContent =
-        `Sample profile: John Doe · Liquid ${data.liquid_fmt} · ` +
-        `Home ${data.home_value_fmt} · Snapshot ${data.snapshot_date} · ` +
+        `Sample persona: John Doe (age ~50, family of 2, 15 yrs to 65) · ` +
+        `Snapshot ${data.snapshot_date} · ` +
         `Record-keeping view only (never executes trades).`;
     }
 
-    // Cards
+    // Top 4 cards: Liquid, Home, Medi-Cal gains headroom, Drift YTD
     const cardsGrid = document.getElementById("cards-grid");
     if (cardsGrid) {
+      const sp0 = data.spending || {};
+      const dr0 = data.drift || {};
       const cards = [
         {
-          title: "Liquid total",
+          title: "Liquid",
           value: data.liquid_fmt,
-          detail: `home ${data.home_value_fmt} · net worth ${data.tnw_fmt}`,
+          detail: "spendable + IRA liquid holdings",
           neg: false,
         },
         {
-          title: "Home value",
+          title: "Home",
           value: data.home_value_fmt,
           detail: data.home_address || "Sample property",
           neg: false,
         },
-        ...(data.cards || []),
+        {
+          title: "Medi-Cal gains headroom",
+          value: sp0.headroom_fmt || "—",
+          detail: `of the ${sp0.cap_fmt || "—"} cap (Medi-Cal)`,
+          neg: !!sp0.headroom_neg,
+        },
+        {
+          title: "Drift YTD",
+          value: demoFmtSignedDrift(dr0.drift_pp_fmt),
+          detail: `actual ${dr0.actual_ytd_fmt || "—"} vs standard ${dr0.standard_ytd_fmt || "—"}`,
+          neg: !!dr0.drift_pp_neg,
+        },
       ];
       cardsGrid.innerHTML = cards
         .map(
@@ -952,7 +1039,7 @@
         ["Current actual total", d.today_total_fmt, false],
         ["Current STANDARD total", d.standard_total_fmt, false],
         ["Actual / STANDARD YTD", `${d.actual_ytd_fmt} / ${d.standard_ytd_fmt}`, false],
-        ["Drift (pp / $)", `${d.drift_pp_fmt} (${d.drift_dollar_fmt})`, d.drift_pp_neg],
+        ["Drift (pp / $)", `${demoFmtSignedDrift(d.drift_pp_fmt)} (${d.drift_dollar_fmt})`, d.drift_pp_neg],
       ];
       driftKv.innerHTML = items
         .map(
@@ -962,28 +1049,17 @@
         .join("");
     }
 
-    // Spending
+    // MAGI (below Drift)
     const sp = data.spending || {};
-    const spBody = document.getElementById("spending-body");
-    if (spBody) {
-      spBody.innerHTML =
-        `<p><strong>Allowed spending:</strong> ${esc(sp.before65_fmt)}/yr before 65 ` +
-        `(pool ${esc(sp.under65_fmt)} &divide; ${esc(sp.div_years ?? "--")} yrs to ${esc(sp.turns65)}) ` +
-        `&middot; ${esc(sp.after65_base_fmt)}/yr after 65 (IRAs ${esc(sp.ira_fmt)} &divide; 20; ` +
-        `+ Social Security ${esc(sp.ss_annual_fmt)}/yr = <strong>${esc(sp.after65_allin_fmt)}/yr</strong>).</p>` +
-        `<p><strong>Realizable this year (within gains headroom):</strong> ${esc(sp.realizable_fmt)} ` +
-        `(cash on hand ${esc(sp.real_cash_fmt)} plus sales staying under the derived cap).</p>`;
-    }
-
-    // Gains & MAGI
     const gainsKv = document.getElementById("gains-kv");
     if (gainsKv) {
       gainsKv.innerHTML =
-        `<dt>MAGI ceiling (annual)</dt><dd>${esc(sp.ceiling_fmt)}</dd>` +
-        `<dt>Other annual income</dt><dd>${esc(sp.other_fmt)}</dd>` +
-        `<dt>Derived net-gains cap</dt><dd>${esc(sp.cap_fmt)}</dd>` +
+        `<dt>Medi-Cal gains headroom</dt><dd class="${sp.headroom_neg ? "neg" : ""}">${esc(sp.headroom_fmt)}</dd>` +
+        `<dt>Annual gains cap (Medi-Cal)</dt><dd>${esc(sp.cap_fmt)}</dd>` +
         `<dt>Realized gains (${esc(data.snapshot_year)} YTD)</dt><dd>${esc(sp.realized_fmt)}</dd>` +
-        `<dt>Remaining headroom</dt><dd class="${sp.headroom_neg ? "neg" : ""}">${esc(sp.headroom_fmt)}</dd>`;
+        `<dt>Cash + remaining gains cap</dt><dd>${esc(sp.realizable_fmt)}</dd>` +
+        `<dt>MAGI vs ceiling</dt><dd>${esc(sp.magi_fmt)} / ${esc(sp.ceiling_fmt)}</dd>` +
+        `<dt>After-65 AGI vs threshold (IRMAA / tax planning guardrail)</dt><dd>${esc(sp.agi_total_fmt || "—")} / ${esc(sp.agi_threshold_fmt || "—")}</dd>`;
     }
     const magiLine = document.getElementById("magi-line");
     if (magiLine) {
@@ -991,7 +1067,7 @@
       const badgeCls = st === "within" ? "ok-badge" : st === "over" ? "neg-badge" : "muted";
       magiLine.innerHTML =
         `MAGI status: <span class="${badgeCls}">${esc(st.toUpperCase())}</span> &mdash; ` +
-        `${esc(sp.magi_fmt)} vs ${esc(sp.ceiling_fmt)} ceiling.`;
+        `Medi-Cal is opportunistic and never constrains living.`;
     }
 
     // Liquidity (bank -> accounts -> lots/cash, persisted)

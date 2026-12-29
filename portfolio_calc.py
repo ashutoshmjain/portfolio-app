@@ -3178,12 +3178,14 @@ def spending_capacity(prof, lots=None, prices=None, today=None):
 
 V2_EXPENSE_DEFAULTS = {
     "living_annual": 50000.0,
+    "travel_annual": 10000.0,
     "child_dobs": [],
     "education_annual_per_child": 100000.0,
     "medical_per_person_monthly": 1000.0,
     "medical_persons": 2,
     "property_tax_monthly": 1000.0,
     "mortgage_balance": 0.0,
+    "mortgage_original_balance": 0.0,
     "mortgage_rate_pct": 6.5,
     "mortgage_term_years": 30,
     "mortgage_start_year": 0,
@@ -3253,7 +3255,7 @@ def _parse_birth_year(dob_str):
 
 def v2_settings_from_profile(prof):
     """Extract normalized Version 2 expense, tax, growth, volatility, and MC
-    settings from a profile dict (with safe defaults)."""
+    settings from a profile dict (with safe defaults and Travel migration)."""
     prof = prof or {}
     raw_exp = prof.get("expense_inputs") if isinstance(prof.get("expense_inputs"), dict) else {}
     raw_tax = prof.get("tax_inputs") if isinstance(prof.get("tax_inputs"), dict) else {}
@@ -3277,8 +3279,37 @@ def v2_settings_from_profile(prof):
     if mort_term not in (10, 15, 20, 30):
         mort_term = max(1, min(40, mort_term))
 
+    # Travel migration rule (Iteration 8):
+    # - Stored living == $60,000 with no travel_annual -> split $50,000 Living + $10,000 Travel (totals unchanged).
+    # - Stored living != $60,000 with no travel_annual -> keep stored living, Travel $0 (never silently change totals).
+    # - Fresh/empty expense_inputs -> Living $50,000 + Travel $10,000.
+    has_travel = "travel_annual" in raw_exp and raw_exp.get("travel_annual") not in (None, "")
+    has_living = "living_annual" in raw_exp and raw_exp.get("living_annual") not in (None, "")
+    travel_migration_notice = ""
+    if has_travel:
+        living_val = _v2_float(raw_exp.get("living_annual"), V2_EXPENSE_DEFAULTS["living_annual"])
+        travel_val = max(0.0, _v2_float(raw_exp.get("travel_annual"), 0.0))
+    elif has_living:
+        stored_living = _v2_float(raw_exp.get("living_annual"), V2_EXPENSE_DEFAULTS["living_annual"])
+        if abs(stored_living - 60000.0) < 0.01:
+            living_val = 50000.0
+            travel_val = 10000.0
+            travel_migration_notice = (
+                "Migrated stored $60,000 Living into $50,000 Living + $10,000 Travel (totals unchanged)."
+            )
+        else:
+            living_val = stored_living
+            travel_val = 0.0
+            travel_migration_notice = (
+                "Travel expense category added ($0 default for existing plan — edit Travel in Expenses to set an amount)."
+            )
+    else:
+        living_val = V2_EXPENSE_DEFAULTS["living_annual"]
+        travel_val = V2_EXPENSE_DEFAULTS["travel_annual"]
+
     exp = {
-        "living_annual": _v2_float(raw_exp.get("living_annual"), V2_EXPENSE_DEFAULTS["living_annual"]),
+        "living_annual": living_val,
+        "travel_annual": travel_val,
         "child_dobs": child_dobs,
         "education_annual_per_child": _v2_float(
             raw_exp.get("education_annual_per_child"),
@@ -3295,6 +3326,9 @@ def v2_settings_from_profile(prof):
         ),
         "mortgage_balance": max(
             0.0, _v2_float(raw_exp.get("mortgage_balance"), V2_EXPENSE_DEFAULTS["mortgage_balance"])
+        ),
+        "mortgage_original_balance": max(
+            0.0, _v2_float(raw_exp.get("mortgage_original_balance"), V2_EXPENSE_DEFAULTS["mortgage_original_balance"])
         ),
         "mortgage_rate_pct": max(
             0.0, _v2_float(raw_exp.get("mortgage_rate_pct"), V2_EXPENSE_DEFAULTS["mortgage_rate_pct"])
@@ -3351,6 +3385,7 @@ def v2_settings_from_profile(prof):
         "volatility_pct": vol,
         "monte_carlo": mc,
         "dividend_overrides": div_ov,
+        "travel_migration_notice": travel_migration_notice,
     }
 
 
@@ -3962,7 +3997,7 @@ def expense_projection(prof, today=None, max_age=80):
     mort_by_year = mort["by_year"]
 
     rows = []
-    tot_living = tot_edu = tot_med = tot_mort = tot_prop = tot_other = tot_tax = tot_net = 0.0
+    tot_living = tot_travel = tot_edu = tot_med = tot_mort = tot_prop = tot_other = tot_tax = tot_net = 0.0
     for t in range(0, max_age - start_age + 1):
         year = start_year + t
         age = start_age + t
@@ -3970,6 +4005,7 @@ def expense_projection(prof, today=None, max_age=80):
         tax_inf = (1.0 + tax_index_rate) ** t
 
         living = exp_in["living_annual"] * inf
+        travel = exp_in["travel_annual"] * inf
         edu_kids = sum(1 for cby in child_birth_years if 18 <= (year - cby) <= 21)
         education = edu_kids * exp_in["education_annual_per_child"] * inf
         medical = (
@@ -3987,7 +4023,7 @@ def expense_projection(prof, today=None, max_age=80):
             mort_rem_bal = 0.0
 
         prop_tax = exp_in["property_tax_monthly"] * 12.0 * inf
-        buckets_total = living + education + medical + mortgage + prop_tax
+        buckets_total = living + travel + education + medical + mortgage + prop_tax
 
         other_inc, ord_base, ltcg_base, _inc_parts = _other_income_for_year(tax_in, year, age, t)
         pre_tax_need = max(0.0, buckets_total - other_inc)
@@ -4012,6 +4048,7 @@ def expense_projection(prof, today=None, max_age=80):
         net_total = net_draw
 
         tot_living += living
+        tot_travel += travel
         tot_edu += education
         tot_med += medical
         tot_mort += mortgage
@@ -4027,6 +4064,7 @@ def expense_projection(prof, today=None, max_age=80):
             "inf_factor": round(inf, 6),
             "tax_inf_factor": round(tax_inf, 6),
             "living": round(living),
+            "travel": round(travel),
             "education": round(education),
             "medical": round(medical),
             "mortgage": round(mortgage),
@@ -4048,6 +4086,7 @@ def expense_projection(prof, today=None, max_age=80):
         "filing_status": "Married Filing Jointly" if filing_married else "Single",
         "inflation_pct": exp_in["inflation_pct"],
         "tax_index_pct": tax_in["tax_index_pct"],
+        "travel_migration_notice": v2.get("travel_migration_notice", ""),
         "inputs": exp_in,
         "tax_inputs": tax_in,
         "mortgage_summary": {
@@ -4065,6 +4104,7 @@ def expense_projection(prof, today=None, max_age=80):
         "rows": rows,
         "totals": {
             "living": round(tot_living),
+            "travel": round(tot_travel),
             "education": round(tot_edu),
             "medical": round(tot_med),
             "mortgage": round(tot_mort),
@@ -4317,6 +4357,233 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=80):
             ),
         },
         "rows": rows,
+    }
+
+
+def fi_score(
+    exp_proj,
+    cap_proj,
+    liquidity_lt=0.0,
+    drift_pp=None,
+    dividends_magi_countable=0.0,
+    profile=None,
+):
+    """Deterministic Financial Independence Score (0–100) across 10 weighted items.
+
+    Weights (total 100, fixed order):
+      1. Living & groceries (20) — funded fraction of lifetime PV cost
+      2. Medical (15)            — funded fraction of lifetime PV cost
+      3. Mortgage (15)           — paid fraction (orig - cur) / orig; no mortgage = 15
+      4. Education (10)          — funded fraction of lifetime PV cost; no cost = 10
+      5. Liquidity (10)          — years of next-year net expenses in Available-now pool (5+ yrs = 10)
+      6. Allocation / drift (10) — 0pp = 5, +5pp = 10, -5pp = 0 (linear, clamped)
+      7. Cash flow (5)           — (MAGI-countable dividends + pension + SS if age>=65) / (living + travel) * 5
+      8. Tax (5)                 — funded fraction of lifetime PV cost
+      9. Property tax (5)        — funded fraction of lifetime PV cost
+     10. Travel (5)              — funded fraction of lifetime PV cost
+
+    Verdict bands: 90+ FI Achieved, 75+ On Track, 60+ Building, <60 At Risk.
+    """
+    settings = v2_settings_from_profile(profile or {})
+    exp_in = settings["expense_inputs"]
+    tax_in = settings["tax_inputs"]
+    rows = (exp_proj or {}).get("rows") or []
+    blended_pct = float((cap_proj or {}).get("blended_liquid_growth_pct") or 5.0)
+    r = max(0.0, blended_pct / 100.0)
+    start_liquid = float((cap_proj or {}).get("start_liquid") or 0.0)
+
+    # Present value of each provisioned lifetime bucket and of other income / mortgage
+    bucket_keys = ("living", "medical", "education", "tax", "property_tax", "travel")
+    pv_buckets = {k: 0.0 for k in bucket_keys}
+    pv_other_inc = 0.0
+    pv_mortgage = 0.0
+    for idx, row in enumerate(rows):
+        disc = (1.0 + r) ** idx
+        for k in bucket_keys:
+            pv_buckets[k] += float(row.get(k) or 0.0) / disc
+        pv_other_inc += float(row.get("other_income") or 0.0) / disc
+        pv_mortgage += float(row.get("mortgage") or 0.0) / disc
+
+    pv_provisioned_total = sum(pv_buckets.values())
+    pv_funding = max(0.0, start_liquid + pv_other_inc - pv_mortgage)
+    if pv_provisioned_total <= 0:
+        funded_ratio = 1.0
+    else:
+        funded_ratio = max(0.0, min(1.0, pv_funding / pv_provisioned_total))
+
+    def _provisioned_item(name, key, weight, zero_why, full_why, partial_label):
+        need = pv_buckets[key]
+        if need <= 0.01:
+            pts = float(weight)
+            why = zero_why
+            pct = 100.0
+        else:
+            pts = round(funded_ratio * weight, 1)
+            pct = round(funded_ratio * 100.0, 1)
+            if funded_ratio >= 0.999:
+                pts = float(weight)
+                pct = 100.0
+                why = full_why
+            else:
+                why = "%s %.0f%% provisioned (PV %s)" % (partial_label, pct, fmt_usd(need))
+        return {"name": name, "weight": weight, "points": pts, "pct": pct, "why": why}
+
+    # 1. Living & groceries (20)
+    item_living = _provisioned_item(
+        "Living & groceries", "living", 20,
+        "No living expense remaining",
+        "Lifetime living cost fully provisioned",
+        "Lifetime living cost",
+    )
+    # 2. Medical (15)
+    item_medical = _provisioned_item(
+        "Medical", "medical", 15,
+        "No pre-65 medical cost remaining",
+        "Medical to 65 fully provisioned",
+        "Medical to 65",
+    )
+    # 3. Mortgage (15)
+    mort_cur = max(0.0, float(exp_in.get("mortgage_balance") or 0.0))
+    mort_orig = max(0.0, float(exp_in.get("mortgage_original_balance") or 0.0))
+    if mort_cur <= 0.01:
+        mort_pts, mort_pct = 15.0, 100.0
+        mort_why = "No mortgage — fully paid"
+    elif mort_orig > 0.01:
+        paid = max(0.0, min(mort_orig, mort_orig - mort_cur))
+        frac = paid / mort_orig
+        mort_pts = round(frac * 15.0, 1)
+        mort_pct = round(frac * 100.0, 1)
+        mort_why = "%s of %s paid (%.0f%%)" % (fmt_usd(paid), fmt_usd(mort_orig), mort_pct)
+    else:
+        mort_pts, mort_pct = 0.0, 0.0
+        mort_why = "%s remaining — set original balance in Expenses to score paid fraction" % fmt_usd(mort_cur)
+    item_mortgage = {"name": "Mortgage", "weight": 15, "points": mort_pts, "pct": mort_pct, "why": mort_why}
+
+    # 4. Education (10)
+    item_education = _provisioned_item(
+        "Education", "education", 10,
+        "No college cost remaining",
+        "College education fully provisioned",
+        "College education",
+    )
+
+    # 5. Liquidity (10) — years of net expenses in Available-now pool (5+ yrs = 10)
+    avail_now = max(0.0, float(liquidity_lt or 0.0))
+    first_net = float(rows[0].get("net_from_portfolio") or 0.0) if rows else 0.0
+    if first_net <= 0.01:
+        liq_pts, liq_pct = 10.0, 100.0
+        liq_why = "Other income covers next-year expenses — 5+ yrs runway"
+    else:
+        yrs = avail_now / first_net
+        liq_frac = max(0.0, min(1.0, yrs / 5.0))
+        liq_pts = round(liq_frac * 10.0, 1)
+        liq_pct = round(liq_frac * 100.0, 1)
+        if yrs >= 5.0:
+            liq_pts, liq_pct = 10.0, 100.0
+            liq_why = "5+ years of net expenses available now (%.1f yrs)" % yrs
+        else:
+            liq_why = "%.1f years of net expenses available now (5+ yrs = 10)" % yrs
+    item_liquidity = {"name": "Liquidity", "weight": 10, "points": liq_pts, "pct": liq_pct, "why": liq_why}
+
+    # 6. Allocation / drift (10) — 0pp = 5, +5pp = 10, -5pp = 0
+    if drift_pp is None:
+        dr_pts, dr_pct = 5.0, 50.0
+        dr_why = "Drift unknown (no Jan-1 baseline) — neutral 5/10"
+    else:
+        d_val = float(drift_pp)
+        dr_pts = round(max(0.0, min(10.0, 5.0 + d_val)), 1)
+        dr_pct = round(dr_pts * 10.0, 1)
+        sign_str = "+%.1fpp" % d_val if d_val >= 0 else "-%.1fpp" % abs(d_val)
+        if abs(d_val) < 0.05:
+            dr_why = "Drift %s — at STANDARD = 5/10" % sign_str
+        else:
+            dr_why = "Drift %s vs STANDARD (0pp = 5, +5pp = 10, -5pp = 0)" % sign_str
+    item_drift = {"name": "Allocation / drift", "weight": 10, "points": dr_pts, "pct": dr_pct, "why": dr_why}
+
+    # 7. Cash flow (5) — (MAGI-countable dividends + pension + SS when age >= 65) / (living + travel) * 5 capped
+    owner_age = int((exp_proj or {}).get("start_age") or 0)
+    # start_age is next year's age; current age is start_age - 1 when available
+    cur_age = max(0, owner_age - 1) if owner_age > 0 else 0
+    div_magi = max(0.0, float(dividends_magi_countable or 0.0))
+    pension = max(0.0, float(tax_in.get("pension_annual") or 0.0))
+    ss_active = (
+        max(0.0, float(tax_in.get("social_security_owner_annual") or 0.0)
+            + float(tax_in.get("social_security_spouse_annual") or 0.0))
+        if cur_age >= 65 else 0.0
+    )
+    cf_inflow = div_magi + pension + ss_active
+    cf_need = max(0.0, float(exp_in.get("living_annual") or 0.0) + float(exp_in.get("travel_annual") or 0.0))
+    if cf_need <= 0.01:
+        cf_pts, cf_pct = 5.0, 100.0
+        cf_why = "No living + travel expense set"
+    else:
+        cf_ratio = cf_inflow / cf_need
+        cf_frac = max(0.0, min(1.0, cf_ratio))
+        cf_pts = round(cf_frac * 5.0, 1)
+        cf_pct = round(cf_frac * 100.0, 1)
+        if cf_ratio >= 1.0:
+            cf_pts, cf_pct = 5.0, 100.0
+            cf_why = "Dividends + pension%s cover living + travel (%s/yr)" % (
+                " + SS" if ss_active > 0 else "", fmt_usd(cf_inflow)
+            )
+        else:
+            cf_why = "%s/yr covers %.0f%% of %s/yr living + travel" % (
+                fmt_usd(cf_inflow), cf_ratio * 100.0, fmt_usd(cf_need)
+            )
+    item_cashflow = {"name": "Cash flow", "weight": 5, "points": cf_pts, "pct": cf_pct, "why": cf_why}
+
+    # 8. Tax (5)
+    item_tax = _provisioned_item(
+        "Tax", "tax", 5,
+        "No lifetime tax provision needed",
+        "Lifetime tax provision covered",
+        "Lifetime tax provision",
+    )
+    # 9. Property tax (5)
+    item_prop = _provisioned_item(
+        "Property tax", "property_tax", 5,
+        "No property tax remaining",
+        "Lifetime property tax covered",
+        "Lifetime property tax",
+    )
+    # 10. Travel (5)
+    item_travel = _provisioned_item(
+        "Travel", "travel", 5,
+        "No travel budget set",
+        "Lifetime travel provisioned",
+        "Lifetime travel",
+    )
+
+    items = [
+        item_living,
+        item_medical,
+        item_mortgage,
+        item_education,
+        item_liquidity,
+        item_drift,
+        item_cashflow,
+        item_tax,
+        item_prop,
+        item_travel,
+    ]
+    total_score = round(sum(it["points"] for it in items), 1)
+    if total_score >= 90.0:
+        verdict = "FI Achieved"
+    elif total_score >= 75.0:
+        verdict = "On Track"
+    elif total_score >= 60.0:
+        verdict = "Building"
+    else:
+        verdict = "At Risk"
+
+    return {
+        "score": total_score,
+        "score_int": int(round(total_score)),
+        "max_score": 100,
+        "verdict": verdict,
+        "discount_rate_pct": round(blended_pct, 2),
+        "funded_ratio_pct": round(funded_ratio * 100.0, 1),
+        "items": items,
     }
 
 

@@ -11,7 +11,7 @@
   var LIQ_EXPAND_KEY = "fima_liq_expand_v1";
   var SECTION_LABELS = {
     overview: "Overview",
-    "rough-cut": "Rough Cut",
+    "fi-score": "FI Score",
     expenses: "Expenses",
     capacity: "Capacity",
     liquidity: "Liquidity",
@@ -19,10 +19,23 @@
     dividends: "Dividends",
     allocation: "Allocation",
     drift: "Drift",
+    magi: "MAGI",
     upload: "Upload",
     backup: "Backup",
     how: "How This Works"
   };
+
+  function niceChartAxis(rawMax, steps) {
+    var nSteps = steps || 3;
+    var val = Math.max(1, Number(rawMax) || 1);
+    var rawStep = val / nSteps;
+    var mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+    var norm = rawStep / mag;
+    var niceStep = norm <= 1 ? 1 * mag : (norm <= 2 ? 2 * mag : (norm <= 2.5 ? 2.5 * mag : (norm <= 5 ? 5 * mag : 10 * mag)));
+    var ticks = [];
+    for (var i = 0; i <= nSteps; i++) ticks.push(niceStep * i);
+    return { max: niceStep * nSteps, ticks: ticks };
+  }
 
   function loadLiqExpandState() {
     try {
@@ -250,33 +263,98 @@
     });
   }
 
+  function fmtSignedDrift(rawVal) {
+    var s = String(rawVal == null ? "" : rawVal).trim();
+    if (!s || s === "--" || s === "—") return "—";
+    if (s === "-") return "+0.0pp";
+    if (s.charAt(0) === "(" && s.charAt(s.length - 1) === ")") {
+      return "-" + s.slice(1, -1);
+    }
+    if (s.charAt(0) !== "+" && s.charAt(0) !== "-" && s.indexOf("pp") !== -1) {
+      return "+" + s;
+    }
+    return s;
+  }
+
+  function renderOverviewFiScore(d) {
+    var box = el("ov-fi-score");
+    if (!box) return;
+    if (!d || isEmptyPortfolio(d) || !d.fi_score) {
+      box.classList.add("hidden");
+      box.innerHTML = "";
+      return;
+    }
+    var fs = d.fi_score;
+    var scoreTxt = Number(fs.score_int != null ? fs.score_int : Math.round(fs.score || 0));
+    var mcHtml = "";
+    if (state.lastMc && typeof state.lastMc.successPct === "number") {
+      var mcCls = state.lastMc.successPct < 75 ? "fi-mc-badge warn" : "fi-mc-badge";
+      mcHtml = '<span class="' + mcCls + '">Monte Carlo ' + state.lastMc.successPct.toFixed(0) + "% success</span>";
+    } else {
+      mcHtml = '<span class="fi-mc-badge">Monte Carlo confidence badge</span>';
+    }
+    box.classList.remove("hidden");
+    box.innerHTML =
+      '<div class="fi-score-big">' + esc(scoreTxt) + '<span class="fi-score-denom">/100</span></div>' +
+      '<div class="fi-score-meta">' +
+      '<div class="fi-score-verdict">Financial Independence Score — ' + esc(fs.verdict || "") + "</div>" +
+      mcHtml +
+      '<a href="#fi-score">See score detail →</a>' +
+      "</div>";
+  }
+
+  function renderFiScore(d) {
+    var listEl = el("fi-score-list");
+    var subEl = el("fi-score-sub");
+    if (!listEl) return;
+    if (!d || isEmptyPortfolio(d) || !d.fi_score) {
+      listEl.innerHTML = '<p class="sub">Add holdings or restore a backup to compute your Financial Independence Score.</p>';
+      return;
+    }
+    var fs = d.fi_score;
+    if (subEl) {
+      subEl.textContent =
+        "Score " + fs.score + " / 100 (" + fs.verdict + ") · 10 weighted items totaling 100 · discounted at " +
+        fs.discount_rate_pct + "%/yr";
+    }
+    listEl.innerHTML = (fs.items || []).map(function (it) {
+      var pct = Math.max(0, Math.min(100, Number(it.pct || 0)));
+      var ptsStr = (Math.abs(it.points - Math.round(it.points)) < 0.05)
+        ? String(Math.round(it.points))
+        : Number(it.points).toFixed(1);
+      return '<div class="fi-row" data-fi-item="' + esc(it.name) + '">' +
+        '<div class="fi-row-name">' + esc(it.name) + "</div>" +
+        '<div class="fi-bar"><div class="fi-bar-fill" style="width:' + pct.toFixed(1) + '%"></div></div>' +
+        '<div class="fi-row-pts">' + esc(ptsStr) + " / " + esc(it.weight) + "</div>" +
+        '<div class="fi-row-why">' + esc(it.why || "") + "</div>" +
+        "</div>";
+    }).join("");
+  }
+
   function renderOverview(d) {
     var ov = d.overview;
     var empty = isEmptyPortfolio(d);
     var setupReady = isSetupConfigured(d);
 
     el("ov-tnw").textContent = normDash(ov.tnw_fmt);
-    el("ov-split").textContent =
-      "Liquid " + normDash(ov.liquid_fmt) + " · Home " + normDash(ov.home_value_fmt);
     renderQuotesStatus(d);
 
     var guide = el("ov-empty-guide");
     if (guide) guide.classList.toggle("hidden", !empty);
 
-    // Show startup notices (e.g. legacy cash collapse) only; drift baseline notice
-    // lives once in the Drift panel (Overview links to it in the Drift card).
+    // Show startup notices (e.g. legacy cash collapse, Travel migration)
     var notices = (d.startup_notices || []).slice();
     el("ov-notices").innerHTML = notices.map(function (n) {
       return '<div class="notice-item" role="alert">' + esc(n) + "</div>";
     }).join("");
 
     if (empty) {
-      // Suppress misleading MAGI / headroom / guardrail verdicts when empty.
       el("ov-cards").innerHTML = [
         '<div class="card"><div class="card-title">Liquid</div><div class="card-value">$0</div><div class="card-detail">Add holdings or restore a backup</div></div>',
         '<div class="card"><div class="card-title">Home</div><div class="card-value">$0</div><div class="card-detail">Set in Holdings or How This Works</div></div>',
         '<div class="card"><div class="card-title">Setup</div><div class="card-value">' + (setupReady ? "Saved" : "Needed") + '</div><div class="card-detail"><a href="#how">' + (setupReady ? "Review setup →" : "Complete one-time setup →") + "</a></div></div>"
       ].join("");
+      renderOverviewFiScore(d);
       return;
     }
 
@@ -284,7 +362,7 @@
       '<div class="card"><div class="card-title">Liquid</div><div class="card-value">' + esc(normDash(ov.liquid_fmt)) + "</div></div>",
       '<div class="card"><div class="card-title">Home</div><div class="card-value">' + esc(normDash(ov.home_value_fmt)) + "</div></div>"
     ];
-    // Space layout: MAGI / Gains headroom on top; post-65 AGI guardrail lives in Rough Cut.
+    // Top 4 cards: Liquid, Home, Medi-Cal gains headroom, Drift YTD
     var sortedCards = (ov.cards || []).filter(function (c) {
       return String(c.title || "").toLowerCase().indexOf("guardrail") === -1;
     }).sort(function (a, b) {
@@ -293,9 +371,10 @@
       return aMagi - bMagi;
     });
     sortedCards.forEach(function (c) {
-      var title = String(c.title || "");
-      var isDrift = title.toLowerCase().indexOf("drift") !== -1;
-      var isMagi = title.toLowerCase().indexOf("headroom") !== -1;
+      var rawTitle = String(c.title || "");
+      var isDrift = rawTitle.toLowerCase().indexOf("drift") !== -1;
+      var isMagi = rawTitle.toLowerCase().indexOf("headroom") !== -1;
+      var title = isMagi ? "Medi-Cal gains headroom" : (isDrift ? "Drift YTD" : rawTitle);
 
       if (isMagi && !setupReady) {
         cardsHtml.push(
@@ -306,17 +385,23 @@
         return;
       }
 
-      var detailHtml = esc(c.detail || "");
+      var valTxt = isDrift ? fmtSignedDrift(c.value) : normDash(c.value);
+      var detailStr = String(c.detail || "");
+      if (isMagi && detailStr && detailStr.toLowerCase().indexOf("medi-cal") === -1) {
+        detailStr = detailStr + " (Medi-Cal)";
+      }
+      var detailHtml = esc(detailStr);
       if (isDrift && ov.baseline_notice) {
         detailHtml = 'Missing baseline — <a href="#drift">Seed in Drift →</a>';
       }
       cardsHtml.push(
         '<div class="card"><div class="card-title">' + esc(title) + "</div>" +
-        '<div class="card-value">' + esc(normDash(c.value)) + "</div>" +
+        '<div class="card-value">' + esc(valTxt) + "</div>" +
         '<div class="card-detail">' + detailHtml + "</div></div>"
       );
     });
     el("ov-cards").innerHTML = cardsHtml.join("");
+    renderOverviewFiScore(d);
   }
 
   function kvRow(label, val, cls) {
@@ -324,43 +409,34 @@
       '</span><span class="kv-val ' + (cls || "") + '">' + esc(normDash(val)) + "</span></div>";
   }
 
-  function renderSpending(d) {
-    var sp = d.spending;
+  function renderMagi(d) {
+    var sp = d.magi || d.spending;
+    var box = el("sp-magi");
+    if (!box || !sp) return;
     var empty = isEmptyPortfolio(d);
     var setupReady = isSetupConfigured(d);
 
     if (empty) {
-      el("sp-capacity").innerHTML =
-        '<p class="sub">Add holdings or restore a backup to compute spending capacity.</p>';
-      el("sp-magi").innerHTML =
-        '<p class="sub">Gains headroom and MAGI verdicts appear once setup and holdings are saved. <a href="#how">Open setup →</a></p>';
+      box.innerHTML =
+        '<p class="sub">Medi-Cal gains headroom and MAGI details appear once setup and holdings are saved. <a href="#how">Open setup →</a></p>';
       return;
     }
-
-    el("sp-capacity").innerHTML = [
-      kvRow("Before 65 (annual)", normDash(sp.before65_fmt) + (sp.div_years ? " (" + sp.div_years + " yrs)" : "")),
-      kvRow("Before 65 (monthly)", normDash(sp.before65_mo_fmt)),
-      kvRow("Realizable now (cash + cap)", setupReady ? normDash(sp.realizable_fmt) : "—"),
-      kvRow("After 65 base (IRAs / 20)", normDash(sp.after65_base_fmt)),
-      kvRow("After 65 all-in (+ SS)", normDash(sp.after65_allin_fmt)),
-      kvRow("Turns 65", normDash(sp.turns65))
-    ].join("");
-
     if (!setupReady) {
-      el("sp-magi").innerHTML =
-        '<p class="sub">Complete setup (family size / MAGI ceiling &amp; DOB) in <a href="#how">How This Works</a> to compute gains headroom and MAGI status.</p>';
+      box.innerHTML =
+        '<p class="sub">Complete setup (family size / MAGI ceiling &amp; DOB) in <a href="#how">How This Works</a> to compute Medi-Cal gains headroom and MAGI status.</p>';
       return;
     }
 
     var statusCls = sp.magi_status === "over" ? "neg" : (sp.magi_status === "within" ? "pos" : "");
     var statusLabel = sp.magi_status ? sp.magi_status.toUpperCase() : "—";
-    el("sp-magi").innerHTML = [
-      kvRow("Gains headroom", sp.headroom_fmt),
-      kvRow("Annual gains cap" + (sp.cap_note ? " (" + sp.cap_note + ")" : ""), sp.cap_fmt),
+    box.innerHTML = [
+      kvRow("Medi-Cal gains headroom", sp.headroom_fmt),
+      kvRow("Annual gains cap (Medi-Cal)" + (sp.cap_note ? " — " + sp.cap_note : ""), sp.cap_fmt),
       kvRow("Realized gains YTD", sp.realized_fmt),
+      kvRow("Cash + remaining gains cap", sp.realizable_fmt),
       kvRow("MAGI vs ceiling", normDash(sp.magi_fmt) + " / " + normDash(sp.ceiling_fmt)),
       kvRow("MAGI status", statusLabel, statusCls),
-      kvRow("After-65 AGI vs threshold", normDash(sp.agi_total_fmt) + " / " + normDash(sp.agi_threshold_fmt))
+      kvRow("After-65 AGI vs threshold (IRMAA / tax planning guardrail)", normDash(sp.agi_total_fmt) + " / " + normDash(sp.agi_threshold_fmt))
     ].join("");
   }
 
@@ -1137,16 +1213,19 @@
     var box = el("exp-chart-box");
     if (!box || !exp || !exp.rows || !exp.rows.length) return;
     var rows = exp.rows;
-    var W = 680, H = 220, padL = 62, padR = 16, padT = 18, padB = 34;
+    var W = 680, H = 224, padL = 62, padR = 16, padT = 22, padB = 34;
     var plotW = W - padL - padR, plotH = H - padT - padB;
-    var maxV = Math.max(
+    var rawMax = Math.max(
       50000,
-      Math.max.apply(null, rows.map(function (r) { return r.gross_total || ((r.buckets_total || 0) + (r.tax || 0)) || r.net_total || 0; })) * 1.08
+      Math.max.apply(null, rows.map(function (r) { return r.gross_total || ((r.buckets_total || 0) + (r.tax || 0)) || r.net_total || 0; })) * 1.06
     );
+    var axis = niceChartAxis(rawMax, 3);
+    var maxV = axis.max;
     var cGrid = cssVar("--chart-grid") || "#444";
     var cLbl = cssVar("--chart-label") || "#ccc";
     var colors = {
       living: "#60a5fa",
+      travel: "#38bdf8",
       education: "#f59e0b",
       medical: "#f87171",
       property_tax: "#34d399",
@@ -1157,30 +1236,31 @@
     var legend =
       '<div class="chart-legend">' +
       '<span style="color:' + colors.living + '">■ Living</span>' +
+      '<span style="color:' + colors.travel + '">■ Travel</span>' +
       '<span style="color:' + colors.education + '">■ Education</span>' +
       '<span style="color:' + colors.medical + '">■ Medical</span>' +
       '<span style="color:' + colors.property_tax + '">■ Property tax</span>' +
       '<span style="color:' + colors.mortgage + '">■ Mortgage</span>' +
-      '<span style="color:' + colors.tax + '">■ Tax (guess)</span>' +
+      '<span style="color:' + colors.tax + '">■ Tax</span>' +
       "</div>";
 
     var parts = ['<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Expense projection stacked bar chart">'];
-    for (var g = 0; g <= 3; g++) {
-      var v = maxV * (g / 3);
+    axis.ticks.forEach(function (v) {
       var y = padT + plotH * (1 - v / maxV);
       parts.push('<line x1="' + padL + '" y1="' + y.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + y.toFixed(1) + '" stroke="' + cGrid + '"/>');
       parts.push('<text x="' + (padL - 6) + '" y="' + (y + 4).toFixed(1) + '" text-anchor="end" font-size="11" fill="' + cLbl + '">' + fmtCompactUsd(v) + "</text>");
-    }
+    });
 
     var step = plotW / rows.length;
     var bw = Math.max(4, step * 0.72);
-    var keys = ["living", "education", "medical", "property_tax", "mortgage", "tax"];
+    var keys = ["living", "travel", "education", "medical", "property_tax", "mortgage", "tax"];
     rows.forEach(function (r, idx) {
       var x = padL + idx * step + (step - bw) / 2;
       var curY = padT + plotH;
       var tip = esc(
         r.year + " (Age " + r.age + ") · Net draw " + fmtUsd(r.net_total) +
         " (Living " + fmtUsd(r.living) +
+        (r.travel ? (", Travel " + fmtUsd(r.travel)) : "") +
         (r.education ? (", Edu " + fmtUsd(r.education)) : "") +
         (r.medical ? (", Med " + fmtUsd(r.medical)) : "") +
         ", Prop " + fmtUsd(r.property_tax) +
@@ -1198,7 +1278,8 @@
       });
       parts.push('<rect class="chart-hit" x="' + (padL + idx * step).toFixed(1) + '" y="' + padT + '" width="' + step.toFixed(1) + '" height="' + plotH + '" fill="transparent" data-tip="' + tip + '"><title>' + tip + "</title></rect>");
       if (r.is_65) {
-        parts.push('<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (padT + 10) + '" text-anchor="middle" font-size="10" font-weight="700" fill="' + cLbl + '">65</text>');
+        parts.push('<line x1="' + (x + bw / 2).toFixed(1) + '" y1="' + padT + '" x2="' + (x + bw / 2).toFixed(1) + '" y2="' + (padT + plotH) + '" stroke="' + cLbl + '" stroke-dasharray="3 3" opacity="0.55"/>');
+        parts.push('<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (padT - 6) + '" text-anchor="middle" font-size="10" font-weight="700" fill="' + cLbl + '">Age 65</text>');
       }
     });
     parts.push('<text x="' + padL + '" y="' + (H - 8) + '" font-size="11" fill="' + cLbl + '">Age ' + rows[0].age + " (" + rows[0].year + ")</text>");
@@ -1215,7 +1296,7 @@
     if (sumEl) {
       var tidx = exp.tax_index_pct != null ? exp.tax_index_pct : ((exp.tax_inputs && exp.tax_inputs.tax_index_pct != null) ? exp.tax_inputs.tax_index_pct : 3);
       sumEl.textContent =
-        "Inflated " + exp.inflation_pct + "%/yr · Tax brackets indexed " + tidx + "%/yr · Ages " + exp.start_age + "–" + exp.end_age +
+        "Expense Projection · Inflated " + exp.inflation_pct + "%/yr · Tax brackets indexed " + tidx + "%/yr · Ages " + exp.start_age + "–" + exp.end_age +
         " · " + exp.filing_status + (exp.dob_assumed ? " (DOB assumed age 50)" : "");
     }
     var ms = exp.mortgage_summary || {};
@@ -1242,6 +1323,7 @@
           "<td>" + r.year + "</td>" +
           "<td>" + ageLbl + "</td>" +
           "<td>" + fmtUsd(r.living) + "</td>" +
+          "<td>" + (r.travel ? fmtUsd(r.travel) : "$0") + "</td>" +
           "<td>" + (r.education ? fmtUsd(r.education) : "—") + "</td>" +
           "<td>" + (r.medical ? fmtUsd(r.medical) : "$0") + "</td>" +
           "<td>" + fmtUsd(r.property_tax) + "</td>" +
@@ -1255,12 +1337,14 @@
     var ei = exp.inputs || {};
     var ti = exp.tax_inputs || {};
     if (el("exp-living")) el("exp-living").value = ei.living_annual != null ? ei.living_annual : 50000;
+    if (el("exp-travel")) el("exp-travel").value = ei.travel_annual != null ? ei.travel_annual : 10000;
     if (el("exp-child-dobs")) el("exp-child-dobs").value = (ei.child_dobs || []).join(", ");
     if (el("exp-edu")) el("exp-edu").value = ei.education_annual_per_child != null ? ei.education_annual_per_child : 100000;
     if (el("exp-med-mo")) el("exp-med-mo").value = ei.medical_per_person_monthly != null ? ei.medical_per_person_monthly : 1000;
     if (el("exp-med-persons")) el("exp-med-persons").value = ei.medical_persons != null ? ei.medical_persons : 2;
     if (el("exp-prop-mo")) el("exp-prop-mo").value = ei.property_tax_monthly != null ? ei.property_tax_monthly : 1000;
     if (el("exp-inf")) el("exp-inf").value = ei.inflation_pct != null ? ei.inflation_pct : 6;
+    if (el("exp-mort-orig")) el("exp-mort-orig").value = ei.mortgage_original_balance != null ? ei.mortgage_original_balance : 0;
     if (el("exp-mort-bal")) el("exp-mort-bal").value = ei.mortgage_balance != null ? ei.mortgage_balance : 0;
     if (el("exp-mort-rate")) el("exp-mort-rate").value = ei.mortgage_rate_pct != null ? ei.mortgage_rate_pct : 6.5;
     if (el("exp-mort-term")) el("exp-mort-term").value = String(ei.mortgage_term_years != null ? ei.mortgage_term_years : 30);
@@ -1280,9 +1364,11 @@
     var box = el("cap-chart-box");
     if (!box || !cap || !cap.rows || !cap.rows.length) return;
     var rows = cap.rows;
-    var W = 680, H = 220, padL = 62, padR = 18, padT = 18, padB = 34;
+    var W = 680, H = 224, padL = 62, padR = 18, padT = 22, padB = 34;
     var plotW = W - padL - padR, plotH = H - padT - padB;
-    var maxV = Math.max(100000, Math.max.apply(null, rows.map(function (r) { return r.net_worth || 0; })) * 1.08);
+    var rawMax = Math.max(100000, Math.max.apply(null, rows.map(function (r) { return r.net_worth || 0; })) * 1.06);
+    var axis = niceChartAxis(rawMax, 3);
+    var maxV = axis.max;
     var cAct = cssVar("--chart-actual") || "#4285f4";
     var cStd = cssVar("--pos") || "#3fb950";
     var cGrid = cssVar("--chart-grid") || "#444";
@@ -1296,22 +1382,25 @@
 
     var legend =
       '<div class="chart-legend">' +
-      '<span style="color:' + cAct + '">━ Liquid portfolio (spending capacity)</span>' +
+      '<span style="color:' + cAct + '">━ Liquid (spending capacity)</span>' +
       '<span style="color:' + cStd + '">┄ Net worth (Liquid + Home − Mortgage, home never drawn)</span>' +
       "</div>";
 
     var parts = ['<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Capacity liquid and net worth projection chart">'];
-    for (var g = 0; g <= 3; g++) {
-      var v = maxV * (g / 3);
+    axis.ticks.forEach(function (v) {
       var y = sy(v);
       parts.push('<line x1="' + padL + '" y1="' + y.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + y.toFixed(1) + '" stroke="' + cGrid + '"/>');
       parts.push('<text x="' + (padL - 6) + '" y="' + (y + 4).toFixed(1) + '" text-anchor="end" font-size="11" fill="' + cLbl + '">' + fmtCompactUsd(v) + "</text>");
-    }
+    });
     parts.push('<polyline fill="none" stroke="' + cStd + '" stroke-width="2" stroke-dasharray="6 4" points="' + nwPts + '"/>');
     parts.push('<polyline fill="none" stroke="' + cAct + '" stroke-width="2.6" points="' + liqPts + '"/>');
     var sliceW = n > 1 ? plotW / (n - 1) : plotW;
     rows.forEach(function (r, i) {
       var hx = sx(i);
+      if (r.is_65) {
+        parts.push('<line x1="' + hx.toFixed(1) + '" y1="' + padT + '" x2="' + hx.toFixed(1) + '" y2="' + (padT + plotH) + '" stroke="' + cLbl + '" stroke-dasharray="3 3" opacity="0.55"/>');
+        parts.push('<text x="' + hx.toFixed(1) + '" y="' + (padT - 6) + '" text-anchor="middle" font-size="10" font-weight="700" fill="' + cLbl + '">Age 65</text>');
+      }
       var draw = (r.from_taxable || 0) + (r.from_ira || 0);
       var tip = esc(
         r.year + " (Age " + r.age + ") · Liquid " + fmtCompactUsd(r.liquid) +
@@ -1336,6 +1425,7 @@
     var chartEl = el("mc-chart-box");
     var assEl = el("mc-assumptions");
     if (!mcRes) return;
+    if (d) renderOverviewFiScore(d);
     if (cardsEl) {
       var sucCls = mcRes.successPct >= 80 ? "pos" : (mcRes.successPct < 50 ? "neg" : "");
       cardsEl.innerHTML = [
@@ -1548,14 +1638,16 @@
   function applyDashboard(dash) {
     state.dashboard = dash;
     renderOverview(dash);
-    renderSpending(dash);
+    renderFiScore(dash);
     renderExpenses(dash);
     renderCapacity(dash);
+    renderOverviewFiScore(dash);
     renderLiquidity(dash);
     renderHoldings(dash);
     renderDividends(dash);
     renderAllocation(dash);
     renderDrift(dash);
+    renderMagi(dash);
     renderBackup(dash);
     renderSetup(dash);
   }
@@ -1580,13 +1672,35 @@
   async function runRefreshQuotes() {
     var btns = [el("btn-refresh"), el("btn-refresh-collapsed")].filter(Boolean);
     btns.forEach(function (b) { b.disabled = true; b.textContent = "Refreshing…"; });
+    var ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 25000) : null;
     try {
-      var res = await apiPost("/api/refresh-quotes", {});
-      applyDashboard(res.dashboard);
-      showMessage(res.message, false);
+      var res = await fetch("/api/refresh-quotes", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Portfolio-Token": TOKEN
+        },
+        body: "{}",
+        signal: ctrl ? ctrl.signal : undefined
+      });
+      var data = await res.json();
+      if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+      applyDashboard(data.dashboard);
+      showMessage(data.message, false);
     } catch (err) {
-      showMessage(err.message, true);
+      var raw = String((err && err.message) || err || "");
+      var friendly;
+      if (err && err.name === "AbortError") {
+        friendly = "Refresh quotes timed out after 25s (Yahoo slow or unreachable) — kept last-known prices.";
+      } else if (/failed to fetch|networkerror|load failed|fetch/i.test(raw)) {
+        friendly = "Refresh quotes failed — local engine unreachable or request interrupted (kept last-known prices).";
+      } else {
+        friendly = "Refresh quotes failed: " + raw + " (kept last-known prices).";
+      }
+      showMessage(friendly, true);
     } finally {
+      if (timer) clearTimeout(timer);
       btns.forEach(function (b) { b.disabled = false; b.textContent = "Refresh quotes"; });
     }
   }
@@ -1871,12 +1985,14 @@
         var payload = {
           expense_inputs: {
             living_annual: d.living_annual,
+            travel_annual: d.travel_annual,
             child_dobs: childDobs,
             education_annual_per_child: d.education_annual_per_child,
             medical_per_person_monthly: d.medical_per_person_monthly,
             medical_persons: d.medical_persons,
             property_tax_monthly: d.property_tax_monthly,
             inflation_pct: d.inflation_pct,
+            mortgage_original_balance: d.mortgage_original_balance || 0,
             mortgage_balance: d.mortgage_balance || 0,
             mortgage_rate_pct: d.mortgage_rate_pct || 6.5,
             mortgage_term_years: d.mortgage_term_years || 30,

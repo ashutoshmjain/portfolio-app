@@ -216,7 +216,9 @@ console.log(JSON.stringify({
         self.assertEqual(merged["cap_note"], "Existing note")
         self.assertEqual(merged["properties"][0]["address"], "123 Real St")
         self.assertEqual(merged["properties"][0]["applied_value"], 1_200_000)
-        self.assertEqual(merged["expense_inputs"]["living_annual"], 60000.0)
+        # Iter8 migration: stored 60K with no travel splits cleanly to 50K Living + 10K Travel (total 60K unchanged)
+        self.assertEqual(merged["expense_inputs"]["living_annual"], 50000.0)
+        self.assertEqual(merged["expense_inputs"]["travel_annual"], 10000.0)
         self.assertEqual(merged["expense_inputs"]["inflation_pct"], 5.5)
         self.assertEqual(merged["expense_inputs"]["property_tax_monthly"], 1200.0)
 

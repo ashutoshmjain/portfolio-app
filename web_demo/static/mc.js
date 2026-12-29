@@ -127,6 +127,7 @@
     var infSd = Math.max(0, Number(mc.inflation_sd_pct != null ? mc.inflation_sd_pct : 2)) / 100;
 
     var livingBase = Number(exp.living_annual != null ? exp.living_annual : 50000);
+    var travelBase = Number(exp.travel_annual != null ? exp.travel_annual : 0);
     var eduBase = Number(exp.education_annual_per_child != null ? exp.education_annual_per_child : 100000);
     var medMo = Number(exp.medical_per_person_monthly != null ? exp.medical_per_person_monthly : 1000);
     var medPersons = Number(exp.medical_persons != null ? exp.medical_persons : 2);
@@ -224,7 +225,7 @@
         taxable = Math.max(0, taxable * (1 + liqRet));
         ira = Math.max(0, ira * (1 + liqRet));
 
-        // 4 inflated expense buckets + 5th fixed nominal mortgage bucket (never inflated)
+        // 5 inflated expense buckets + 6th fixed nominal mortgage bucket (never inflated)
         var eduKids = 0;
         for (var k = 0; k < childYears.length; k++) {
           var ca = year - childYears[k];
@@ -233,6 +234,7 @@
         var mortPay = (mortAnnual > 0 && year >= mortStart && year <= mortPayoff) ? mortAnnual : 0;
         var buckets = (
           livingBase +
+          travelBase +
           eduKids * eduBase +
           (age >= 65 ? 0 : medMo * 12 * medPersons) +
           propMo * 12

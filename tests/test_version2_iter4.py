@@ -86,7 +86,7 @@ class TestMortgageFifthCategory(unittest.TestCase):
 
     def test_capacity_nets_remaining_mortgage_balance(self) -> None:
         lots = [
-            {"bank": "Bank", "account": "Taxable", "account_type": "Taxable", "asset": "VTI", "shares": 10_000, "cost_per_share": 100, "acquired_date": "2020-01-01"},
+            {"bank": "Bank", "account": "Taxable", "account_type": "Taxable", "asset": "VTI", "shares": 20_000, "cost_per_share": 100, "acquired_date": "2020-01-01"},
             {"bank": "Bank", "account": "Taxable", "account_type": "Taxable", "asset": "CASH_USD", "shares": 500_000, "cost_per_share": 1, "acquired_date": "2020-01-01"},
         ]
         prices = {"VTI": 250.0}

@@ -475,6 +475,21 @@ def compute_view_payload(
         else "--"
     )
 
+    div_summary = pc.dividends_summary(
+        lots_copy, prices, profile, fetched_yields=bundle.get("yields")
+    )
+    exp_proj = pc.expense_projection(profile, today=SNAPSHOT_DATE)
+    cap_proj = pc.capacity_projection(lots, prices, home_value, profile, today=SNAPSHOT_DATE)
+    _d_pp_raw = drift.get("drift_pp")
+    fi_score_obj = pc.fi_score(
+        exp_proj,
+        cap_proj,
+        liquidity_lt=computed["view2"]["lt"],
+        drift_pp=(_d_pp_raw * 100.0 if _d_pp_raw is not None else None),
+        dividends_magi_countable=div_summary.get("magi_countable_annual", 0.0),
+        profile=profile,
+    )
+
     return {
         "snapshot_date": SNAPSHOT_DATE.isoformat(),
         "snapshot_year": SNAPSHOT_YEAR,
@@ -489,6 +504,7 @@ def compute_view_payload(
             {**c, "neg": pc.is_negative_figure(c["value"])}
             for c in cards
         ],
+        "fi_score": fi_score_obj,
         "view3": view3_fmt,
         "drift": {
             **drift,
@@ -530,6 +546,8 @@ def compute_view_payload(
             "headroom_fmt": pc.fmt_usd(spending["headroom"]),
             "headroom_neg": pc.is_negative_figure(pc.fmt_usd(spending["headroom"])),
             "magi_fmt": pc.fmt_usd(spending["magi"]),
+            "agi_total_fmt": pc.fmt_usd(spending["agi_total"]),
+            "agi_threshold_fmt": pc.fmt_usd(spending["agi_threshold"]),
         },
         "liquidity": {
             "unlock_59_half": unlock_59_half,
@@ -540,15 +558,13 @@ def compute_view_payload(
             "years_covered": years_covered,
         },
         "lots": ui_lots,
-        "dividends": pc.dividends_summary(
-            lots_copy, prices, profile, fetched_yields=bundle.get("yields")
-        ),
+        "dividends": div_summary,
         "prices": {k: v for k, v in prices.items() if k != "CASH_USD"},
         "price_as_of": as_of_map,
         "accounts": bundle["accounts"],
         "allowed_tickers": sorted(bundle["allowed_tickers"]),
-        "expenses": pc.expense_projection(profile, today=SNAPSHOT_DATE),
-        "capacity": pc.capacity_projection(lots, prices, home_value, profile, today=SNAPSHOT_DATE),
+        "expenses": exp_proj,
+        "capacity": cap_proj,
         "settings_v2": pc.export_settings_v2(profile),
     }
 
@@ -995,7 +1011,7 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
     payload_json = _safe_json_for_script(initial)
 
     extra_nav = """
-        <a class="nav-sub" href="#sec-spending">Rough Cut</a>
+        <a class="nav-sub" href="#sec-fi-score">FI Score</a>
         <a class="nav-sub" href="#sec-expenses">Expenses</a>
         <a class="nav-sub" href="#sec-capacity">Capacity</a>
         <a class="nav-sub" href="#sec-liquidity">Liquidity</a>
@@ -1003,6 +1019,7 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
         <a class="nav-sub" href="#sec-dividends">Dividends</a>
         <a class="nav-sub" href="#sec-allocation">Allocation</a>
         <a class="nav-sub" href="#sec-drift">Drift</a>
+        <a class="nav-sub" href="#sec-magi">MAGI</a>
         <a class="nav-sub" href="#sec-upload">Upload</a>
         <a class="nav-sub" href="#sec-backup">Backup</a>
         <a class="nav-sub" href="#sec-how">How This Works</a>
@@ -1016,14 +1033,13 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
     )
     ticker_hints = ", ".join(sorted(bundle["allowed_tickers"]) + ["CASH_USD"])
 
-    # Exact app panel order (prompts/local-app-completion-spec.md Part C):
-    # Overview -> Spending (Gains & MAGI folded) -> Liquidity -> Holdings ->
-    # Allocation -> Drift -> Backup -> How This Works.
+    # Exact app panel order (v2 iteration 8):
+    # Overview -> FI Score -> Expenses -> Capacity -> Liquidity -> Holdings ->
+    # Dividends -> Allocation -> Drift -> MAGI -> Upload -> Backup -> How This Works.
     body = f"""
       <div class="page-header" id="sec-overview" data-panel="overview">
         <div class="page-header-left">
-          <h1>Overview</h1>
-          <span class="header-net-worth" id="hdr-tnw">Total net worth: {_esc(initial['tnw_fmt'])}</span>
+          <h1>Net worth &mdash; <span id="hdr-tnw">{_esc(initial['tnw_fmt'])}</span></h1>
         </div>
         <div class="action-bar">
           <button type="button" class="btn btn-primary" id="btn-refresh">Refresh quotes</button>
@@ -1033,52 +1049,55 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
       </div>
       <p class="header-sub" id="hdr-sub">
         Sample persona: {_esc(SAMPLE_LABEL)} (age ~50, family of 2, 15 yrs to 65) &middot;
-        Liquid {_esc(initial['liquid_fmt'])} &middot;
-        Home {_esc(initial['home_value_fmt'])} &middot;
         Snapshot {_esc(SNAPSHOT_DATE.isoformat())} &middot;
         Record-keeping view only (never executes trades).
       </p>
-      {_guide_note_html("One number first: total net worth, split liquid vs home. The home is real wealth but it does not pay grocery bills, so the app never lets it hide inside the liquid total. Every figure is computed from holdings &mdash; edit a quantity and watch this page move.", "overview")}
+      {_guide_note_html("One number first: Net worth, split Liquid vs Home. The home is real wealth but it does not pay grocery bills, so the app never lets it hide inside Liquid. Every figure is computed from holdings &mdash; edit a quantity and watch this page move.", "overview")}
 
       <section class="cards" id="cards-grid" aria-label="Key figures">
         <div class="card">
-          <div class="card-title">Liquid total</div>
+          <div class="card-title">Liquid</div>
           <div class="card-value">{_esc(initial['liquid_fmt'])}</div>
-          <div class="card-detail">home {_esc(initial['home_value_fmt'])} &middot; net worth {_esc(initial['tnw_fmt'])}</div>
+          <div class="card-detail">spendable + IRA liquid holdings</div>
         </div>
         <div class="card">
-          <div class="card-title">Home value</div>
+          <div class="card-title">Home</div>
           <div class="card-value">{_esc(initial['home_value_fmt'])}</div>
           <div class="card-detail">{_esc(bundle['home_address'])}</div>
         </div>
         <div class="card">
-          <div class="card-title">Gains headroom</div>
+          <div class="card-title">Medi-Cal gains headroom</div>
           <div class="card-value">{_esc(initial['spending']['headroom_fmt'])}</div>
-          <div class="card-detail">of the {_esc(initial['spending']['cap_fmt'])} cap</div>
+          <div class="card-detail">of the {_esc(initial['spending']['cap_fmt'])} cap (Medi-Cal)</div>
+        </div>
+        <div class="card">
+          <div class="card-title">Drift YTD</div>
+          <div class="card-value">{_esc(initial['drift']['drift_pp_fmt'])}</div>
+          <div class="card-detail">actual {_esc(initial['drift']['actual_ytd_fmt'])} vs standard {_esc(initial['drift']['standard_ytd_fmt'])}</div>
         </div>
       </section>
 
-      <div class="two-col" data-panel="rough_cut">
-        <section class="panel" id="sec-spending" aria-label="Rough Cut capacity">
-          <h2>Rough Cut</h2>
-          {_guide_note_html("Pool divided by years &mdash; no growth, tax, or inflation. Refined year-by-year projection appears in Expenses and Capacity below. Change a holding and allowed spending moves &mdash; the budget answers to the portfolio.", "spending")}
-          <div class="summary-lines" id="spending-body">
-            <p>Allowed spending: {_esc(initial['spending']['before65_fmt'])}/yr before 65.</p>
-          </div>
-        </section>
-
-        <section class="panel" id="sec-gains" aria-label="Gains headroom and MAGI status">
-          <h2>Gains Headroom &amp; MAGI Status</h2>
-          {_guide_note_html("Realized capital gains are the lever you control. The annual gains cap is derived &mdash; 138% FPL MAGI ceiling for a family of 2 ($29,864) minus other income &mdash; never hardcoded. Medi-Cal is an optional plugin concern, not a core planning pillar.", "gains")}
-          <dl class="kv" id="gains-kv"></dl>
-          <p class="footer-note" id="magi-line"></p>
-        </section>
+      <div id="demo-ov-fi-score" class="fi-score-summary" aria-label="Financial Independence Score summary">
+        <div class="fi-score-big">{_esc(str(initial['fi_score']['score_int']))}<span class="fi-score-denom">/100</span></div>
+        <div class="fi-score-meta">
+          <div class="fi-score-verdict">Financial Independence Score &mdash; {_esc(initial['fi_score']['verdict'])}</div>
+          <span class="fi-mc-badge" id="demo-ov-mc-badge">Monte Carlo confidence badge</span>
+          <a href="#sec-fi-score">See score detail &rarr;</a>
+        </div>
       </div>
 
+      <section class="panel" id="sec-fi-score" data-panel="fi_score" aria-label="FI Score">
+        <h2>FI Score</h2>
+        <p class="panel-note" id="demo-fi-score-sub">
+          10 weighted items totaling 100 &mdash; deterministic score (Monte Carlo shown as confidence badge only).
+        </p>
+        <div id="demo-fi-score-list" class="fi-score-list"></div>
+      </section>
+
       <section class="panel" id="sec-expenses" data-panel="expenses" aria-label="Expense projection">
-        <h2>Expense Projection</h2>
+        <h2>Expenses</h2>
         <p class="panel-note" id="demo-exp-summary">
-          Five buckets (Living, Education for 2 sample children from age 18, Medical until 65/Medicare, Property tax — all inflated 6%/yr — plus optional fixed-nominal Mortgage P&amp;I, never inflated) + informative-guess federal/CA tax gross-up (tax brackets indexed 3%/yr via <code>tax_index_pct</code>, separate from expense inflation) to age 80. Age-65 row highlighted.
+          Expense Projection &middot; Six buckets (Living, Travel, Education for 2 sample children from age 18, Medical until 65/Medicare, Property tax &mdash; all inflated 6%/yr &mdash; plus optional fixed-nominal Mortgage P&amp;I, never inflated) + federal/CA Tax gross-up (tax brackets indexed 3%/yr via <code>tax_index_pct</code>, separate from expense inflation) to age 80. Age-65 row highlighted.
         </p>
         <p class="footer-note" id="demo-mort-summary"></p>
         <div class="chart-wrap" id="demo-exp-chart"></div>
@@ -1089,12 +1108,13 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
                 <th>Year</th>
                 <th class="num">Age</th>
                 <th class="num">Living</th>
+                <th class="num">Travel</th>
                 <th class="num">Education</th>
                 <th class="num">Medical</th>
                 <th class="num">Property tax</th>
                 <th class="num">Mortgage</th>
                 <th class="num">Other income</th>
-                <th class="num">Tax (guess)</th>
+                <th class="num">Tax</th>
                 <th class="num">Net total</th>
               </tr>
             </thead>
@@ -1104,9 +1124,9 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
       </section>
 
       <section class="panel" id="sec-capacity" data-panel="capacity" aria-label="Capacity and Monte Carlo">
-        <h2>Capacity &amp; Monte Carlo</h2>
+        <h2>Capacity</h2>
         <p class="panel-note">
-          Five buckets grow (BTC 8% &middot; Gold 2% &middot; Equities 6% &middot; Cash 0% idle + STRC 10% ROC &middot; Home 2%, home never drawn; remaining mortgage balance netted from net worth), yearly rebalance to STANDARD, taxable first, RMD on prior year-end IRA balance (IRS basis) starting at age 75.
+          Capacity &amp; Monte Carlo &middot; Five buckets grow (BTC 8% &middot; Gold 2% &middot; Equities 6% &middot; Cash 0% idle + STRC 10% ROC &middot; Home 2%, home never drawn; remaining mortgage balance netted from net worth), yearly rebalance to STANDARD, taxable first, RMD on prior year-end IRA balance (IRS basis) starting at age 75.
         </p>
         <p class="footer-note" id="demo-strc-note"></p>
         <div class="demo-banner" id="demo-cap-verdict" role="status"></div>
@@ -1142,7 +1162,7 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
 
       <section class="panel" id="sec-liquidity" data-panel="liquidity" aria-label="Liquidity by bank and account">
         <div class="panel-head-row">
-          <h2>Liquidity by Bank &amp; Account</h2>
+          <h2>Liquidity</h2>
           <div class="action-bar">
             <button type="button" class="btn btn-sm" id="btn-demo-liq-expand">Expand all</button>
             <button type="button" class="btn btn-sm" id="btn-demo-liq-collapse">Collapse all</button>
@@ -1232,7 +1252,7 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
 
       <section class="panel" id="sec-dividends" data-panel="dividends" aria-label="Dividends and distributions">
         <div class="panel-head-row">
-          <h2>Dividends &amp; Distributions (Taxable Accounts)</h2>
+          <h2>Dividends</h2>
           <span class="muted small-text" id="demo-div-summary"></span>
         </div>
         <p class="panel-note" id="demo-div-scope">
@@ -1240,7 +1260,7 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
         </p>
         <div class="demo-banner" id="demo-div-warning" role="note">
           <strong>Year-end MAGI check:</strong> December distributions count in that year&rsquo;s MAGI &mdash; check before year-end gain sales.
-          <a href="#sec-gains">Check Rough Cut MAGI &rarr;</a>
+          <a href="#sec-magi">Check MAGI &amp; gains headroom &rarr;</a>
         </div>
         <div class="cards" id="demo-div-cards" style="margin-bottom:10px"></div>
         <div class="table-wrap">
@@ -1263,8 +1283,8 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
       </section>
 
       <section class="panel" id="sec-allocation" data-panel="allocation" aria-label="Allocation vs standard">
-        <h2>Allocation vs STANDARD (15 / 15 / 35 / 15 / 20)</h2>
-        {_guide_note_html("The STANDARD is a specific way to look at a portfolio, not a prediction. Five buckets, each with a job: BTC &amp; related (15%) the growth sleeve, sized to matter without breaking the plan; gold &amp; silver (15%) the hedge; equities (35%) the engine; cash &amp; cash-like (15%) the spending buffer, years of expenses never sold into a down market; real estate (20%) the home, counted in net worth, kept separate from spendable money. Deviation is percentage points; rebalance dollars bring a bucket back to target. Display only &mdash; never places orders.", "allocation")}
+        <h2>Allocation</h2>
+        {_guide_note_html("The STANDARD (15 / 15 / 35 / 15 / 20) is a specific way to look at a portfolio, not a prediction. Five buckets, each with a job: BTC &amp; related (15%) the growth sleeve, sized to matter without breaking the plan; gold &amp; silver (15%) the hedge; equities (35%) the engine; cash &amp; cash-like (15%) the spending buffer, years of expenses never sold into a down market; real estate (20%) the home, counted in net worth, kept separate from spendable money. Deviation is percentage points; rebalance dollars bring a bucket back to target. Display only &mdash; never places orders.", "allocation")}
         <div class="chart-legend">
           <span class="legend-item"><span class="swatch" style="background:var(--target-bar);"></span> Target %</span>
           <span class="legend-item"><span class="swatch" style="background:var(--actual-bar);"></span> Actual %</span>
@@ -1291,7 +1311,7 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
 
       <section class="panel" id="sec-drift" data-panel="drift" aria-label="Drift line graph">
         <div class="panel-head-row">
-          <h2>Drift vs STANDARD ({SNAPSHOT_YEAR} YTD)</h2>
+          <h2>Drift</h2>
           <label class="toggle-label">
             <input type="checkbox" id="toggle-standard" checked>
             <span>Show standard</span>
@@ -1306,10 +1326,17 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
         <dl class="kv kv-inline" id="drift-kv"></dl>
       </section>
 
+      <section class="panel" id="sec-magi" data-panel="magi" aria-label="MAGI and Medi-Cal gains headroom">
+        <h2>MAGI</h2>
+        {_guide_note_html("Realized capital gains are the lever you control. The annual gains cap is derived &mdash; 138% FPL MAGI ceiling for a family of 2 ($29,864) minus other income &mdash; never hardcoded. Medi-Cal is opportunistic and never constrains living.", "gains")}
+        <dl class="kv" id="gains-kv"></dl>
+        <p class="footer-note" id="magi-line"></p>
+      </section>
+
       <section class="panel" id="sec-upload" data-panel="upload" aria-label="Upload and templates">
         <h2>Upload &amp; Templates</h2>
         <p class="panel-note">
-          <strong>Easiest path — use an AI chatbot:</strong> take screenshots of your bank and brokerage accounts
+          <strong>Easiest path &mdash; use an AI chatbot:</strong> take screenshots of your bank and brokerage accounts
           (hide account numbers if you are a privacy maximalist), paste them into an AI chatbot, and ask it to cast
           your holdings into the CSV template (<code>bank, account, account_type, asset, shares, cost_per_share, acquired_date, sold_date, sale_price_per_share</code>)
           and your assumptions into the v2 settings JSON template.
@@ -1350,18 +1377,24 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
         <h3>Guide</h3>
         <p class="panel-note" data-guide="how">
           The repo is the method. <strong>FI Math (FIMA)</strong> is a read-only record-keeping and planning tool &mdash; it never executes trades and never uploads your real portfolio.
-          Start by reviewing <strong>Overview</strong> (total net worth split liquid vs home, since the home does not pay grocery bills),
-          then check <strong>Rough Cut</strong> (pool &divide; years, no growth/tax/inflation) and <strong>Expenses</strong> (5 categories: Living, Education, Medical until 65/Medicare, Property tax &mdash; all inflated &mdash; plus optional fixed-nominal Mortgage P&amp;I, never inflated, with informative-guess federal/CA tax gross-up indexed at <code>tax_index_pct</code>, default 3%).
-          <strong>Capacity &amp; Monte Carlo</strong> grows the five buckets (Cash reflects STRC ROC yield + idle cash), nets remaining mortgage balance from net worth, rebalances yearly to STANDARD, draws taxable first, applies RMD on prior year-end IRA balance (IRS basis) starting at age 75, and runs 1,000 seeded paths.
-          <strong>Liquidity</strong> separates money available now from IRA money locked until 59&frac12;.
-          <strong>Holdings</strong> lets you edit quantities or home value in this session; <strong>Allocation</strong> compares actual vs STANDARD; <strong>Drift</strong> plots logged closes only with honest gaps.
+          Start by reviewing <strong>Overview</strong> (Net worth, Liquid, Home, Medi-Cal gains headroom, Drift YTD, and FI Score summary with Monte Carlo confidence badge),
+          then inspect <strong>FI Score</strong> (10 weighted items totaling 100) and <strong>Expenses</strong> (Expense Projection: 6 categories &mdash; Living, Travel, Education, Medical until 65/Medicare, Property tax, all inflated, plus optional fixed-nominal Mortgage P&amp;I, never inflated, with federal/CA Tax gross-up indexed at <code>tax_index_pct</code>, default 3%).
+          <strong>Capacity</strong> grows the five buckets (Cash reflects STRC ROC yield + idle cash), nets remaining mortgage balance from net worth, rebalances yearly to STANDARD, draws taxable first, applies RMD on prior year-end IRA balance (IRS basis) starting at age 75, and runs 1,000 seeded Monte Carlo paths.
+          <strong>Liquidity</strong> separates money available now from IRA money locked until 59&frac12; (expandable to holdings and cash).
+          <strong>Holdings</strong> lets you edit quantities or home value in this session; <strong>Dividends</strong> tracks taxable-account distributions (MAGI-countable excluding ROC); <strong>Allocation</strong> compares actual vs STANDARD; <strong>Drift</strong> plots logged closes only with honest gaps; <strong>MAGI</strong> tracks Medi-Cal gains headroom, cash + remaining gains cap, and the after-65 AGI guardrail (IRMAA / tax planning).
+        </p>
+
+        <h3>FI Score formula (deterministic, 100 points)</h3>
+        <p class="panel-note">
+          Purely deterministic (Monte Carlo success rate is shown alongside as a confidence badge only). Six provisioned lifetime buckets (<strong>Living &amp; groceries 20</strong>, <strong>Medical 15</strong>, <strong>Education 10</strong>, <strong>Tax 5</strong>, <strong>Property tax 5</strong>, <strong>Travel 5</strong> = 60 pts) discount each year&rsquo;s Expense Projection cost to present value at the blended liquid growth rate; funded fraction <code>min(1, (Liquid + PV(other income) &minus; PV(mortgage)) / PV(provisioned))</code> multiplies each weight (zero need = full weight). <strong>Mortgage (15)</strong> scores paid fraction <code>(original &minus; current) / original &times; 15</code> (no mortgage = 15). <strong>Liquidity (10)</strong> scores years of next-year net expenses available now (5+ yrs = 10, linear below). <strong>Allocation / drift (10)</strong> scores 5 at 0pp, +5pp = 10, &minus;5pp = 0. <strong>Cash flow (5)</strong> scores <code>(MAGI-countable dividends + pension + active SS) / (Living + Travel) &times; 5</code> capped. Verdict bands: <strong>90+ FI Achieved</strong>, <strong>75+ On Track</strong>, <strong>60+ Building</strong>, <strong>&lt;60 At Risk</strong>.
+          Worked mean example (~60.5 average household): 60% funded buckets (36.0) + half-paid mortgage (7.5) + 3.5 yrs liquidity (7.0) + 0.0pp drift (5.0) + full cash flow (5.0) = <strong>60.5 / 100 (Building)</strong>.
         </p>
 
         <h3>Opinionated framework</h3>
         <ul class="small-text" style="margin:6px 0 12px 18px;line-height:1.6">
           <li><strong>Standardized allocation hunting most diversified:</strong> STANDARD targets 15% BTC &amp; related, 15% Gold &amp; silver, 35% Equities, 15% Cash &amp; cash-like (with optional STRC ROC yield), and 20% Real Estate (home).</li>
           <li><strong>No bonds &mdash; bonds are dead:</strong> fixed-income duration is deliberately omitted in favor of real assets, equities, and liquid cash/STRC buffer.</li>
-          <li><strong>Major expense brackets:</strong> Living, Education (ages 18&ndash;21), Medical (drops at 65/Medicare), Property tax, and optional fixed-nominal Mortgage P&amp;I.</li>
+          <li><strong>Major expense brackets:</strong> Living, Travel, Education (ages 18&ndash;21), Medical (drops at 65/Medicare), Property tax, and optional fixed-nominal Mortgage P&amp;I.</li>
           <li><strong>Sweat the IRA to 75:</strong> let tax-advantaged compounding run untouched as long as possible, drawing <strong>taxable first</strong> and touching the IRA only when taxable is exhausted or RMDs begin at 75 &mdash; RMD on prior year-end IRA balance (IRS basis).</li>
           <li><strong>0% LTCG band:</strong> federal long-term capital gains up to the 0% threshold keep realized-gain taxes minimal while funding living expenses.</li>
           <li><strong>Medi-Cal opportunistic:</strong> Medi-Cal / 138% FPL MAGI tracking is an optional opportunistic plugin concern, never a core planning pillar.</li>

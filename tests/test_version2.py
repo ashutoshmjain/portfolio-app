@@ -217,7 +217,7 @@ class TestVersion2MathAndBackup(unittest.TestCase):
             self.assertAlmostEqual(local_dash["overview"]["tnw"], demo["tnw"], places=2)
             self.assertAlmostEqual(local_dash["overview"]["liquid"], demo["liquid"], places=2)
             self.assertAlmostEqual(local_dash["overview"]["home_value"], demo["home_value"], places=2)
-            self.assertAlmostEqual(local_dash["rough_cut"]["before65"], demo["spending"]["before65"], places=2)
+            self.assertAlmostEqual(local_dash["magi"]["before65"], demo["spending"]["before65"], places=2)
             self.assertEqual(local_dash["expenses"]["first_year"], demo["expenses"]["first_year"])
             self.assertEqual(local_dash["expenses"]["age_65_row"], demo["expenses"]["age_65_row"])
             self.assertEqual(local_dash["capacity"]["liquid_at_80_nominal"], demo["capacity"]["liquid_at_80_nominal"])
@@ -272,8 +272,8 @@ class TestVersion2Playwright(unittest.TestCase):
                     self.assertEqual(
                         panels,
                         [
-                            "overview", "rough_cut", "expenses", "capacity",
-                            "liquidity", "holdings", "dividends", "allocation", "drift", "upload", "backup", "how",
+                            "overview", "fi_score", "expenses", "capacity",
+                            "liquidity", "holdings", "dividends", "allocation", "drift", "magi", "upload", "backup", "how",
                         ],
                     )
                     self.assertGreater(page.locator("#exp-chart-box svg rect").count(), 10)

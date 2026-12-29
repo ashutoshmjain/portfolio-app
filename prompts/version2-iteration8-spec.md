@@ -57,3 +57,30 @@ Mock: prompts/fi-score-mock.html (sample figures only).
 - Cash flow: (dividends MAGI-countable + pension + SS when applicable) / (living+travel) × 5 capped.
 - Verdict bands: 90+ FI Achieved, 75+ On Track, 60+ Building, below At Risk.
 - Deterministic, formula in Guide with worked mean example (~60.5 average household). Demo sample score populated. Space parity by Brownie.
+
+## Build Summary (Dec 29, 2026)
+
+### Implemented
+1. **Travel expense category (`portfolio_calc.py`, `local_web/mc.js`, `web_demo/static/mc.js`, `local_web/`, `main.py`, `web_demo/static/app.js`, `sample-data/sample-settings.json`, `web_demo/sample_data/profile.json`):**
+   - Added sixth bucket (`Travel`, default `$10,000/yr`) alongside `Living` (default `$50,000/yr`), both inflating at `inflation_pct`.
+   - Implemented non-destructive migration in `v2_settings_from_profile`: stored `living == 60000` with no `travel_annual` splits to `Living $50,000 + Travel $10,000` (totals unchanged, persistent notice); stored `living != 60000` with no `travel_annual` keeps stored living and sets `Travel $0` with persistent notice; fresh/sample defaults to `$50,000 + $10,000`.
+   - Added Travel bar/legend/tooltip, table column, edit form input (`#exp-travel`), `travel_annual` settings JSON round-trip, and `travelBase` in client-side Monte Carlo (`mc.js`).
+2. **Drop Rough Cut, MAGI panel below Drift (`local_web/`, `main.py`, `web_demo/static/app.js`):**
+   - Removed Rough Cut nav link, panel, and Guide/How references across local app and web demo.
+   - New 13-panel order: `Overview`, `FI Score`, `Expenses`, `Capacity`, `Liquidity`, `Holdings`, `Dividends`, `Allocation`, `Drift`, `MAGI`, `Upload`, `Backup`, `How This Works`.
+   - Added dedicated `MAGI` panel below `Drift` showing `Medi-Cal gains headroom`, `Annual gains cap (Medi-Cal)`, `Realized gains YTD`, `Cash + remaining gains cap`, `MAGI vs ceiling`, `MAGI status`, and `After-65 AGI vs threshold (IRMAA / tax planning guardrail)` plus Medi-Cal opportunistic note. Overview `Medi-Cal gains headroom` snapshot card stays.
+3. **Label parity (app + demo):**
+   - Overview headline updated to `Net worth — $X` (duplicated `Liquid · Home` right-note removed); left nav remains `Overview`.
+   - Qualified `Medi-Cal gains headroom` everywhere; renamed `Tax (guess)` → `Tax`; aligned nav and panel titles; signed `Drift YTD` (`+0.0pp`); round chart y-ticks (`niceChartAxis` / `demoNiceAxis`) and labeled `Age 65` vertical marker.
+4. **Quote-refresh resilience (`local_app.py`, `local_web/app.js`):**
+   - Parallelized quote and trailing-yield fetches via `ThreadPoolExecutor` with per-ticker timeout (`2.5s`) and capped total yield budget (`8.0s`, configurable for tests) so slow/hung Yahoo dividend endpoints never block or fail quote refresh. Fixed `pc.YAHOO` symbol lookup in `_fetch_yahoo_trailing_yield`.
+   - Yield failures/timeouts preserve last-known yields and report a clear partial message (`kept last-known yields`); quote failures preserve last-known prices with a clear error cause. Client `runRefreshQuotes` shows busy state, 25s abort timeout, and clear error cause (never bare `"Failed to fetch"`).
+5. **FI Score (`portfolio_calc.py::fi_score`, `local_app.py`, `local_web/`, `main.py`, `web_demo/`):**
+   - Added deterministic 10-item FI Score (total 100) in exact order: `Living & groceries` (20), `Medical` (15), `Mortgage` (15, paid fraction via `mortgage_original_balance` + `mortgage_balance`, default no mortgage = 15), `Education` (10), `Liquidity` (10, 5+ yrs Available-now = 10), `Allocation / drift` (10, 0pp = 5, +5pp = 10, -5pp = 0), `Cash flow` (5), `Tax` (5), `Property tax` (5), `Travel` (5). Verdict bands: `90+ FI Achieved`, `75+ On Track`, `60+ Building`, `<60 At Risk`.
+   - Added Overview FI Score summary below top 4 cards with big score `/100`, verdict, Monte Carlo success confidence badge (not in score), and link to the `FI Score` detail panel. Documented formula + worked mean example (`~60.5` average household) in How This Works.
+
+### Verification
+- Syntax checks: `py_compile` (`portfolio_calc.py`, `local_app.py`, `main.py`) and `node --check` (`local_web/app.js`, `local_web/mc.js`, `web_demo/static/app.js`, `web_demo/static/mc.js`) clean.
+- Full headless suite (18 modules, including `tests/test_version2_iter8.py` with Travel migration, quote/yield hang resilience, FI Score formulas, and Playwright desktop 1280px + mobile 390px rendering for both local app and demo): **124 tests ran — OK (1 explicit PyYAML skip in `test_release_and_readme.py`; zero silent skips)**.
+- Demo deployed to Cloud Run Starter Tier (`https://retirement-portfolio.cloud.run/`, 9-file `.gcloudignore` fence) and verified live.
+
