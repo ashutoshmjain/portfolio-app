@@ -3232,8 +3232,19 @@ V2_MC_DEFAULTS = {
 RMD_DIVISORS = {
     75: 24.6, 76: 23.7, 77: 22.9, 78: 22.0, 79: 21.1, 80: 20.2,
     81: 19.4, 82: 18.5, 83: 17.7, 84: 16.8, 85: 16.0, 86: 15.2,
-    87: 14.4, 88: 13.7, 89: 12.9, 90: 12.2,
+    87: 14.4, 88: 13.7, 89: 12.9, 90: 12.2, 91: 11.5, 92: 10.8,
+    93: 10.1, 94: 9.5, 95: 8.9, 96: 8.4, 97: 7.8, 98: 7.3,
+    99: 6.8, 100: 6.4, 101: 6.0, 102: 5.6, 103: 5.2, 104: 4.9,
+    105: 4.6, 106: 4.3, 107: 4.1, 108: 3.9, 109: 3.7, 110: 3.5,
+    111: 3.4, 112: 3.3, 113: 3.1, 114: 3.0, 115: 2.9, 116: 2.8,
+    117: 2.7, 118: 2.5, 119: 2.3, 120: 2.0,
 }
+
+
+def rolling_horizon_end_age(age):
+    """Rolling planning horizon end age: max(75, age + 20).
+    Age 30 -> 75, 59 -> 79, 70 -> 90, 79 -> 99."""
+    return max(75, int(age) + 20)
 
 
 def _v2_float(val, default):
@@ -3961,10 +3972,10 @@ def mortgage_amortization(balance, rate_pct, term_years, start_year):
     }
 
 
-def expense_projection(prof, today=None, max_age=80):
-    """Year-by-year Expense Projection to age 80 across 5 buckets (4 inflated:
-    Living, Education, Medical, Property tax + 1 fixed nominal: Mortgage) +
-    grossed-up informative-guess tax line."""
+def expense_projection(prof, today=None, max_age=None):
+    """Year-by-year Expense Projection over rolling horizon max(75, age + 20)
+    across 6 buckets (5 inflated: Living, Travel, Education, Medical till 65,
+    Property tax + 1 fixed nominal: Mortgage) + grossed-up Tax line."""
     today = today or datetime.date.today()
     prof = prof or {}
     v2 = v2_settings_from_profile(prof)
@@ -3975,7 +3986,9 @@ def expense_projection(prof, today=None, max_age=80):
     dob_assumed = by is None
     start_year = today.year + 1
     start_age = 50 if by is None else max(18, start_year - by)
-    if start_age > max_age:
+    if max_age is None:
+        max_age = rolling_horizon_end_age(start_age)
+    elif start_age > max_age:
         max_age = start_age
 
     fam = _v2_int(prof.get("family_size"), 2)
@@ -4080,6 +4093,7 @@ def expense_projection(prof, today=None, max_age=80):
 
     return {
         "start_year": start_year,
+        "end_year": rows[-1]["year"] if rows else start_year,
         "start_age": start_age,
         "end_age": max_age,
         "dob_assumed": dob_assumed,
@@ -4168,18 +4182,18 @@ def _cash_bucket_strc_split(lots, prices):
     return strc_val, cash_total
 
 
-def capacity_projection(lots, prices, home_value, prof, today=None, max_age=80):
-    """Deterministic Capacity Projection to age 80:
+def capacity_projection(lots, prices, home_value, prof, today=None, max_age=None):
+    """Deterministic Capacity Projection over rolling horizon max(75, age + 20):
     - Five buckets with editable growth (BTC 8%, Gold 2%, Equities 6%, Cash 0%
       with editable STRC 10% ROC yield on the STRC portion of Cash, Home 2%;
       home grows, never drawn).
     - Yearly rebalance of liquid pool to STANDARD liquid weights (15:15:35:15
       normalized over 80% liquid).
     - Draw order: taxable/non-IRA first at all ages; IRA untouched until taxable
-      exhausted or RMD at age 75 (Uniform Lifetime Table; excess reinvested in
+      exhausted or RMD at age 75 (Uniform Lifetime Table to 120; excess reinvested in
       taxable).
     - Net worth nets remaining mortgage balance each year.
-    - Verdict: liquid at 80 in nominal AND today's dollars (discounted at
+    - Verdict: liquid at horizon age in nominal AND today's dollars (discounted at
       expense inflation)."""
     today = today or datetime.date.today()
     prof = prof or {}
@@ -4244,7 +4258,7 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=80):
         # capped at current IRA balance after growth
         rmd = 0.0
         if age >= 75 and rmd_basis_ira > 0 and ira_pool > 0:
-            divisor = RMD_DIVISORS.get(age, max(6.4, 20.2 - (age - 80) * 0.8))
+            divisor = RMD_DIVISORS.get(age, 2.0)
             rmd = min(ira_pool, rmd_basis_ira / divisor)
 
         # Fixed-point solve for tax + draw split (taxable first, IRA only after taxable exhausted or via RMD)
@@ -4337,6 +4351,14 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=80):
         "inflation_pct": exp_in["inflation_pct"],
         "tax_index_pct": tax_in["tax_index_pct"],
         "rmd_basis": "RMD on prior year-end IRA balance (IRS basis)",
+        "start_age": exp_proj["start_age"],
+        "end_age": exp_proj["end_age"],
+        "horizon_age": exp_proj["end_age"],
+        "end_year": exp_proj["end_year"],
+        "liquid_at_horizon_nominal": round(liq_nom),
+        "liquid_at_horizon_real": round(liq_real),
+        "net_worth_at_horizon_nominal": round(nw_nom),
+        "net_worth_at_horizon_real": round(nw_real),
         "liquid_at_80_nominal": round(liq_nom),
         "liquid_at_80_real": round(liq_real),
         "net_worth_at_80_nominal": round(nw_nom),
@@ -4360,132 +4382,271 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=80):
     }
 
 
+FI_DEFINITION = "FI is when you are able to support yourself without a full time paying job."
+
+
+def true_cash_non_ira(lots):
+    """True cash balance: CASH_USD held in non-IRA accounts (bank/Cash/Taxable/HSA).
+    Equities, STRC, and IRA cash are excluded."""
+    total = 0.0
+    for lot in lots or []:
+        if lot.get("sold_date"):
+            continue
+        if not is_cash_row(lot):
+            continue
+        sh = lot.get("shares") or 0.0
+        if sh <= 0:
+            continue
+        atype = normalize_account_type(lot.get("account_type"))
+        if atype in LOCKED_TYPES:
+            continue
+        total += float(sh)
+    return total
+
+
 def fi_score(
     exp_proj,
     cap_proj,
     liquidity_lt=0.0,
     drift_pp=None,
-    dividends_magi_countable=0.0,
+    true_cash=None,
+    lots=None,
     profile=None,
+    dividends_magi_countable=0.0,  # kept for signature compatibility; unused in v2 iter10
 ):
-    """Deterministic Financial Independence Score (0–100) across 10 weighted items.
+    """Deterministic Financial Independence Score (0–100) matching Space formulas.
 
-    Weights (total 100, fixed order):
-      1. Living & groceries (20) — funded fraction of lifetime PV cost
-      2. Medical (15)            — funded fraction of lifetime PV cost
-      3. Mortgage (15)           — paid fraction (orig - cur) / orig; no mortgage = 15
-      4. Education (10)          — funded fraction of lifetime PV cost; no cost = 10
-      5. Liquidity (10)          — years of next-year net expenses in Available-now pool (5+ yrs = 10)
-      6. Allocation / drift (10) — 0pp = 5, +5pp = 10, -5pp = 0 (linear, clamped)
-      7. Cash flow (5)           — (MAGI-countable dividends + pension + SS if age>=65) / (living + travel) * 5
-      8. Tax (5)                 — funded fraction of lifetime PV cost
-      9. Property tax (5)        — funded fraction of lifetime PV cost
-     10. Travel (5)              — funded fraction of lifetime PV cost
+    FI definition: "FI is when you are able to support yourself without a full time paying job."
+
+    Order & weights (total 100):
+      1. Living & groceries (20) — funded fraction over rolling horizon max(75, age+20)
+      2. Medical (15)            — funded fraction till age 65
+      3. Mortgage (15)           — full remaining obligation funded (past horizon if needed), not paid fraction
+      4. Education (10)          — full remaining college obligation funded (past horizon if needed)
+      5. Cash flow (10)          — min(1, true_cash_non_ira / next_year_net) * 10
+      6. Liquidity (5)           — min(1, (available_now / next_year_net) / 5) * 5 (incl. travel)
+      7. Allocation / drift (10) — 0pp = 5, +5pp = 10, -5pp = 0 (linear clamped)
+      8. Tax (5)                 — funded fraction over rolling horizon
+      9. Property tax (5)        — funded fraction over rolling horizon
+     10. Travel (5)              — funded fraction over rolling horizon
+
+    Two-pass pro-rata pool timing:
+      Pass 1 (pre-65): non-IRA pool (Taxable + Cash + HSA + PV other income pre-65) vs pre-65 claims.
+      Pass 2 (post-65): IRA pool (Trad + Roth + PV other income 65+) + non-IRA surplus vs post-65 claims.
+      Item funded fraction = min(1, (pre65 * r1 + post65 * r2) / (pre65 + post65)); zero need = full.
 
     Verdict bands: 90+ FI Achieved, 75+ On Track, 60+ Building, <60 At Risk.
     """
     settings = v2_settings_from_profile(profile or {})
     exp_in = settings["expense_inputs"]
-    tax_in = settings["tax_inputs"]
     rows = (exp_proj or {}).get("rows") or []
+    start_year = int((exp_proj or {}).get("start_year") or (rows[0]["year"] if rows else datetime.date.today().year + 1))
+    start_age = int((exp_proj or {}).get("start_age") or (rows[0]["age"] if rows else 50))
+    end_age = int((exp_proj or {}).get("end_age") or (rows[-1]["age"] if rows else rolling_horizon_end_age(start_age)))
+
     blended_pct = float((cap_proj or {}).get("blended_liquid_growth_pct") or 5.0)
     r = max(0.0, blended_pct / 100.0)
-    start_liquid = float((cap_proj or {}).get("start_liquid") or 0.0)
+    inf_rate = float(exp_in.get("inflation_pct") if exp_in.get("inflation_pct") is not None else 6.0) / 100.0
 
-    # Present value of each provisioned lifetime bucket and of other income / mortgage
-    bucket_keys = ("living", "medical", "education", "tax", "property_tax", "travel")
-    pv_buckets = {k: 0.0 for k in bucket_keys}
-    pv_other_inc = 0.0
-    pv_mortgage = 0.0
+    # Pool balances: prefer explicit cap_proj pools, fall back to liquidity_lt / start_liquid
+    if cap_proj and cap_proj.get("start_taxable") is not None:
+        start_non_ira = max(0.0, float(cap_proj.get("start_taxable") or 0.0))
+        start_ira = max(0.0, float(cap_proj.get("start_ira") or 0.0))
+    else:
+        total_liq = max(0.0, float((cap_proj or {}).get("start_liquid") or 0.0))
+        start_non_ira = max(0.0, float(liquidity_lt or 0.0)) if liquidity_lt else total_liq
+        start_ira = max(0.0, total_liq - start_non_ira)
+
+    # Claims split into pre-65 and post-65 PV (first year undiscounted: t=0 -> disc=1)
+    funded_keys = ("living", "medical", "mortgage", "education", "tax", "property_tax", "travel")
+    pre65 = {k: 0.0 for k in funded_keys}
+    post65 = {k: 0.0 for k in funded_keys}
+    pv_other_pre65 = 0.0
+    pv_other_post65 = 0.0
+
+    # Horizon-bounded buckets + other income from expense_projection rows
     for idx, row in enumerate(rows):
         disc = (1.0 + r) ** idx
-        for k in bucket_keys:
-            pv_buckets[k] += float(row.get(k) or 0.0) / disc
-        pv_other_inc += float(row.get("other_income") or 0.0) / disc
-        pv_mortgage += float(row.get("mortgage") or 0.0) / disc
-
-    pv_provisioned_total = sum(pv_buckets.values())
-    pv_funding = max(0.0, start_liquid + pv_other_inc - pv_mortgage)
-    if pv_provisioned_total <= 0:
-        funded_ratio = 1.0
-    else:
-        funded_ratio = max(0.0, min(1.0, pv_funding / pv_provisioned_total))
-
-    def _provisioned_item(name, key, weight, zero_why, full_why, partial_label):
-        need = pv_buckets[key]
-        if need <= 0.01:
-            pts = float(weight)
-            why = zero_why
-            pct = 100.0
+        age = int(row.get("age") or (start_age + idx))
+        target = pre65 if age < 65 else post65
+        for k in ("living", "medical", "tax", "property_tax", "travel"):
+            target[k] += max(0.0, float(row.get(k) or 0.0)) / disc
+        other_pv = max(0.0, float(row.get("other_income") or 0.0)) / disc
+        if age < 65:
+            pv_other_pre65 += other_pv
         else:
-            pts = round(funded_ratio * weight, 1)
-            pct = round(funded_ratio * 100.0, 1)
-            if funded_ratio >= 0.999:
-                pts = float(weight)
-                pct = 100.0
-                why = full_why
+            pv_other_post65 += other_pv
+
+    # Mortgage: full remaining obligation (even past horizon)
+    mort_bal = max(0.0, float(exp_in.get("mortgage_balance") or 0.0))
+    if mort_bal > 0.01:
+        mort_start = int(exp_in.get("mortgage_start_year") or start_year)
+        mort = mortgage_amortization(
+            mort_bal,
+            float(exp_in.get("mortgage_rate_pct") if exp_in.get("mortgage_rate_pct") is not None else 6.5),
+            int(exp_in.get("mortgage_term_years") or 30),
+            mort_start,
+        )
+        for y, m_yr in sorted((mort.get("by_year") or {}).items()):
+            if y < start_year:
+                continue
+            t = y - start_year
+            age = start_age + t
+            disc = (1.0 + r) ** t
+            pv = max(0.0, float(m_yr.get("payment") or 0.0)) / disc
+            if age < 65:
+                pre65["mortgage"] += pv
             else:
-                why = "%s %.0f%% provisioned (PV %s)" % (partial_label, pct, fmt_usd(need))
-        return {"name": name, "weight": weight, "points": pts, "pct": pct, "why": why}
+                post65["mortgage"] += pv
+    else:
+        # Fallback if synthetic rows carry mortgage without profile expense_inputs
+        for idx, row in enumerate(rows):
+            m_val = max(0.0, float(row.get("mortgage") or 0.0))
+            if m_val > 0:
+                disc = (1.0 + r) ** idx
+                age = int(row.get("age") or (start_age + idx))
+                (pre65 if age < 65 else post65)["mortgage"] += m_val / disc
+
+    # Education: full remaining college obligation (even past horizon)
+    child_birth_years = [
+        y for y in (_parse_birth_year(d) for d in (exp_in.get("child_dobs") or [])) if y is not None
+    ]
+    edu_per_child = max(0.0, float(exp_in.get("education_annual_per_child") or 0.0))
+    if child_birth_years and edu_per_child > 0:
+        for cby in child_birth_years:
+            for college_age in (18, 19, 20, 21):
+                y = cby + college_age
+                if y < start_year:
+                    continue
+                t = y - start_year
+                age = start_age + t
+                cost = edu_per_child * ((1.0 + inf_rate) ** t)
+                disc = (1.0 + r) ** t
+                pv = cost / disc
+                if age < 65:
+                    pre65["education"] += pv
+                else:
+                    post65["education"] += pv
+    else:
+        # Fallback if synthetic rows carry education without child_dobs
+        for idx, row in enumerate(rows):
+            e_val = max(0.0, float(row.get("education") or 0.0))
+            if e_val > 0:
+                disc = (1.0 + r) ** idx
+                age = int(row.get("age") or (start_age + idx))
+                (pre65 if age < 65 else post65)["education"] += e_val / disc
+
+    # Two-pass pro-rata pool allocation
+    pre65_need = sum(pre65.values())
+    non_ira_pool = start_non_ira + pv_other_pre65
+    r1 = 1.0 if pre65_need <= 0.01 else max(0.0, min(1.0, non_ira_pool / pre65_need))
+    non_ira_surplus = max(0.0, non_ira_pool - pre65_need)
+
+    post65_need = sum(post65.values())
+    post65_pool = start_ira + pv_other_post65 + non_ira_surplus
+    r2 = 1.0 if post65_need <= 0.01 else max(0.0, min(1.0, post65_pool / post65_need))
+
+    def _funded_item(name, key, weight, basis_label, zero_why):
+        p_pre = pre65[key]
+        p_post = post65[key]
+        total_pv = p_pre + p_post
+        if total_pv <= 0.01:
+            return {
+                "name": name,
+                "weight": weight,
+                "points": float(weight),
+                "pct": 100.0,
+                "pv": 0,
+                "why": zero_why,
+            }
+        frac = max(0.0, min(1.0, (p_pre * r1 + p_post * r2) / total_pv))
+        pct = round(frac * 100.0, 1)
+        pts = float(weight) if frac >= 0.9999 else round(frac * weight, 1)
+        if frac >= 0.9999:
+            pct = 100.0
+        why = "%s — PV %s, funded %.0f%%" % (basis_label, fmt_usd(total_pv), pct)
+        return {
+            "name": name,
+            "weight": weight,
+            "points": pts,
+            "pct": pct,
+            "pv": round(total_pv),
+            "why": why,
+        }
+
+    # Next year's net funding need: read net_total (fallback net_draw), never net_from_portfolio
+    first_row = rows[0] if rows else {}
+    next_year_net = float(
+        first_row.get("net_total")
+        if first_row.get("net_total") is not None
+        else (first_row.get("net_draw") or 0.0)
+    )
 
     # 1. Living & groceries (20)
-    item_living = _provisioned_item(
-        "Living & groceries", "living", 20,
-        "No living expense remaining",
-        "Lifetime living cost fully provisioned",
-        "Lifetime living cost",
+    item_living = _funded_item(
+        "Living & groceries",
+        "living",
+        20,
+        "Funded to age %d" % end_age,
+        "No living expense remaining — funded 100%",
     )
     # 2. Medical (15)
-    item_medical = _provisioned_item(
-        "Medical", "medical", 15,
-        "No pre-65 medical cost remaining",
-        "Medical to 65 fully provisioned",
-        "Medical to 65",
+    item_medical = _funded_item(
+        "Medical",
+        "medical",
+        15,
+        "Funded till 65",
+        "No pre-65 medical remaining — funded 100%",
     )
-    # 3. Mortgage (15)
-    mort_cur = max(0.0, float(exp_in.get("mortgage_balance") or 0.0))
-    mort_orig = max(0.0, float(exp_in.get("mortgage_original_balance") or 0.0))
-    if mort_cur <= 0.01:
-        mort_pts, mort_pct = 15.0, 100.0
-        mort_why = "No mortgage — fully paid"
-    elif mort_orig > 0.01:
-        paid = max(0.0, min(mort_orig, mort_orig - mort_cur))
-        frac = paid / mort_orig
-        mort_pts = round(frac * 15.0, 1)
-        mort_pct = round(frac * 100.0, 1)
-        mort_why = "%s of %s paid (%.0f%%)" % (fmt_usd(paid), fmt_usd(mort_orig), mort_pct)
+    # 3. Mortgage (15) — full remaining obligation funded (not paid fraction)
+    item_mortgage = _funded_item(
+        "Mortgage",
+        "mortgage",
+        15,
+        "Fully funded (not paid fraction)",
+        "No mortgage — fully funded",
+    )
+    # 4. Education (10) — full remaining college obligation funded
+    item_education = _funded_item(
+        "Education",
+        "education",
+        10,
+        "Fully funded remaining college",
+        "No college cost remaining — fully funded",
+    )
+
+    # 5. Cash flow (10) — true cash (CASH_USD bank/non-IRA only) vs next year's net funding
+    if true_cash is None:
+        tc_val = true_cash_non_ira(lots) if lots is not None else 0.0
     else:
-        mort_pts, mort_pct = 0.0, 0.0
-        mort_why = "%s remaining — set original balance in Expenses to score paid fraction" % fmt_usd(mort_cur)
-    item_mortgage = {"name": "Mortgage", "weight": 15, "points": mort_pts, "pct": mort_pct, "why": mort_why}
+        tc_val = max(0.0, float(true_cash))
+    if next_year_net <= 0.01:
+        cf_pts, cf_pct = 10.0, 100.0
+        cf_why = "Other income covers next year — true cash %s" % fmt_usd(tc_val)
+    else:
+        cf_ratio = tc_val / next_year_net
+        cf_frac = max(0.0, min(1.0, cf_ratio))
+        cf_pts = 10.0 if cf_frac >= 0.9999 else round(cf_frac * 10.0, 1)
+        cf_pct = 100.0 if cf_frac >= 0.9999 else round(cf_frac * 100.0, 1)
+        cf_why = "True cash %s covers %.0f%% of next year %s" % (
+            fmt_usd(tc_val), cf_ratio * 100.0, fmt_usd(next_year_net)
+        )
+    item_cashflow = {"name": "Cash flow", "weight": 10, "points": cf_pts, "pct": cf_pct, "why": cf_why}
 
-    # 4. Education (10)
-    item_education = _provisioned_item(
-        "Education", "education", 10,
-        "No college cost remaining",
-        "College education fully provisioned",
-        "College education",
-    )
-
-    # 5. Liquidity (10) — years of net expenses in Available-now pool (5+ yrs = 10)
+    # 6. Liquidity (5) — next 5 years incl. travel in Available-now pool
     avail_now = max(0.0, float(liquidity_lt or 0.0))
-    first_net = float(rows[0].get("net_from_portfolio") or 0.0) if rows else 0.0
-    if first_net <= 0.01:
-        liq_pts, liq_pct = 10.0, 100.0
-        liq_why = "Other income covers next-year expenses — 5+ yrs runway"
+    if next_year_net <= 0.01:
+        liq_pts, liq_pct = 5.0, 100.0
+        liq_why = "5+ years available (incl. travel), 5+ = full"
     else:
-        yrs = avail_now / first_net
+        yrs = avail_now / next_year_net
         liq_frac = max(0.0, min(1.0, yrs / 5.0))
-        liq_pts = round(liq_frac * 10.0, 1)
-        liq_pct = round(liq_frac * 100.0, 1)
-        if yrs >= 5.0:
-            liq_pts, liq_pct = 10.0, 100.0
-            liq_why = "5+ years of net expenses available now (%.1f yrs)" % yrs
-        else:
-            liq_why = "%.1f years of net expenses available now (5+ yrs = 10)" % yrs
-    item_liquidity = {"name": "Liquidity", "weight": 10, "points": liq_pts, "pct": liq_pct, "why": liq_why}
+        liq_pts = 5.0 if yrs >= 5.0 else round(liq_frac * 5.0, 1)
+        liq_pct = 100.0 if yrs >= 5.0 else round(liq_frac * 100.0, 1)
+        liq_why = "%.1f years available (incl. travel), 5+ = full" % yrs
+    item_liquidity = {"name": "Liquidity", "weight": 5, "points": liq_pts, "pct": liq_pct, "why": liq_why}
 
-    # 6. Allocation / drift (10) — 0pp = 5, +5pp = 10, -5pp = 0
+    # 7. Allocation / drift (10) — 0pp = 5, +5pp = 10, -5pp = 0
     if drift_pp is None:
         dr_pts, dr_pct = 5.0, 50.0
         dr_why = "Drift unknown (no Jan-1 baseline) — neutral 5/10"
@@ -4494,64 +4655,32 @@ def fi_score(
         dr_pts = round(max(0.0, min(10.0, 5.0 + d_val)), 1)
         dr_pct = round(dr_pts * 10.0, 1)
         sign_str = "+%.1fpp" % d_val if d_val >= 0 else "-%.1fpp" % abs(d_val)
-        if abs(d_val) < 0.05:
-            dr_why = "Drift %s — at STANDARD = 5/10" % sign_str
-        else:
-            dr_why = "Drift %s vs STANDARD (0pp = 5, +5pp = 10, -5pp = 0)" % sign_str
+        dr_why = "Drift %s; 0=5, +5pp=10 rewarded outperformance" % sign_str
     item_drift = {"name": "Allocation / drift", "weight": 10, "points": dr_pts, "pct": dr_pct, "why": dr_why}
 
-    # 7. Cash flow (5) — (MAGI-countable dividends + pension + SS when age >= 65) / (living + travel) * 5 capped
-    owner_age = int((exp_proj or {}).get("start_age") or 0)
-    # start_age is next year's age; current age is start_age - 1 when available
-    cur_age = max(0, owner_age - 1) if owner_age > 0 else 0
-    div_magi = max(0.0, float(dividends_magi_countable or 0.0))
-    pension = max(0.0, float(tax_in.get("pension_annual") or 0.0))
-    ss_active = (
-        max(0.0, float(tax_in.get("social_security_owner_annual") or 0.0)
-            + float(tax_in.get("social_security_spouse_annual") or 0.0))
-        if cur_age >= 65 else 0.0
-    )
-    cf_inflow = div_magi + pension + ss_active
-    cf_need = max(0.0, float(exp_in.get("living_annual") or 0.0) + float(exp_in.get("travel_annual") or 0.0))
-    if cf_need <= 0.01:
-        cf_pts, cf_pct = 5.0, 100.0
-        cf_why = "No living + travel expense set"
-    else:
-        cf_ratio = cf_inflow / cf_need
-        cf_frac = max(0.0, min(1.0, cf_ratio))
-        cf_pts = round(cf_frac * 5.0, 1)
-        cf_pct = round(cf_frac * 100.0, 1)
-        if cf_ratio >= 1.0:
-            cf_pts, cf_pct = 5.0, 100.0
-            cf_why = "Dividends + pension%s cover living + travel (%s/yr)" % (
-                " + SS" if ss_active > 0 else "", fmt_usd(cf_inflow)
-            )
-        else:
-            cf_why = "%s/yr covers %.0f%% of %s/yr living + travel" % (
-                fmt_usd(cf_inflow), cf_ratio * 100.0, fmt_usd(cf_need)
-            )
-    item_cashflow = {"name": "Cash flow", "weight": 5, "points": cf_pts, "pct": cf_pct, "why": cf_why}
-
     # 8. Tax (5)
-    item_tax = _provisioned_item(
-        "Tax", "tax", 5,
-        "No lifetime tax provision needed",
-        "Lifetime tax provision covered",
-        "Lifetime tax provision",
+    item_tax = _funded_item(
+        "Tax",
+        "tax",
+        5,
+        "Funded to age %d" % end_age,
+        "No tax provision needed — funded 100%",
     )
     # 9. Property tax (5)
-    item_prop = _provisioned_item(
-        "Property tax", "property_tax", 5,
-        "No property tax remaining",
-        "Lifetime property tax covered",
-        "Lifetime property tax",
+    item_prop = _funded_item(
+        "Property tax",
+        "property_tax",
+        5,
+        "Funded to age %d" % end_age,
+        "No property tax remaining — funded 100%",
     )
     # 10. Travel (5)
-    item_travel = _provisioned_item(
-        "Travel", "travel", 5,
-        "No travel budget set",
-        "Lifetime travel provisioned",
-        "Lifetime travel",
+    item_travel = _funded_item(
+        "Travel",
+        "travel",
+        5,
+        "Funded to age %d" % end_age,
+        "No travel budget set — funded 100%",
     )
 
     items = [
@@ -4559,9 +4688,9 @@ def fi_score(
         item_medical,
         item_mortgage,
         item_education,
+        item_cashflow,
         item_liquidity,
         item_drift,
-        item_cashflow,
         item_tax,
         item_prop,
         item_travel,
@@ -4577,12 +4706,17 @@ def fi_score(
         verdict = "At Risk"
 
     return {
+        "definition": FI_DEFINITION,
         "score": total_score,
         "score_int": int(round(total_score)),
         "max_score": 100,
         "verdict": verdict,
+        "horizon_age": end_age,
         "discount_rate_pct": round(blended_pct, 2),
-        "funded_ratio_pct": round(funded_ratio * 100.0, 1),
+        "pre65_funded_pct": round(r1 * 100.0, 1),
+        "post65_funded_pct": round(r2 * 100.0, 1),
+        "true_cash": round(tc_val),
+        "next_year_net": round(next_year_net),
         "items": items,
     }
 

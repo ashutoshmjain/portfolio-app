@@ -559,7 +559,7 @@ class LocalStore:
                 cap_proj,
                 liquidity_lt=comp["view2"]["lt"],
                 drift_pp=(_d_pp_raw * 100.0 if _d_pp_raw is not None else None),
-                dividends_magi_countable=div_summary.get("magi_countable_annual", 0.0),
+                lots=lots,
                 profile=profile,
             )
             settings_v2 = pc.export_settings_v2(profile)

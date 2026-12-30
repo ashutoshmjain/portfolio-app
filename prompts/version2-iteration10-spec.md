@@ -32,3 +32,26 @@ Security/login v3, auto-log close, Roth conversions, signing/Store.
 
 ## 4. Per-line scoring logic (owner Dec 29, 2026)
 Every FI Score line carries small-font why/logic text under it stating basis + owner numbers, e.g. Living "Funded to age 79 — PV $X, funded 100%", Medical "Funded till 65", Mortgage "Fully funded (not paid fraction)", Cash flow "True cash $91,557 covers 121% of next year $75,668", Liquidity "18.1 years available, 5+ = full", Allocation "Drift +0.3pp; 0=5, +5pp=10 rewarded outperformance". Same in Space/app/demo.
+
+## Build Summary (Dec 29, 2026)
+
+### Implemented
+1. **Rolling horizon `max(75, age + 20)` & RMD Uniform Lifetime Table to 120 (`portfolio_calc.py`, `local_web/mc.js`, `web_demo/static/mc.js`, `local_web/`, `main.py`, `web_demo/`):**
+   - Added `rolling_horizon_end_age(age)` (`max(75, age + 20)`: age `30 → 75`, `59 → 79`, `70 → 90`, `79 → 99`) and wired it as the default horizon in `expense_projection` (exposing `end_year`), `capacity_projection` (exposing `start_age`, `end_age`, `horizon_age`, `end_year`, `liquid_at_horizon_nominal/real`, `net_worth_at_horizon_nominal/real` while keeping legacy `*_80_*` aliases), and `mc.js` (`runMonteCarlo` returns `endAge`, `endYear`).
+   - Extended `RMD_DIVISORS` in both `portfolio_calc.py` and `mc.js` through age 120 (IRS Uniform Lifetime Table, `2.0` fallback above 120).
+   - Replaced hardcoded `"age 80"` / `"at 80"` / `"lifetime"` wording across local app and web demo Capacity verdicts, Monte Carlo cards, Expenses subtitles, FI Score subtitles, and How This Works Guide.
+2. **Exact Space FI Score formulas (`portfolio_calc.py::fi_score`, `true_cash_non_ira`, `FI_DEFINITION`):**
+   - Added prominent FI definition `"FI is when you are able to support yourself without a full time paying job."` across Overview FI Score summary, FI Score panel, and How This Works (local app + demo).
+   - Exact 10-item order & weights (total `100`): `Living & groceries (20)`, `Medical (15)`, `Mortgage (15)`, `Education (10)`, `Cash flow (10)`, `Liquidity (5)`, `Allocation / drift (10)`, `Tax (5)`, `Property tax (5)`, `Travel (5)`.
+   - Claims discounted at `blended_liquid_growth_pct` (first year undiscounted): `Living`, `Tax`, `Property tax`, `Travel` over rolling horizon; `Medical` till age 65; `Mortgage` and `Education` over full remaining obligation even past horizon (funded, not paid fraction).
+   - Two-pass pro-rata pool timing: Pass 1 pre-65 claims vs non-IRA pool (`Taxable + Cash + HSA + PV pre-65 other income`); Pass 2 post-65 claims vs IRA pool (`Trad + Roth + PV 65+ other income`) + non-IRA surplus. Zero need = full weight.
+   - `Cash flow (10)` = `min(1, true_cash_non_ira / next_year_net) * 10` using non-IRA `CASH_USD` only (equities, STRC, and IRA cash excluded).
+   - `Liquidity (5)` = `min(1, (available_now / next_year_net) / 5) * 5` (incl. travel), fixing the denominator to read `net_total` (fallback `net_draw`), never `net_from_portfolio`.
+   - `Allocation / drift (10)`: `0pp = 5`, `+5pp = 10`, `-5pp = 0` linear clamped.
+   - Every FI Score line renders small-font `.fi-row-why` logic text stating basis + exact figures in both local app and web demo.
+
+### Verification
+- Syntax checks: `py_compile` (`portfolio_calc.py`, `local_app.py`, `main.py`) and `node --check` (`local_web/app.js`, `local_web/mc.js`, `web_demo/static/app.js`, `web_demo/static/mc.js`) clean.
+- Full headless test suite (19 modules, including `tests/test_version2_iter10.py` covering rolling horizons `30/59/70/79`, RMD table to 120, owner `95.3` acceptance, sandbox `$400K` mortgage + college & `$3M` pre-65 mortgage ~33% despite IRA, denominator fix, and Playwright rendered checks for local app + demo): **131 tests ran — OK (1 explicit PyYAML skip in `test_release_and_readme.py`; zero silent skips)**.
+- Demo deployed to Cloud Run Starter Tier (`https://retirement-portfolio.cloud.run/`, 9-file `.gcloudignore` fence) and verified live.
+

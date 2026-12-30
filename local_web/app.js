@@ -285,11 +285,15 @@
       return;
     }
     var fs = d.fi_score;
-    var scoreTxt = Number(fs.score_int != null ? fs.score_int : Math.round(fs.score || 0));
+    var rawScore = Number(fs.score != null ? fs.score : 0);
+    var scoreTxt = (Math.abs(rawScore - Math.round(rawScore)) < 0.05)
+      ? String(Math.round(rawScore))
+      : rawScore.toFixed(1);
+    var defTxt = fs.definition || "FI is when you are able to support yourself without a full time paying job.";
     var mcHtml = "";
     if (state.lastMc && typeof state.lastMc.successPct === "number") {
       var mcCls = state.lastMc.successPct < 75 ? "fi-mc-badge warn" : "fi-mc-badge";
-      mcHtml = '<span class="' + mcCls + '">Monte Carlo ' + state.lastMc.successPct.toFixed(0) + "% success</span>";
+      mcHtml = '<span class="' + mcCls + '">Monte Carlo ' + state.lastMc.successPct.toFixed(1) + "% success</span>";
     } else {
       mcHtml = '<span class="fi-mc-badge">Monte Carlo confidence badge</span>';
     }
@@ -298,6 +302,7 @@
       '<div class="fi-score-big">' + esc(scoreTxt) + '<span class="fi-score-denom">/100</span></div>' +
       '<div class="fi-score-meta">' +
       '<div class="fi-score-verdict">Financial Independence Score — ' + esc(fs.verdict || "") + "</div>" +
+      '<div class="fi-definition" style="margin:0">' + esc(defTxt) + "</div>" +
       mcHtml +
       '<a href="#fi-score">See score detail →</a>' +
       "</div>";
@@ -312,10 +317,11 @@
       return;
     }
     var fs = d.fi_score;
+    var hAge = fs.horizon_age || (d.expenses && d.expenses.end_age) || 75;
     if (subEl) {
       subEl.textContent =
-        "Score " + fs.score + " / 100 (" + fs.verdict + ") · 10 weighted items totaling 100 · discounted at " +
-        fs.discount_rate_pct + "%/yr";
+        "Score " + fs.score + " / 100 (" + fs.verdict + ") · rolling horizon to age " + hAge +
+        " · discounted at " + fs.discount_rate_pct + "%/yr";
     }
     listEl.innerHTML = (fs.items || []).map(function (it) {
       var pct = Math.max(0, Math.min(100, Number(it.pct || 0)));
@@ -1427,12 +1433,13 @@
     if (!mcRes) return;
     if (d) renderOverviewFiScore(d);
     if (cardsEl) {
+      var mcAge = mcRes.endAge || (d && d.capacity && d.capacity.end_age) || (d && d.expenses && d.expenses.end_age) || 75;
       var sucCls = mcRes.successPct >= 80 ? "pos" : (mcRes.successPct < 50 ? "neg" : "");
       cardsEl.innerHTML = [
-        '<div class="card"><div class="card-title">Success rate (liquid &gt; $0 at 80)</div><div class="card-value ' + sucCls + '">' + mcRes.successPct.toFixed(1) + '%</div><div class="card-detail">' + mcRes.paths + ' seeded paths (seed ' + mcRes.seed + ')</div></div>',
-        '<div class="card"><div class="card-title">Median liquid at 80</div><div class="card-value">' + fmtCompactUsd(mcRes.medianNom) + '</div><div class="card-detail">' + fmtCompactUsd(mcRes.medianReal) + " in today's dollars</div></div>",
-        '<div class="card"><div class="card-title">10th percentile at 80</div><div class="card-value">' + fmtCompactUsd(mcRes.p10Nom) + '</div><div class="card-detail">' + fmtCompactUsd(mcRes.p10Real) + " in today's dollars</div></div>",
-        '<div class="card"><div class="card-title">90th percentile at 80</div><div class="card-value">' + fmtCompactUsd(mcRes.p90Nom) + '</div><div class="card-detail">' + fmtCompactUsd(mcRes.p90Real) + " in today's dollars</div></div>"
+        '<div class="card"><div class="card-title">Success rate (liquid &gt; $0 at ' + mcAge + ')</div><div class="card-value ' + sucCls + '">' + mcRes.successPct.toFixed(1) + '%</div><div class="card-detail">' + mcRes.paths + ' seeded paths (seed ' + mcRes.seed + ')</div></div>',
+        '<div class="card"><div class="card-title">Median liquid at ' + mcAge + '</div><div class="card-value">' + fmtCompactUsd(mcRes.medianNom) + '</div><div class="card-detail">' + fmtCompactUsd(mcRes.medianReal) + " in today's dollars</div></div>",
+        '<div class="card"><div class="card-title">10th percentile at ' + mcAge + '</div><div class="card-value">' + fmtCompactUsd(mcRes.p10Nom) + '</div><div class="card-detail">' + fmtCompactUsd(mcRes.p10Real) + " in today's dollars</div></div>",
+        '<div class="card"><div class="card-title">90th percentile at ' + mcAge + '</div><div class="card-value">' + fmtCompactUsd(mcRes.p90Nom) + '</div><div class="card-detail">' + fmtCompactUsd(mcRes.p90Real) + " in today's dollars</div></div>"
       ].join("");
     }
     if (chartEl && window.PortfolioMC) {
@@ -1492,17 +1499,21 @@
     var empty = isEmptyPortfolio(d);
     var vEl = el("cap-verdict");
     if (vEl) {
+      var hAge = cap.end_age || cap.horizon_age || (d.expenses && d.expenses.end_age) || 75;
+      var liqNom = cap.liquid_at_horizon_nominal != null ? cap.liquid_at_horizon_nominal : cap.liquid_at_80_nominal;
+      var liqReal = cap.liquid_at_horizon_real != null ? cap.liquid_at_horizon_real : cap.liquid_at_80_real;
+      var nwNom = cap.net_worth_at_horizon_nominal != null ? cap.net_worth_at_horizon_nominal : cap.net_worth_at_80_nominal;
       if (empty) {
         vEl.className = "verdict-banner";
-        vEl.innerHTML = "Add holdings or restore a backup to project liquid capacity through age 80.";
+        vEl.innerHTML = "Add holdings or restore a backup to project liquid capacity through horizon age " + hAge + ".";
       } else {
         var warn = cap.depleted_age != null;
         vEl.className = "verdict-banner" + (warn ? " warn" : "");
         vEl.innerHTML =
-          "<strong>Liquid at age 80: " + fmtUsd(cap.liquid_at_80_nominal) + " nominal = " +
-          fmtUsd(cap.liquid_at_80_real) + " in today's dollars</strong>" +
+          "<strong>Liquid at " + hAge + ": " + fmtUsd(liqNom) + " nominal = " +
+          fmtUsd(liqReal) + " in today's dollars</strong>" +
           " (blended liquid growth " + cap.blended_liquid_growth_pct + "%/yr · home grows to " +
-          fmtUsd(cap.net_worth_at_80_nominal - cap.liquid_at_80_nominal) + ", never drawn)" +
+          fmtUsd(nwNom - liqNom) + ", never drawn)" +
           (warn ? (' · <span class="neg">Liquid depleted at age ' + cap.depleted_age + "</span>") : "");
       }
     }

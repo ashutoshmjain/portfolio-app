@@ -10,7 +10,12 @@
   var RMD_DIVISORS = {
     75: 24.6, 76: 23.7, 77: 22.9, 78: 22.0, 79: 21.1, 80: 20.2,
     81: 19.4, 82: 18.5, 83: 17.7, 84: 16.8, 85: 16.0, 86: 15.2,
-    87: 14.4, 88: 13.7, 89: 12.9, 90: 12.2
+    87: 14.4, 88: 13.7, 89: 12.9, 90: 12.2, 91: 11.5, 92: 10.8,
+    93: 10.1, 94: 9.5, 95: 8.9, 96: 8.4, 97: 7.8, 98: 7.3,
+    99: 6.8, 100: 6.4, 101: 6.0, 102: 5.6, 103: 5.2, 104: 4.9,
+    105: 4.6, 106: 4.3, 107: 4.1, 108: 3.9, 109: 3.7, 110: 3.5,
+    111: 3.4, 112: 3.3, 113: 3.1, 114: 3.0, 115: 2.9, 116: 2.8,
+    117: 2.7, 118: 2.5, 119: 2.3, 120: 2.0
   };
 
   function mulberry32(seed) {
@@ -112,7 +117,8 @@
     var startIra = Math.max(0, Number(params.startIra || 0));
     var startYear = Number(params.startYear || (new Date().getFullYear() + 1));
     var startAge = Number(params.startAge || 50);
-    var endAge = Math.max(startAge, Number(params.endAge || 80));
+    var defaultEnd = Math.max(75, startAge + 20);
+    var endAge = Math.max(startAge, Number(params.endAge != null ? params.endAge : defaultEnd));
     var married = params.filingMarried !== false;
 
     var exp = params.expenseInputs || {};
@@ -251,7 +257,7 @@
         // RMD at 75+ on prior year-end IRA balance (IRS basis), capped at current IRA balance
         var rmd = 0;
         if (age >= 75 && rmdBasisIra > 0 && ira > 0) {
-          var div = RMD_DIVISORS[age] || Math.max(6.4, 20.2 - (age - 80) * 0.8);
+          var div = RMD_DIVISORS[age] || 2.0;
           rmd = Math.min(ira, rmdBasisIra / div);
         }
 
@@ -307,6 +313,8 @@
     return {
       paths: paths,
       seed: seed,
+      endAge: endAge,
+      endYear: startYear + (endAge - startAge),
       successPct: Math.round((successes / paths) * 1000) / 10,
       medianNom: Math.round(percentile(nomSorted, 0.50)),
       p10Nom: Math.round(percentile(nomSorted, 0.10)),

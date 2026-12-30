@@ -486,7 +486,7 @@ def compute_view_payload(
         cap_proj,
         liquidity_lt=computed["view2"]["lt"],
         drift_pp=(_d_pp_raw * 100.0 if _d_pp_raw is not None else None),
-        dividends_magi_countable=div_summary.get("magi_countable_annual", 0.0),
+        lots=lots_copy,
         profile=profile,
     )
 
@@ -1078,9 +1078,10 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
       </section>
 
       <div id="demo-ov-fi-score" class="fi-score-summary" aria-label="Financial Independence Score summary">
-        <div class="fi-score-big">{_esc(str(initial['fi_score']['score_int']))}<span class="fi-score-denom">/100</span></div>
+        <div class="fi-score-big">{_esc(str(initial['fi_score']['score']))}<span class="fi-score-denom">/100</span></div>
         <div class="fi-score-meta">
           <div class="fi-score-verdict">Financial Independence Score &mdash; {_esc(initial['fi_score']['verdict'])}</div>
+          <div class="fi-definition" style="margin:0">{_esc(initial['fi_score']['definition'])}</div>
           <span class="fi-mc-badge" id="demo-ov-mc-badge">Monte Carlo confidence badge</span>
           <a href="#sec-fi-score">See score detail &rarr;</a>
         </div>
@@ -1088,8 +1089,9 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
 
       <section class="panel" id="sec-fi-score" data-panel="fi_score" aria-label="FI Score">
         <h2>FI Score</h2>
+        <p class="fi-definition">{_esc(initial['fi_score']['definition'])}</p>
         <p class="panel-note" id="demo-fi-score-sub">
-          10 weighted items totaling 100 &mdash; deterministic score (Monte Carlo shown as confidence badge only).
+          10 weighted items totaling 100 &mdash; deterministic score over rolling horizon max(75, age + 20).
         </p>
         <div id="demo-fi-score-list" class="fi-score-list"></div>
       </section>
@@ -1097,7 +1099,7 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
       <section class="panel" id="sec-expenses" data-panel="expenses" aria-label="Expense projection">
         <h2>Expenses</h2>
         <p class="panel-note" id="demo-exp-summary">
-          Expense Projection &middot; Six buckets (Living, Travel, Education for 2 sample children from age 18, Medical until 65/Medicare, Property tax &mdash; all inflated 6%/yr &mdash; plus optional fixed-nominal Mortgage P&amp;I, never inflated) + federal/CA Tax gross-up (tax brackets indexed 3%/yr via <code>tax_index_pct</code>, separate from expense inflation) to age 80. Age-65 row highlighted.
+          Expense Projection &middot; Six buckets (Living, Travel, Education for 2 sample children from age 18, Medical until 65/Medicare, Property tax &mdash; all inflated 6%/yr &mdash; plus optional fixed-nominal Mortgage P&amp;I, never inflated) + federal/CA Tax gross-up (tax brackets indexed 3%/yr via <code>tax_index_pct</code>, separate from expense inflation) over rolling horizon max(75, age + 20). Age-65 row highlighted.
         </p>
         <p class="footer-note" id="demo-mort-summary"></p>
         <div class="chart-wrap" id="demo-exp-chart"></div>
@@ -1385,9 +1387,9 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
         </p>
 
         <h3>FI Score formula (deterministic, 100 points)</h3>
+        <p class="fi-definition">FI is when you are able to support yourself without a full time paying job.</p>
         <p class="panel-note">
-          Purely deterministic (Monte Carlo success rate is shown alongside as a confidence badge only). Six provisioned lifetime buckets (<strong>Living &amp; groceries 20</strong>, <strong>Medical 15</strong>, <strong>Education 10</strong>, <strong>Tax 5</strong>, <strong>Property tax 5</strong>, <strong>Travel 5</strong> = 60 pts) discount each year&rsquo;s Expense Projection cost to present value at the blended liquid growth rate; funded fraction <code>min(1, (Liquid + PV(other income) &minus; PV(mortgage)) / PV(provisioned))</code> multiplies each weight (zero need = full weight). <strong>Mortgage (15)</strong> scores paid fraction <code>(original &minus; current) / original &times; 15</code> (no mortgage = 15). <strong>Liquidity (10)</strong> scores years of next-year net expenses available now (5+ yrs = 10, linear below). <strong>Allocation / drift (10)</strong> scores 5 at 0pp, +5pp = 10, &minus;5pp = 0. <strong>Cash flow (5)</strong> scores <code>(MAGI-countable dividends + pension + active SS) / (Living + Travel) &times; 5</code> capped. Verdict bands: <strong>90+ FI Achieved</strong>, <strong>75+ On Track</strong>, <strong>60+ Building</strong>, <strong>&lt;60 At Risk</strong>.
-          Worked mean example (~60.5 average household): 60% funded buckets (36.0) + half-paid mortgage (7.5) + 3.5 yrs liquidity (7.0) + 0.0pp drift (5.0) + full cash flow (5.0) = <strong>60.5 / 100 (Building)</strong>.
+          Purely deterministic (Monte Carlo success rate is shown alongside as a confidence badge only). Planning runs over a rolling horizon <code>end age = max(75, age + 20)</code> (age 30 &rarr; 75, 59 &rarr; 79, 70 &rarr; 90, 79 &rarr; 99; RMD Uniform Lifetime Table extended to age 120). Claims are discounted to present value at the blended liquid growth rate (first year undiscounted): <strong>Living &amp; groceries (20)</strong>, <strong>Tax (5)</strong>, <strong>Property tax (5)</strong>, and <strong>Travel (5)</strong> over the rolling horizon; <strong>Medical (15)</strong> till age 65; <strong>Mortgage (15)</strong> and <strong>Education (10)</strong> for their full remaining obligation even past the horizon (funded, not paid fraction). Funding uses two pro-rata passes: pre-65 claims draw from the non-IRA pool (Cash + Taxable + HSA + PV pre-65 other income); post-65 claims draw from the IRA pool (Traditional + Roth + PV 65+ other income) plus any non-IRA surplus (zero need = full weight). <strong>Cash flow (10)</strong> scores <code>min(1, true cash / next year net) &times; 10</code> using non-IRA <code>CASH_USD</code> only. <strong>Liquidity (5)</strong> scores <code>min(1, (available now / next year net) / 5) &times; 5</code> covering the next 5 years including travel. <strong>Allocation / drift (10)</strong> scores 5 at 0pp, +5pp = 10 (rewarded outperformance), &minus;5pp = 0. Verdict bands: <strong>90+ FI Achieved</strong>, <strong>75+ On Track</strong>, <strong>60+ Building</strong>, <strong>&lt;60 At Risk</strong>.
         </p>
 
         <h3>Opinionated framework</h3>

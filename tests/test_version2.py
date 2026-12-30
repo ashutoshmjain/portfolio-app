@@ -48,7 +48,7 @@ class TestVersion2MathAndBackup(unittest.TestCase):
         rows = exp["rows"]
         self.assertEqual(rows[0]["year"], 2027)
         self.assertEqual(rows[0]["age"], 51)
-        self.assertEqual(rows[-1]["age"], 80)
+        self.assertEqual(rows[-1]["age"], 75)
 
         # Child 1 born 2012 -> college years 2030..2033; Child 2 born 2015 -> 2033..2036
         by_year = {r["year"]: r for r in rows}

@@ -254,14 +254,14 @@ class TestFiScore(unittest.TestCase):
         }
         today = datetime.date(2026, 12, 29)
         exp = pc.expense_projection(prof, today=today)
-        cap = {"start_liquid": 5000000.0, "blended_liquid_growth_pct": 5.0}
+        cap = {"start_taxable": 2500000.0, "start_ira": 2500000.0, "start_liquid": 5000000.0, "blended_liquid_growth_pct": 5.0}
 
         res = pc.fi_score(
             exp,
             cap,
             liquidity_lt=1000000.0,
             drift_pp=0.0,
-            dividends_magi_countable=30000.0,
+            true_cash=150000.0,
             profile=prof,
         )
         items = res["items"]
@@ -273,53 +273,53 @@ class TestFiScore(unittest.TestCase):
                 "Medical",
                 "Mortgage",
                 "Education",
+                "Cash flow",
                 "Liquidity",
                 "Allocation / drift",
-                "Cash flow",
                 "Tax",
                 "Property tax",
                 "Travel",
             ],
         )
         self.assertEqual(sum(it["weight"] for it in items), 100)
-        # Mortgage: 70K / 100K paid = 10.5 / 15
         by_name = {it["name"]: it for it in items}
-        self.assertEqual(by_name["Mortgage"]["points"], 10.5)
+        # Mortgage: funded (not paid fraction) -> full 15 when liquid pool covers PV
+        self.assertEqual(by_name["Mortgage"]["points"], 15.0)
         # Education: no cost -> full 10
         self.assertEqual(by_name["Education"]["points"], 10.0)
-        # Liquidity: 5+ yrs -> 10
-        self.assertEqual(by_name["Liquidity"]["points"], 10.0)
+        # Cash flow: $150K true cash covers next year -> full 10
+        self.assertEqual(by_name["Cash flow"]["points"], 10.0)
+        # Liquidity: 5+ yrs -> full 5
+        self.assertEqual(by_name["Liquidity"]["points"], 5.0)
         # Drift 0pp -> 5.0
         self.assertEqual(by_name["Allocation / drift"]["points"], 5.0)
-        # Cash flow: (30K div + 30K pension) / (50K + 10K) = 1.0 -> 5.0
-        self.assertEqual(by_name["Cash flow"]["points"], 5.0)
         # Deterministic check
         res2 = pc.fi_score(
             exp,
             cap,
             liquidity_lt=1000000.0,
             drift_pp=0.0,
-            dividends_magi_countable=30000.0,
+            true_cash=150000.0,
             profile=prof,
         )
         self.assertEqual(res, res2)
 
     def test_drift_scaling_and_verdict_bands(self):
-        exp = {"rows": [{"living": 50000, "travel": 10000, "medical": 0, "education": 0, "tax": 0, "property_tax": 0, "mortgage": 0, "other_income": 0, "net_from_portfolio": 60000}], "start_age": 51}
-        cap = {"start_liquid": 1000000.0, "blended_liquid_growth_pct": 5.0}
-        r_plus = pc.fi_score(exp, cap, liquidity_lt=500000.0, drift_pp=5.0, dividends_magi_countable=60000.0)
-        r_minus = pc.fi_score(exp, cap, liquidity_lt=500000.0, drift_pp=-5.0, dividends_magi_countable=60000.0)
-        self.assertEqual(r_plus["items"][5]["points"], 10.0)
-        self.assertEqual(r_minus["items"][5]["points"], 0.0)
+        exp = {"rows": [{"year": 2027, "age": 51, "living": 50000, "travel": 10000, "medical": 0, "education": 0, "tax": 0, "property_tax": 0, "mortgage": 0, "other_income": 0, "net_total": 60000}], "start_age": 51, "end_age": 75}
+        cap = {"start_taxable": 1000000.0, "start_ira": 0.0, "start_liquid": 1000000.0, "blended_liquid_growth_pct": 5.0}
+        r_plus = pc.fi_score(exp, cap, liquidity_lt=500000.0, drift_pp=5.0, true_cash=60000.0)
+        r_minus = pc.fi_score(exp, cap, liquidity_lt=500000.0, drift_pp=-5.0, true_cash=60000.0)
+        self.assertEqual(r_plus["items"][6]["points"], 10.0)
+        self.assertEqual(r_minus["items"][6]["points"], 0.0)
         self.assertEqual(r_plus["verdict"], "FI Achieved")
 
         # Low funding -> At Risk
         r_low = pc.fi_score(
-            {"rows": [{"living": 50000, "travel": 10000, "medical": 24000, "education": 0, "tax": 5000, "property_tax": 12000, "mortgage": 0, "other_income": 0, "net_from_portfolio": 101000}] * 25, "start_age": 51},
-            {"start_liquid": 100000.0, "blended_liquid_growth_pct": 5.0},
+            {"rows": [{"year": 2027 + i, "age": 51 + i, "living": 50000, "travel": 10000, "medical": 24000, "education": 0, "tax": 5000, "property_tax": 12000, "mortgage": 0, "other_income": 0, "net_total": 101000} for i in range(25)], "start_age": 51, "end_age": 75},
+            {"start_taxable": 100000.0, "start_ira": 0.0, "start_liquid": 100000.0, "blended_liquid_growth_pct": 5.0},
             liquidity_lt=50000.0,
             drift_pp=-5.0,
-            dividends_magi_countable=0.0,
+            true_cash=0.0,
         )
         self.assertLess(r_low["score"], 60.0)
         self.assertEqual(r_low["verdict"], "At Risk")

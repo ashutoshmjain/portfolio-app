@@ -703,21 +703,27 @@
     const fs = data && data.fi_score;
     const ovBox = document.getElementById("demo-ov-fi-score");
     if (ovBox && fs) {
-      const scoreTxt = fs.score_int != null ? fs.score_int : Math.round(fs.score || 0);
+      const rawScore = Number(fs.score != null ? fs.score : 0);
+      const scoreTxt = Math.abs(rawScore - Math.round(rawScore)) < 0.05
+        ? String(Math.round(rawScore))
+        : rawScore.toFixed(1);
+      const defTxt = fs.definition || "FI is when you are able to support yourself without a full time paying job.";
       const mcHtml = lastDemoMc && typeof lastDemoMc.successPct === "number"
-        ? `<span class="fi-mc-badge${lastDemoMc.successPct < 75 ? " warn" : ""}" id="demo-ov-mc-badge">Monte Carlo ${lastDemoMc.successPct.toFixed(0)}% success</span>`
+        ? `<span class="fi-mc-badge${lastDemoMc.successPct < 75 ? " warn" : ""}" id="demo-ov-mc-badge">Monte Carlo ${lastDemoMc.successPct.toFixed(1)}% success</span>`
         : `<span class="fi-mc-badge" id="demo-ov-mc-badge">Monte Carlo confidence badge</span>`;
       ovBox.innerHTML =
         `<div class="fi-score-big">${esc(scoreTxt)}<span class="fi-score-denom">/100</span></div>` +
         `<div class="fi-score-meta">` +
         `<div class="fi-score-verdict">Financial Independence Score &mdash; ${esc(fs.verdict || "")}</div>` +
+        `<div class="fi-definition" style="margin:0">${esc(defTxt)}</div>` +
         mcHtml +
         `<a href="#sec-fi-score">See score detail &rarr;</a>` +
         `</div>`;
     }
     const subEl = document.getElementById("demo-fi-score-sub");
     if (subEl && fs) {
-      subEl.textContent = `Score ${fs.score} / 100 (${fs.verdict}) · 10 weighted items totaling 100 · discounted at ${fs.discount_rate_pct}%/yr`;
+      const hAge = fs.horizon_age || (data.expenses && data.expenses.end_age) || 75;
+      subEl.textContent = `Score ${fs.score} / 100 (${fs.verdict}) · rolling horizon to age ${hAge} · discounted at ${fs.discount_rate_pct}%/yr`;
     }
     const listEl = document.getElementById("demo-fi-score-list");
     if (listEl && fs) {
@@ -763,11 +769,12 @@
     lastDemoMc = mc;
     renderDemoFiScore(data);
     if (cardsEl) {
+      const mcAge = mc.endAge || cap.end_age || exp.end_age || 75;
       cardsEl.innerHTML = [
-        `<div class="card"><div class="card-title">Success rate (liquid &gt; $0 at 80)</div><div class="card-value">${mc.successPct.toFixed(1)}%</div><div class="card-detail">${mc.paths} seeded paths (seed ${mc.seed})</div></div>`,
-        `<div class="card"><div class="card-title">Median liquid at 80</div><div class="card-value">${demoFmtCompact(mc.medianNom)}</div><div class="card-detail">${demoFmtCompact(mc.medianReal)} in today's dollars</div></div>`,
-        `<div class="card"><div class="card-title">10th percentile at 80</div><div class="card-value">${demoFmtCompact(mc.p10Nom)}</div><div class="card-detail">${demoFmtCompact(mc.p10Real)} in today's dollars</div></div>`,
-        `<div class="card"><div class="card-title">90th percentile at 80</div><div class="card-value">${demoFmtCompact(mc.p90Nom)}</div><div class="card-detail">${demoFmtCompact(mc.p90Real)} in today's dollars</div></div>`,
+        `<div class="card"><div class="card-title">Success rate (liquid &gt; $0 at ${mcAge})</div><div class="card-value">${mc.successPct.toFixed(1)}%</div><div class="card-detail">${mc.paths} seeded paths (seed ${mc.seed})</div></div>`,
+        `<div class="card"><div class="card-title">Median liquid at ${mcAge}</div><div class="card-value">${demoFmtCompact(mc.medianNom)}</div><div class="card-detail">${demoFmtCompact(mc.medianReal)} in today's dollars</div></div>`,
+        `<div class="card"><div class="card-title">10th percentile at ${mcAge}</div><div class="card-value">${demoFmtCompact(mc.p10Nom)}</div><div class="card-detail">${demoFmtCompact(mc.p10Real)} in today's dollars</div></div>`,
+        `<div class="card"><div class="card-title">90th percentile at ${mcAge}</div><div class="card-value">${demoFmtCompact(mc.p90Nom)}</div><div class="card-detail">${demoFmtCompact(mc.p90Real)} in today's dollars</div></div>`,
       ].join("");
     }
     if (chartEl) {
@@ -860,9 +867,13 @@
       }
       const verd = document.getElementById("demo-cap-verdict");
       if (verd) {
+        const hAge = cap.end_age || cap.horizon_age || (exp && exp.end_age) || 75;
+        const liqNom = cap.liquid_at_horizon_nominal != null ? cap.liquid_at_horizon_nominal : cap.liquid_at_80_nominal;
+        const liqReal = cap.liquid_at_horizon_real != null ? cap.liquid_at_horizon_real : cap.liquid_at_80_real;
+        const nwNom = cap.net_worth_at_horizon_nominal != null ? cap.net_worth_at_horizon_nominal : cap.net_worth_at_80_nominal;
         verd.innerHTML =
-          `<strong>Liquid at age 80: ${demoFmtUsd(cap.liquid_at_80_nominal)} nominal = ${demoFmtUsd(cap.liquid_at_80_real)} in today's dollars</strong> ` +
-          `(blended liquid growth ${cap.blended_liquid_growth_pct}%/yr · home grows to ${demoFmtUsd(cap.net_worth_at_80_nominal - cap.liquid_at_80_nominal)}, never drawn)` +
+          `<strong>Liquid at ${hAge}: ${demoFmtUsd(liqNom)} nominal = ${demoFmtUsd(liqReal)} in today's dollars</strong> ` +
+          `(blended liquid growth ${cap.blended_liquid_growth_pct}%/yr · home grows to ${demoFmtUsd(nwNom - liqNom)}, never drawn)` +
           (cap.depleted_age != null ? ` · Depleted at age ${cap.depleted_age}` : "");
       }
       const capBody = document.getElementById("demo-cap-body");
