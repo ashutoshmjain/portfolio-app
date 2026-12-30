@@ -147,7 +147,7 @@ class TestSampleDataSafety(unittest.TestCase):
         self.assertEqual(profile.get("rentcast_key", ""), "")
 
     def test_sample_files_have_no_secrets_or_real_identifiers(self):
-        files = sorted(SAMPLE_DIR.iterdir())
+        files = sorted(p for p in SAMPLE_DIR.rglob("*") if p.is_file())
         self.assertTrue(files, "Sample data directory must not be empty")
         for path in files:
             text = path.read_text(encoding="utf-8")
@@ -168,11 +168,11 @@ class TestComputeAndValidation(unittest.TestCase):
         try:
             st, sample, _ = _request_json(port, "GET", "/api/sample")
             self.assertEqual(st, 200)
-            self.assertAlmostEqual(sample["liquid"], 755_000.0)
-            self.assertAlmostEqual(sample["home_value"], 350_000.0)
-            self.assertAlmostEqual(sample["tnw"], 1_105_000.0)
-            self.assertAlmostEqual(sample["spending"]["headroom"], 29_864.0)
-            self.assertAlmostEqual(sample["spending"]["before65"], 24_600.0)
+            self.assertEqual(sample["persona"]["id"], "43")
+            self.assertAlmostEqual(sample["liquid"], 3_301_000.0)
+            self.assertAlmostEqual(sample["home_value"], 650_000.0)
+            self.assertAlmostEqual(sample["tnw"], 3_951_000.0)
+            self.assertAlmostEqual(sample["spending"]["headroom"], 44_367.0)
 
             # Edit first VTI lot (+100 shares @ $280 = +$28,000) and home (+$50,000).
             edited_lots = copy.deepcopy(sample["lots"])
@@ -183,19 +183,20 @@ class TestComputeAndValidation(unittest.TestCase):
                 "POST",
                 "/api/compute",
                 {
+                    "persona": "43",
                     "lots": edited_lots,
-                    "home_value": 400_000.0,
+                    "home_value": 700_000.0,
                     "prices": sample["prices"],
                     "price_as_of": sample["price_as_of"],
                 },
             )
             self.assertEqual(st, 200)
-            self.assertAlmostEqual(edited["liquid"], 783_000.0)
-            self.assertAlmostEqual(edited["home_value"], 400_000.0)
-            self.assertAlmostEqual(edited["tnw"], 1_183_000.0)
+            self.assertAlmostEqual(edited["liquid"], 3_329_000.0)
+            self.assertAlmostEqual(edited["home_value"], 700_000.0)
+            self.assertAlmostEqual(edited["tnw"], 4_029_000.0)
             # Live drift point reflects edited net worth.
             self.assertAlmostEqual(
-                edited["drift_series"][-1]["actual_total"], 1_183_000.0
+                edited["drift_series"][-1]["actual_total"], 4_029_000.0
             )
             self.assertTrue(edited["drift_series"][-1]["live"])
 
@@ -208,14 +209,14 @@ class TestComputeAndValidation(unittest.TestCase):
                 }
             )
             st, added, _ = _request_json(
-                port, "POST", "/api/compute", {"lots": edited_lots, "home_value": 400_000.0}
+                port, "POST", "/api/compute", {"persona": "43", "lots": edited_lots, "home_value": 700_000.0}
             )
             self.assertEqual(st, 200)
-            self.assertAlmostEqual(added["liquid"], 793_000.0)
+            self.assertAlmostEqual(added["liquid"], 3_339_000.0)
 
             st, sample_again, _ = _request_json(port, "GET", "/api/sample")
             self.assertEqual(st, 200)
-            self.assertAlmostEqual(sample_again["tnw"], 1_105_000.0)
+            self.assertAlmostEqual(sample_again["tnw"], 3_951_000.0)
             self.assertEqual(len(sample_again["lots"]), len(sample["lots"]))
         finally:
             _stop_test_server(server, thread)
@@ -354,11 +355,11 @@ class TestPagesPortAndFence(unittest.TestCase):
             body = resp.read().decode("utf-8")
             self.assertEqual(resp.status, 200)
             self.assertIn("SAMPLE DATA", body)
-            self.assertIn("JOHN DOE", body)
-            self.assertIn("$1,105,000", body)
-            self.assertIn("$755,000", body)
-            self.assertIn("$24,600", body)
-            self.assertIn("$29,864", body)
+            self.assertIn("Jordan Rivera", body)
+            self.assertIn('id="persona-switcher"', body)
+            self.assertIn("$3,951,000", body)
+            self.assertIn("$3,301,000", body)
+            self.assertIn("$44,367", body)
             self.assertIn("toggle-standard", body)
             self.assertIn("btn-refresh", body)
             self.assertIn("btn-home-est", body)

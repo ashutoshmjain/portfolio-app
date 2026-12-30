@@ -317,7 +317,8 @@ class TestPartCDemoParity(unittest.TestCase):
                     "liquidity", "holdings", "dividends", "allocation", "drift", "magi", "upload", "backup", "how",
                 ],
             )
-            self.assertIn("age ~50", html)
+            self.assertIn("Jordan Rivera", html)
+            self.assertIn('id="persona-switcher"', html)
             self.assertIn("/api/export.csv", html)
             self.assertIn("/api/export-settings.json", html)
 
@@ -325,10 +326,11 @@ class TestPartCDemoParity(unittest.TestCase):
             resp2 = conn.getresponse()
             sample = json.loads(resp2.read().decode("utf-8"))
             self.assertEqual(resp2.status, 200)
-            self.assertEqual(sample["spending"]["age"], 50)
-            self.assertEqual(sample["spending"]["div_years"], 15)
-            self.assertAlmostEqual(sample["spending"]["ceiling"], 29864.0)
-            self.assertAlmostEqual(sample["spending"]["headroom"], 29864.0)
+            self.assertEqual(sample["persona"]["id"], "43")
+            self.assertEqual(sample["spending"]["age"], 42)
+            self.assertEqual(sample["capacity"]["end_age"], 75)
+            self.assertAlmostEqual(sample["spending"]["ceiling"], 44367.0)
+            self.assertAlmostEqual(sample["spending"]["headroom"], 44367.0)
             self.assertEqual(sample["spending"]["magi_status"], "within")
 
             conn.request("GET", "/api/export.csv")

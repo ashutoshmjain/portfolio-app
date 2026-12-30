@@ -1707,8 +1707,137 @@ code {
   line-height: 1.45;
   color: var(--text);
 }
+/* v2 iter11 — Demo persona switcher & Overview avatar */
+.persona-switcher {
+  margin: 0 0 16px 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+}
+.persona-switcher-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+.persona-switcher-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.persona-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 64px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1.5px solid var(--border);
+  background: var(--bg-shell);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--font);
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+.persona-card:hover {
+  border-color: var(--accent-bright, var(--accent));
+}
+.persona-card.active {
+  border-color: var(--accent-bright, var(--accent));
+  background: var(--bg-panel-alt, var(--bg-panel));
+  box-shadow: 0 0 0 2px rgba(74, 158, 255, 0.22);
+}
+.persona-avatar {
+  flex-shrink: 0;
+  width: 48px;
+  height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.persona-avatar svg {
+  width: 48px;
+  height: 48px;
+  display: block;
+}
+.persona-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.persona-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.persona-stage {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.persona-verdict {
+  display: inline-block;
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.fi-pill-ok {
+  background: rgba(22, 163, 74, 0.18);
+  color: var(--ok-text, #22c55e);
+}
+.fi-pill-track {
+  background: rgba(59, 130, 246, 0.18);
+  color: var(--accent-bright, #60a5fa);
+}
+.fi-pill-warn {
+  background: rgba(234, 179, 8, 0.18);
+  color: var(--warn-text, #f59e0b);
+}
+.ov-persona-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.ov-persona-avatar {
+  flex-shrink: 0;
+  width: 52px;
+  height: 52px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.ov-persona-avatar svg {
+  width: 52px;
+  height: 52px;
+  display: block;
+}
+.ov-persona-tag {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
 @media (max-width: 700px) {
   .fi-score-big { font-size: 44px; }
   .fi-row { grid-template-columns: 125px 1fr 64px; gap: 8px; }
   .fi-row-name { font-size: 13px; }
+  .persona-switcher { padding: 10px; }
+  .persona-switcher-grid { grid-template-columns: 1fr; gap: 8px; }
+  .persona-card { min-height: 56px; padding: 8px 10px; }
+  .persona-avatar, .persona-avatar svg { width: 42px; height: 42px; }
+  .ov-persona-avatar, .ov-persona-avatar svg { width: 44px; height: 44px; }
 }
+

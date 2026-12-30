@@ -1,0 +1,11 @@
+bank,account,account_type,asset,shares,cost_per_share,acquired_date,sold_date,sale_price_per_share
+Harbor Brokerage,Harbor Taxable,taxable,VTI,2500,180.00,2015-04-15,,
+Harbor Brokerage,Harbor Taxable,taxable,GLD,1600,165.00,2018-06-01,,
+Harbor Brokerage,Harbor Taxable,taxable,IBIT,6000,35.00,2024-02-01,,
+Harbor Brokerage,Harbor Taxable,taxable,STRC,3000,100.00,2025-07-01,,
+Harbor Brokerage,Harbor Taxable,taxable,CASH_USD,120000,,,,
+Summit Trust,Summit IRA,ira,VTI,5000,135.00,2012-01-10,,
+Summit Trust,Summit IRA,ira,GLD,1800,155.00,2017-08-01,,
+Summit Trust,Summit IRA,ira,IBIT,10000,34.00,2024-03-01,,
+Summit Trust,Summit IRA,ira,CASH_USD,60000,,,,
+Oakridge Bank,Oakridge Savings,savings,CASH_USD,80000,,,,

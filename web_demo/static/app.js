@@ -932,12 +932,37 @@
     }
   }
 
+  let activePersona = (currentData && currentData.persona && currentData.persona.id) || "43";
+
+  function syncPersonaUi(data) {
+    const p = (data && data.persona) || null;
+    if (!p || !p.id) return;
+    activePersona = String(p.id);
+    const av = document.getElementById("ov-persona-avatar");
+    if (av && p.avatar_svg) av.innerHTML = p.avatar_svg;
+    const capEnd = (data.capacity && data.capacity.end_age) || 75;
+    const tag = document.getElementById("ov-persona-tag");
+    if (tag) {
+      tag.textContent = `${p.name} (age ${p.age}) · ${p.stage} · horizon age ${capEnd}`;
+    }
+    document.querySelectorAll("#persona-switcher .persona-card").forEach((btn) => {
+      const isAct = btn.dataset.persona === activePersona;
+      btn.classList.toggle("active", isAct);
+      btn.setAttribute("aria-pressed", isAct ? "true" : "false");
+    });
+    const csvLink = document.getElementById("btn-download-sample-csv");
+    if (csvLink) csvLink.setAttribute("href", `/api/export.csv?persona=${encodeURIComponent(activePersona)}`);
+    const setLink = document.getElementById("btn-download-sample-settings");
+    if (setLink) setLink.setAttribute("href", `/api/export-settings.json?persona=${encodeURIComponent(activePersona)}`);
+  }
+
   function renderAll(data) {
     currentData = data;
     editableLots = cloneLotsForRequest(data.lots || []);
     editableHome = Number(data.home_value || 0);
     currentPrices = { ...(data.prices || {}) };
     currentAsOf = { ...(data.price_as_of || {}) };
+    syncPersonaUi(data);
     renderDemoV2Panels(data);
 
     // Header
@@ -945,8 +970,12 @@
     if (hdrTnw) hdrTnw.textContent = data.tnw_fmt;
     const hdrSub = document.getElementById("hdr-sub");
     if (hdrSub) {
+      const p = data.persona || { name: "Sample Persona", age: 43, subtitle: "" };
+      const fam = (data.settings_v2 && data.settings_v2.profile && data.settings_v2.profile.family_size) || 2;
+      const horizon = (data.capacity && data.capacity.end_age) || 75;
       hdrSub.textContent =
-        `Sample persona: John Doe (age ~50, family of 2, 15 yrs to 65) · ` +
+        `Sample persona: ${p.name} (age ${p.age}, family of ${fam}, horizon age ${horizon}) · ` +
+        `${p.subtitle ? p.subtitle + " · " : ""}` +
         `Snapshot ${data.snapshot_date} · ` +
         `Record-keeping view only (never executes trades).`;
     }
@@ -1320,6 +1349,7 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          persona: activePersona,
           lots,
           home_value: homeValue,
           prices,
@@ -1520,12 +1550,44 @@
     });
   }
 
+  async function switchPersona(pid, updateUrl = true) {
+    const clean = String(pid || "43");
+    const buttons = document.querySelectorAll("#persona-switcher .persona-card");
+    buttons.forEach((b) => { b.disabled = true; });
+    try {
+      const resp = await fetch(`/api/sample?persona=${encodeURIComponent(clean)}`);
+      const body = await resp.json();
+      if (!resp.ok) {
+        pushStatus("Could not load persona sample data.", "error");
+        return;
+      }
+      clearStatuses();
+      renderAll(body);
+      if (updateUrl && window.history && typeof window.history.replaceState === "function") {
+        const url = new URL(window.location.href);
+        url.searchParams.set("persona", clean);
+        window.history.replaceState(null, "", url.toString());
+      }
+    } catch (err) {
+      pushStatus(`Could not switch persona (${err}).`, "error");
+    } finally {
+      buttons.forEach((b) => { b.disabled = false; });
+    }
+  }
+
+  document.querySelectorAll("#persona-switcher .persona-card").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const pid = btn.dataset.persona;
+      if (pid) switchPersona(pid, true);
+    });
+  });
+
   const btnReset = document.getElementById("btn-reset");
   if (btnReset) {
     btnReset.addEventListener("click", async () => {
       btnReset.disabled = true;
       try {
-        const resp = await fetch("/api/sample");
+        const resp = await fetch(`/api/sample?persona=${encodeURIComponent(activePersona)}`);
         const body = await resp.json();
         if (!resp.ok) {
           pushStatus("Could not reset sample data.", "error");
@@ -1533,7 +1595,8 @@
         }
         clearStatuses();
         renderAll(body);
-        pushStatus("Restored the bundled John Doe sample portfolio.", "info");
+        const pname = (body.persona && body.persona.name) || "sample";
+        pushStatus(`Restored the bundled ${pname} sample portfolio.`, "info");
         completeQuest("q-reset");
       } catch (err) {
         pushStatus(`Reset failed (${err}).`, "error");

@@ -26,7 +26,7 @@ import re
 import threading
 import time
 from typing import Any, Callable
-from urllib.parse import quote as url_quote, urlsplit
+from urllib.parse import parse_qs, quote as url_quote, urlsplit
 import urllib.request
 
 import portfolio_calc as pc
@@ -41,7 +41,115 @@ BUCKET_DISPLAY = {"Real Estate (home, Zillow)": "Real Estate (home)"}
 DEFAULT_PORT = 8080
 SNAPSHOT_DATE = datetime.date(2026, 12, 17)
 SNAPSHOT_YEAR = SNAPSHOT_DATE.year
-SAMPLE_LABEL = "John Doe"
+SAMPLE_LABEL = "Sample Personas"
+
+DEFAULT_PERSONA_ID = "43"
+PERSONA_ORDER = ("32", "43", "58")
+
+# Self-contained cartoon SVG avatars (no external assets, crisp at any DPI):
+# 32 = backpack + laptop (Building), 43 = house + family (Near FI),
+# 58 = garden + coffee + dog (FI Achieved).
+_AVATAR_SVG_32 = (
+    '<svg viewBox="0 0 80 80" width="52" height="52" role="img" '
+    'aria-label="Cartoon avatar: backpack and laptop">'
+    '<circle cx="40" cy="40" r="38" fill="#dbeafe" stroke="#3b82f6" stroke-width="2.5"/>'
+    # Backpack behind shoulder
+    '<rect x="14" y="34" width="18" height="24" rx="6" fill="#f97316" stroke="#9a3412" stroke-width="1.8"/>'
+    '<path d="M18 34 C18 27 28 27 28 34" fill="none" stroke="#9a3412" stroke-width="2"/>'
+    '<rect x="17" y="44" width="12" height="8" rx="2" fill="#fed7aa"/>'
+    # Person head + hair + smile
+    '<circle cx="41" cy="28" r="11" fill="#fde68a" stroke="#92400e" stroke-width="1.6"/>'
+    '<path d="M30 26 C31 15 51 15 52 26 C48 21 34 21 30 26 Z" fill="#1e293b"/>'
+    '<circle cx="37.5" cy="27.5" r="1.4" fill="#1e293b"/>'
+    '<circle cx="44.5" cy="27.5" r="1.4" fill="#1e293b"/>'
+    '<path d="M37 32 Q41 35 45 32" fill="none" stroke="#92400e" stroke-width="1.6" stroke-linecap="round"/>'
+    # Torso
+    '<path d="M27 58 C27 44 55 44 55 58 Z" fill="#2563eb"/>'
+    # Open laptop in front
+    '<rect x="38" y="46" width="26" height="16" rx="2.5" fill="#1e293b" stroke="#64748b" stroke-width="1.5"/>'
+    '<rect x="41" y="49" width="20" height="10" rx="1" fill="#38bdf8"/>'
+    '<path d="M35 62 L67 62 L64 65 L38 65 Z" fill="#94a3b8"/>'
+    '</svg>'
+)
+
+_AVATAR_SVG_43 = (
+    '<svg viewBox="0 0 80 80" width="52" height="52" role="img" '
+    'aria-label="Cartoon avatar: house and family">'
+    '<circle cx="40" cy="40" r="38" fill="#fef3c7" stroke="#d97706" stroke-width="2.5"/>'
+    # Cozy house in background
+    '<polygon points="40,12 16,32 64,32" fill="#dc2626" stroke="#7f1d1d" stroke-width="1.6" stroke-linejoin="round"/>'
+    '<rect x="21" y="32" width="38" height="26" rx="2" fill="#fffbeb" stroke="#b45309" stroke-width="1.6"/>'
+    '<rect x="35" y="42" width="10" height="16" rx="1.5" fill="#92400e"/>'
+    '<rect x="25" y="36" width="7" height="7" rx="1" fill="#93c5fd" stroke="#1d4ed8" stroke-width="1"/>'
+    '<rect x="48" y="36" width="7" height="7" rx="1" fill="#93c5fd" stroke="#1d4ed8" stroke-width="1"/>'
+    # Family silhouettes in front (two parents + two kids)
+    '<circle cx="24" cy="54" r="5" fill="#f59e0b"/>'
+    '<path d="M17 66 C17 59 31 59 31 66 Z" fill="#0f766e"/>'
+    '<circle cx="56" cy="54" r="5" fill="#f59e0b"/>'
+    '<path d="M49 66 C49 59 63 59 63 66 Z" fill="#0369a1"/>'
+    '<circle cx="35" cy="57" r="3.8" fill="#fbbf24"/>'
+    '<path d="M30 66 C30 61 40 61 40 66 Z" fill="#7c3aed"/>'
+    '<circle cx="45" cy="57" r="3.8" fill="#fbbf24"/>'
+    '<path d="M40 66 C40 61 50 61 50 66 Z" fill="#db2777"/>'
+    '</svg>'
+)
+
+_AVATAR_SVG_58 = (
+    '<svg viewBox="0 0 80 80" width="52" height="52" role="img" '
+    'aria-label="Cartoon avatar: garden, coffee cup, and dog">'
+    '<circle cx="40" cy="40" r="38" fill="#dcfce7" stroke="#16a34a" stroke-width="2.5"/>'
+    # Sun + garden hills
+    '<circle cx="60" cy="20" r="6" fill="#facc15"/>'
+    '<path d="M6 54 Q26 42 46 54 T74 52 L74 70 L6 70 Z" fill="#4ade80"/>'
+    # Garden flower
+    '<line x1="18" y1="56" x2="18" y2="42" stroke="#15803d" stroke-width="2"/>'
+    '<circle cx="18" cy="40" r="4.5" fill="#f43f5e"/>'
+    '<circle cx="18" cy="40" r="1.8" fill="#fde047"/>'
+    # Steaming coffee mug (left-center)
+    '<rect x="27" y="42" width="16" height="16" rx="3" fill="#ffffff" stroke="#78350f" stroke-width="1.8"/>'
+    '<path d="M43 45 C48 45 48 54 43 54" fill="none" stroke="#78350f" stroke-width="2"/>'
+    '<path d="M31 38 Q30 34 32 31 M36 38 Q35 34 37 31 M40 38 Q39 34 41 31" '
+    'fill="none" stroke="#64748b" stroke-width="1.4" stroke-linecap="round"/>'
+    # Friendly cartoon dog (right-center)
+    '<ellipse cx="57" cy="54" rx="9" ry="7" fill="#d97706" stroke="#78350f" stroke-width="1.5"/>'
+    '<circle cx="57" cy="43" r="7.5" fill="#f59e0b" stroke="#78350f" stroke-width="1.5"/>'
+    '<ellipse cx="50" cy="43" rx="2.8" ry="5" fill="#92400e"/>'
+    '<ellipse cx="64" cy="43" rx="2.8" ry="5" fill="#92400e"/>'
+    '<circle cx="54.5" cy="42" r="1.3" fill="#1e293b"/>'
+    '<circle cx="59.5" cy="42" r="1.3" fill="#1e293b"/>'
+    '<ellipse cx="57" cy="45.5" rx="2" ry="1.4" fill="#1e293b"/>'
+    '</svg>'
+)
+
+PERSONA_SPECS: dict[str, dict[str, Any]] = {
+    "32": {
+        "id": "32",
+        "name": "Maya Chen",
+        "age": 32,
+        "stage": "Building",
+        "subtitle": "Salary & big mortgage, young kids ahead — building toward FI",
+        "avatar_alt": "Maya Chen (age 32, Building): backpack and laptop",
+        "avatar_svg": _AVATAR_SVG_32,
+    },
+    "43": {
+        "id": "43",
+        "name": "Jordan Rivera",
+        "age": 43,
+        "stage": "Near FI",
+        "subtitle": "Mortgage mostly funded, college near — on track for FI",
+        "avatar_alt": "Jordan Rivera (age 43, Near FI): house and family",
+        "avatar_svg": _AVATAR_SVG_43,
+    },
+    "58": {
+        "id": "58",
+        "name": "Alex Patel",
+        "age": 58,
+        "stage": "FI Achieved",
+        "subtitle": "Mortgage-free, ample true cash — financial independence achieved",
+        "avatar_alt": "Alex Patel (age 58, FI Achieved): garden, coffee, and dog",
+        "avatar_svg": _AVATAR_SVG_58,
+    },
+}
 
 MAX_BODY_BYTES = 128 * 1024  # 128 KiB JSON request cap
 MAX_LOTS = 100
@@ -124,12 +232,31 @@ def _fmt_drift_pp(pp: float | None) -> str:
     return f"+{pp * 100:.1f}pp"
 
 
-def load_sample_bundle(sample_dir: Path = SAMPLE_DIR) -> dict[str, Any]:
-    """Load bundled John Doe sample files once at startup (read-only)."""
-    lots_path = sample_dir / "portfolio.csv"
-    profile_path = sample_dir / "profile.json"
+def resolve_persona_id(raw: Any) -> str:
+    """Normalize a persona query/body value to '32', '43', or '58' (default '43')."""
+    if isinstance(raw, list) and raw:
+        raw = raw[0]
+    val = str(raw or "").strip()
+    return val if val in PERSONA_SPECS else DEFAULT_PERSONA_ID
+
+
+def load_sample_bundle(
+    sample_dir: Path = SAMPLE_DIR,
+    persona_id: str | None = None,
+) -> dict[str, Any]:
+    """Load bundled fictional persona sample files once at startup (read-only)."""
+    if persona_id is None:
+        pid = DEFAULT_PERSONA_ID
+        data_dir = sample_dir
+    else:
+        pid = resolve_persona_id(persona_id)
+        pdir = sample_dir / f"persona-{pid}"
+        data_dir = pdir if pdir.is_dir() else sample_dir
+
+    lots_path = data_dir / "portfolio.csv"
+    profile_path = data_dir / "profile.json"
     prices_path = sample_dir / "prices_cache.json"
-    drift_path = sample_dir / "drift_log.csv"
+    drift_path = data_dir / "drift_log.csv"
 
     lots = pc.load_portfolio(str(lots_path))
     profile = pc.load_profile(str(profile_path))
@@ -154,6 +281,7 @@ def load_sample_bundle(sample_dir: Path = SAMPLE_DIR) -> dict[str, Any]:
         sample_property = str(props[0].get("address") or "")
 
     return {
+        "persona": dict(PERSONA_SPECS[pid]),
         "lots": lots,
         "profile": profile,
         "prices": prices,
@@ -168,6 +296,11 @@ def load_sample_bundle(sample_dir: Path = SAMPLE_DIR) -> dict[str, Any]:
         "accounts": accounts,
         "allowed_tickers": allowed_tickers,
     }
+
+
+def load_all_personas(sample_dir: Path = SAMPLE_DIR) -> dict[str, dict[str, Any]]:
+    """Load all bundled demo personas ('32', '43', '58') into memory."""
+    return {pid: load_sample_bundle(sample_dir, pid) for pid in PERSONA_ORDER}
 
 
 def _finite_number(val: Any, name: str, *, allow_none: bool = False, min_val: float = 0.0) -> float | None:
@@ -490,7 +623,9 @@ def compute_view_payload(
         profile=profile,
     )
 
+    persona_meta = dict(bundle.get("persona") or PERSONA_SPECS[DEFAULT_PERSONA_ID])
     return {
+        "persona": persona_meta,
         "snapshot_date": SNAPSHOT_DATE.isoformat(),
         "snapshot_year": SNAPSHOT_YEAR,
         "home_value": home_value,
@@ -999,7 +1134,49 @@ def _render_shell(
 """
 
 
-def render_demo_page(bundle: dict[str, Any]) -> str:
+def _render_persona_switcher(
+    active_id: str, persona_summaries: list[dict[str, Any]]
+) -> str:
+    cards_html = []
+    for p in persona_summaries:
+        pid = p["id"]
+        is_active = pid == active_id
+        cls = "persona-card active" if is_active else "persona-card"
+        verdict = p.get("verdict") or p.get("stage") or ""
+        score = p.get("score")
+        score_txt = f"{score:.1f}" if isinstance(score, (int, float)) else ""
+        pill_cls = (
+            "fi-pill-ok"
+            if isinstance(score, (int, float)) and score >= 90
+            else "fi-pill-track"
+            if isinstance(score, (int, float)) and score >= 75
+            else "fi-pill-warn"
+        )
+        cards_html.append(
+            f'<button type="button" class="{cls}" data-persona="{_esc(pid)}" '
+            f'aria-pressed="{"true" if is_active else "false"}">'
+            f'<span class="persona-avatar">{p["avatar_svg"]}</span>'
+            f'<span class="persona-meta">'
+            f'<span class="persona-name">{_esc(p["name"])} &middot; Age {_esc(str(p["age"]))}</span>'
+            f'<span class="persona-stage">{_esc(p["stage"])}</span>'
+            f'<span class="persona-verdict {pill_cls}">{_esc(verdict)}'
+            f'{(" &middot; " + _esc(score_txt)) if score_txt else ""}</span>'
+            f"</span>"
+            f"</button>"
+        )
+    return (
+        '<section class="persona-switcher" id="persona-switcher" '
+        'aria-label="Demo personas">'
+        '<div class="persona-switcher-label">Choose a sample persona</div>'
+        f'<div class="persona-switcher-grid">{"".join(cards_html)}</div>'
+        "</section>"
+    )
+
+
+def render_demo_page(
+    bundle: dict[str, Any],
+    persona_summaries: list[dict[str, Any]] | None = None,
+) -> str:
     """Render interactive v2 demo page with initial server-computed payload."""
     initial = compute_view_payload(
         bundle["lots"],
@@ -1008,6 +1185,21 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
         bundle,
         bundle["price_as_of"],
     )
+    active_persona = initial["persona"]
+    active_pid = active_persona["id"]
+    if persona_summaries is None:
+        persona_summaries = [
+            {
+                **PERSONA_SPECS[pid],
+                "score": initial["fi_score"]["score"] if pid == active_pid else None,
+                "verdict": (
+                    initial["fi_score"]["verdict"]
+                    if pid == active_pid
+                    else PERSONA_SPECS[pid]["stage"]
+                ),
+            }
+            for pid in PERSONA_ORDER
+        ]
     payload_json = _safe_json_for_script(initial)
 
     extra_nav = """
@@ -1032,14 +1224,24 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
         for a in bundle["accounts"]
     )
     ticker_hints = ", ".join(sorted(bundle["allowed_tickers"]) + ["CASH_USD"])
+    switcher_html = _render_persona_switcher(active_pid, persona_summaries)
+    horizon_age = initial["capacity"]["end_age"]
+    fam_size = bundle["profile"].get("family_size") or 2
 
     # Exact app panel order (v2 iteration 8):
     # Overview -> FI Score -> Expenses -> Capacity -> Liquidity -> Holdings ->
     # Dividends -> Allocation -> Drift -> MAGI -> Upload -> Backup -> How This Works.
     body = f"""
+      {switcher_html}
       <div class="page-header" id="sec-overview" data-panel="overview">
         <div class="page-header-left">
-          <h1>Net worth &mdash; <span id="hdr-tnw">{_esc(initial['tnw_fmt'])}</span></h1>
+          <div class="ov-persona-row">
+            <span class="ov-persona-avatar" id="ov-persona-avatar">{active_persona['avatar_svg']}</span>
+            <div>
+              <h1>Net worth &mdash; <span id="hdr-tnw">{_esc(initial['tnw_fmt'])}</span></h1>
+              <div class="ov-persona-tag" id="ov-persona-tag">{_esc(active_persona['name'])} (age {_esc(str(active_persona['age']))}) &middot; {_esc(active_persona['stage'])} &middot; horizon age {_esc(str(horizon_age))}</div>
+            </div>
+          </div>
         </div>
         <div class="action-bar">
           <button type="button" class="btn btn-primary" id="btn-refresh">Refresh quotes</button>
@@ -1048,7 +1250,8 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
         </div>
       </div>
       <p class="header-sub" id="hdr-sub">
-        Sample persona: {_esc(SAMPLE_LABEL)} (age ~50, family of 2, 15 yrs to 65) &middot;
+        Sample persona: {_esc(active_persona['name'])} (age {_esc(str(active_persona['age']))}, family of {_esc(str(fam_size))}, horizon age {_esc(str(horizon_age))}) &middot;
+        {_esc(active_persona['subtitle'])} &middot;
         Snapshot {_esc(SNAPSHOT_DATE.isoformat())} &middot;
         Record-keeping view only (never executes trades).
       </p>
@@ -1505,9 +1708,26 @@ def build_app(
     static_dir: Path = STATIC_DIR,
     quote_fetcher: QuoteFetcher = fetch_yahoo_quote,
 ) -> dict[str, Any]:
-    """Load sample bundle, static assets, and quote service once at startup."""
-    bundle = load_sample_bundle(sample_dir)
-    demo_bytes = render_demo_page(bundle).encode("utf-8")
+    """Load all sample persona bundles, static assets, and quote service once at startup."""
+    personas = load_all_personas(sample_dir)
+    bundle = personas[DEFAULT_PERSONA_ID]
+    persona_summaries: list[dict[str, Any]] = []
+    for pid in PERSONA_ORDER:
+        pb = personas[pid]
+        pv = compute_view_payload(
+            pb["lots"], pb["prices"], pb["home_value"], pb, pb["price_as_of"]
+        )
+        persona_summaries.append({
+            **pb["persona"],
+            "score": pv["fi_score"]["score"],
+            "verdict": pv["fi_score"]["verdict"],
+            "horizon": pv["capacity"]["end_age"],
+        })
+    demo_pages = {
+        pid: render_demo_page(personas[pid], persona_summaries).encode("utf-8")
+        for pid in PERSONA_ORDER
+    }
+    demo_bytes = demo_pages[DEFAULT_PERSONA_ID]
     install_bytes = render_install_page().encode("utf-8")
     css_bytes = (static_dir / "style.css").read_bytes()
     js_bytes = (static_dir / "app.js").read_bytes()
@@ -1518,6 +1738,9 @@ def build_app(
     )
     return {
         "bundle": bundle,
+        "personas": personas,
+        "persona_summaries": persona_summaries,
+        "demo_pages": demo_pages,
         "quote_service": quote_service,
         "static_routes": {
             "/": ("text/html; charset=utf-8", demo_bytes),
@@ -1537,6 +1760,12 @@ def make_handler(app: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
     """Create a request handler backed by pre-loaded in-memory assets."""
     static_routes: dict[str, tuple[str, bytes]] = app["static_routes"]
     bundle: dict[str, Any] = app["bundle"]
+    personas: dict[str, dict[str, Any]] = app.get("personas") or {
+        DEFAULT_PERSONA_ID: bundle
+    }
+    demo_pages: dict[str, bytes] = app.get("demo_pages") or {
+        DEFAULT_PERSONA_ID: static_routes["/"][1]
+    }
     quote_service: QuoteService = app["quote_service"]
 
     class DemoHandler(BaseHTTPRequestHandler):
@@ -1547,6 +1776,11 @@ def make_handler(app: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
             if xff:
                 return xff.split(",")[0].strip() or "unknown"
             return self.client_address[0] if self.client_address else "unknown"
+
+        def _persona_from_query(self) -> tuple[str, dict[str, Any]]:
+            qs = parse_qs(urlsplit(self.path).query)
+            pid = resolve_persona_id(qs.get("persona"))
+            return pid, personas.get(pid, bundle)
 
         def _send(
             self,
@@ -1600,10 +1834,21 @@ def make_handler(app: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
 
         def _serve_get(self, send_body: bool) -> None:
             path = urlsplit(self.path).path
+            if path in ("/", "/demo"):
+                pid, _ = self._persona_from_query()
+                page = demo_pages.get(pid, demo_pages[DEFAULT_PERSONA_ID])
+                self._send(
+                    HTTPStatus.OK,
+                    "text/html; charset=utf-8",
+                    page,
+                    send_body=send_body,
+                )
+                return
             if path == "/api/export-settings.json":
-                payload = pc.export_settings_v2(bundle["profile"])
+                pid, p_bundle = self._persona_from_query()
+                payload = pc.export_settings_v2(p_bundle["profile"])
                 raw = (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
-                fname = f"portfolio-sample-settings-{SNAPSHOT_DATE.strftime('%Y%m%d')}.json"
+                fname = f"portfolio-persona-{pid}-settings-{SNAPSHOT_DATE.strftime('%Y%m%d')}.json"
                 self._send(
                     HTTPStatus.OK,
                     "application/json; charset=utf-8",
@@ -1615,10 +1860,11 @@ def make_handler(app: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
                 )
                 return
             if path == "/api/export.csv":
+                pid, p_bundle = self._persona_from_query()
                 buf = io.StringIO()
                 w = csv.DictWriter(buf, fieldnames=pc.LOT_FIELDS)
                 w.writeheader()
-                for raw in bundle["lots"]:
+                for raw in p_bundle["lots"]:
                     lot = pc.normalize_cash_lot(raw) if pc.is_cash_row(raw) else raw
                     w.writerow({
                         "bank": lot.get("bank", ""),
@@ -1633,7 +1879,7 @@ def make_handler(app: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
                             "" if lot.get("sale_price") is None else lot["sale_price"]
                         ),
                     })
-                fname = f"portfolio-sample-{SNAPSHOT_DATE.strftime('%Y%m%d')}.csv"
+                fname = f"portfolio-persona-{pid}-{SNAPSHOT_DATE.strftime('%Y%m%d')}.csv"
                 self._send(
                     HTTPStatus.OK,
                     "text/csv; charset=utf-8",
@@ -1645,12 +1891,13 @@ def make_handler(app: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
                 )
                 return
             if path == "/api/sample":
+                _, p_bundle = self._persona_from_query()
                 payload = compute_view_payload(
-                    bundle["lots"],
-                    bundle["prices"],
-                    bundle["home_value"],
-                    bundle,
-                    bundle["price_as_of"],
+                    p_bundle["lots"],
+                    p_bundle["prices"],
+                    p_bundle["home_value"],
+                    p_bundle,
+                    p_bundle["price_as_of"],
                 )
                 self._send_json(HTTPStatus.OK, payload, send_body=send_body)
                 return
@@ -1679,13 +1926,17 @@ def make_handler(app: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
                 if err:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": err})
                     return
+                pid = resolve_persona_id(
+                    payload.get("persona") if isinstance(payload, dict) else None
+                )
+                p_bundle = personas.get(pid, bundle)
                 try:
-                    norm = validate_and_normalize_state(payload, bundle)
+                    norm = validate_and_normalize_state(payload, p_bundle)
                     result = compute_view_payload(
                         norm["lots"],
                         norm["prices"],
                         norm["home_value"],
-                        bundle,
+                        p_bundle,
                         norm["price_as_of"],
                     )
                 except ValueError as exc:

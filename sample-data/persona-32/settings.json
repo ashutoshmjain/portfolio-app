@@ -1,0 +1,58 @@
+{
+  "expense_inputs": {
+    "child_dobs": [
+      "2022-04-01",
+      "2024-08-01"
+    ],
+    "education_annual_per_child": 80000,
+    "inflation_pct": 6,
+    "living_annual": 55000,
+    "medical_per_person_monthly": 600,
+    "medical_persons": 4,
+    "mortgage_balance": 420000,
+    "mortgage_original_balance": 450000,
+    "mortgage_rate_pct": 6.5,
+    "mortgage_start_year": 2027,
+    "mortgage_term_years": 30,
+    "property_tax_monthly": 650,
+    "travel_annual": 6000
+  },
+  "format_version": 2,
+  "growth_pct": {
+    "bitcoin": 8,
+    "cash": 0,
+    "equities": 6,
+    "gold": 2,
+    "home": 2,
+    "strc_yield_pct": 10
+  },
+  "monte_carlo": {
+    "inflation_sd_pct": 2,
+    "paths": 1000,
+    "seed": 42
+  },
+  "profile": {
+    "dob": "1995-06-15",
+    "family_size": 4,
+    "home_purchase_price": 500000,
+    "home_value": 540000
+  },
+  "sample": true,
+  "tax_inputs": {
+    "dividends_annual": 1500,
+    "gain_share_pct": 50,
+    "pension_annual": 0,
+    "social_security_owner_annual": 28000,
+    "social_security_spouse_annual": 18000,
+    "tax_index_pct": 3,
+    "wages_annual": 115000,
+    "wages_through_year": 2055
+  },
+  "volatility_pct": {
+    "bitcoin": 50,
+    "cash": 0,
+    "equities": 16,
+    "gold": 15,
+    "home": 5
+  }
+}
