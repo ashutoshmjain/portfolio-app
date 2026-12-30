@@ -947,7 +947,7 @@ def _render_shell(
       <div class="brand-row">
         <div class="brand-text">
           <div class="brand">FI Math (FIMA)</div>
-          <div class="brand-sub">Financial Independence Math &middot; live demo</div>
+          <div class="brand-sub">FI Math rolling calculator &middot; live demo</div>
         </div>
         <div class="theme-control">
           <label class="sr-only" for="theme-select">Color theme</label>
@@ -975,7 +975,7 @@ def _render_shell(
     <div class="content-wrap">
       <div class="collapsed-bar" id="collapsed-bar" aria-label="Collapsed navigation bar">
         <button type="button" id="btn-nav-reopen" class="btn btn-sm" aria-expanded="false" aria-controls="sidebar-nav" title="Show navigation">&#9776; Menu</button>
-        <span class="collapsed-brand">FI Math (FIMA) &middot; live demo</span>
+        <span class="collapsed-brand">FI Math rolling calculator &middot; live demo</span>
         <select id="theme-select-collapsed" class="theme-select" aria-label="Color theme">
           <option value="auto" selected>Theme: Auto</option>
           <option value="light">Theme: Light</option>
@@ -1052,6 +1052,9 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
         Snapshot {_esc(SNAPSHOT_DATE.isoformat())} &middot;
         Record-keeping view only (never executes trades).
       </p>
+      <div class="rolling-banner" id="demo-rolling-banner" role="note">
+        <strong>A rolling tracker, not a lifetime forecast</strong> &mdash; FI Math &mdash; rolling calculator. Horizon: minimum age 75, then rolls two decades ahead (<code>age + 20</code>): 30 &rarr; 75, 59 &rarr; 79, 70 &rarr; 90, 79 &rarr; 99.
+      </div>
       {_guide_note_html("One number first: Net worth, split Liquid vs Home. The home is real wealth but it does not pay grocery bills, so the app never lets it hide inside Liquid. Every figure is computed from holdings &mdash; edit a quantity and watch this page move.", "overview")}
 
       <section class="cards" id="cards-grid" aria-label="Key figures">
@@ -1384,6 +1387,11 @@ def render_demo_page(bundle: dict[str, Any]) -> str:
           <strong>Capacity</strong> grows the five buckets (Cash reflects STRC ROC yield + idle cash), nets remaining mortgage balance from net worth, rebalances yearly to STANDARD, draws taxable first, applies RMD on prior year-end IRA balance (IRS basis) starting at age 75, and runs 1,000 seeded Monte Carlo paths.
           <strong>Liquidity</strong> separates money available now from IRA money locked until 59&frac12; (expandable to holdings and cash).
           <strong>Holdings</strong> lets you edit quantities or home value in this session; <strong>Dividends</strong> tracks taxable-account distributions (MAGI-countable excluding ROC); <strong>Allocation</strong> compares actual vs STANDARD; <strong>Drift</strong> plots logged closes only with honest gaps; <strong>MAGI</strong> tracks Medi-Cal gains headroom, cash + remaining gains cap, and the after-65 AGI guardrail (IRMAA / tax planning).
+        </p>
+
+        <h3>A rolling tracker, not a lifetime forecast</h3>
+        <p class="panel-note">
+          <strong>FI Math &mdash; rolling calculator.</strong> Horizon: minimum age 75, then rolls two decades ahead (<code>age + 20</code>) &mdash; examples: <strong>30 &rarr; 75</strong>, <strong>59 &rarr; 79</strong>, <strong>70 &rarr; 90</strong>, <strong>79 &rarr; 99</strong>. Every year you stay on track, the two-decade window rolls forward with you rather than pretending to forecast a fixed end-of-life date.
         </p>
 
         <h3>FI Score formula (deterministic, 100 points)</h3>

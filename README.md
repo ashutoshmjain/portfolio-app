@@ -1,8 +1,10 @@
 # FI Math (FIMA) — Financial Independence Math
 
+**FI Math — rolling calculator.** Horizon: minimum age 75, then rolls two decades ahead (`age + 20`) — examples: `30 → 75`, `59 → 79`, `70 → 90`, `79 → 99`. **A rolling tracker, not a lifetime forecast.**
+
 Your Financial Independence Math on your own computer — **your data never leaves your computer, no ads, no in-app purchases, no account.**
 
-It computes net worth, allocation against a target STANDARD, calendar-year drift, Rough Cut spending, Expense Projection, Capacity to age 80 with Monte Carlo simulation, capital-gains headroom & MAGI status, and liquidity by account — all deterministically from your holdings, never typed in as guesses.
+It computes net worth, FI Score, Expense Projection, Capacity over your rolling horizon with Monte Carlo simulation, allocation against a target STANDARD, calendar-year drift, Medi-Cal gains headroom & MAGI status, taxable-account dividends, and liquidity by account — all deterministically from your holdings, never typed in as guesses.
 
 ---
 

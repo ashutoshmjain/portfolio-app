@@ -35,3 +35,10 @@ Every FI Score line carries small-font why/logic text under it stating basis + o
 
 ## 5. Rolling tracker identity (owner Dec 29, 2026)
 Brand line: "FI Math — rolling calculator. Horizon: minimum age 75, then rolls two decades ahead (age + 20)." Overview + How/Guide, Space/app/demo/README.
+
+## Build Summary — Section 5 Addendum (Dec 29, 2026)
+- **Sidebar / brand (`local_web/index.html`, `main.py`):** Added `"FI Math rolling calculator"` subtitle in the local app sidebar and demo sidebar/collapsed bar.
+- **Overview banner (`local_web/index.html`, `local_web/style.css`, `main.py`, `web_demo/static/style.css`):** Added `"A rolling tracker, not a lifetime forecast"` banner stating `"FI Math — rolling calculator. Horizon: minimum age 75, then rolls two decades ahead (age + 20): 30 → 75, 59 → 79, 70 → 90, 79 → 99."`
+- **How / Guide (`local_web/index.html`, `main.py`) & `README.md`:** Added matching `"A rolling tracker, not a lifetime forecast"` section in How This Works (local app + demo) and the matching brand/horizon line at the top of `README.md`.
+- **Verification:** Extended `tests/test_version2_iter10.py` Playwright + README checks; full 19-module headless suite **131 tests ran — OK (1 explicit PyYAML skip in `test_release_and_readme.py`; zero silent skips)**. Demo deployed to Cloud Run Starter Tier (`https://retirement-portfolio.cloud.run/`) and verified live.
+

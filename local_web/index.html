@@ -31,6 +31,7 @@
           <strong>FI Math (FIMA)</strong>
           <button type="button" id="btn-nav-toggle" class="btn-icon" aria-expanded="true" aria-controls="sidebar-nav" title="Collapse navigation" aria-label="Collapse navigation">«</button>
         </div>
+        <span class="brand-sub">FI Math rolling calculator</span>
         <span class="badge-local">Private — data stays on this computer</span>
       </div>
       <div class="nav-links" id="nav-links">
@@ -92,6 +93,9 @@
         <section id="overview" class="panel" data-panel="overview">
           <div class="panel-head">
             <h1>Net worth — <span id="ov-tnw">—</span></h1>
+          </div>
+          <div class="rolling-banner" id="ov-rolling-banner" role="note">
+            <strong>A rolling tracker, not a lifetime forecast</strong> — FI Math — rolling calculator. Horizon: minimum age 75, then rolls two decades ahead (<code>age + 20</code>): 30 → 75, 59 → 79, 70 → 90, 79 → 99.
           </div>
           <div id="ov-empty-guide" class="empty-guide hidden" role="region" aria-label="Get started">
             <h3>Welcome — your portfolio is empty</h3>
@@ -612,6 +616,9 @@
 
             <h3>Guide</h3>
             <p>Every figure in <strong>FI Math (FIMA)</strong> is computed deterministically in <code>portfolio_calc.py</code> from your local files (<code>portfolio.csv</code>, <code>profile.json</code>, <code>drift_log.csv</code>, <code>prices_cache.json</code>, <code>accounts.json</code>) — never typed in as guesses, never placing trades, never leaving your computer. <strong>Overview</strong> shows Net worth, Liquid, Home, Medi-Cal gains headroom, Drift YTD, and your FI Score summary with Monte Carlo confidence badge. <strong>FI Score</strong> breaks down 10 weighted items totaling 100. <strong>Expenses</strong> (Expense Projection) models six categories (Living, Travel, Education from child DOBs, Medical until 65/Medicare, Property tax, and fixed nominal Mortgage P&amp;I) plus grossed-up federal + California Tax (indexed at <code>tax_index_pct</code>, default 3%, separate from expense inflation) and other income. <strong>Capacity</strong> projects 5 buckets (with editable STRC ROC yield inside Cash), yearly rebalance to STANDARD, taxable-first draws, RMD on prior year-end IRA balance (IRS basis) starting at age 75, and 1,000 seeded log-normal Monte Carlo paths. <strong>Liquidity</strong> shows what is reachable now vs locked until 59½ (expandable to holdings and cash). <strong>Holdings</strong>, <strong>Dividends</strong> (taxable accounts only, MAGI-countable excluding ROC), <strong>Allocation</strong>, and <strong>Drift</strong> track lots, distributions, target mix, and logged closes. <strong>MAGI</strong> tracks Medi-Cal gains headroom, annual cap, cash + remaining gains cap, and the after-65 AGI guardrail (IRMAA / tax planning). <strong>Upload</strong> handles CSV + settings JSON templates; <strong>Backup</strong> handles single-file <code>.rpb</code> encrypted backups and Erase all data.</p>
+
+            <h3>A rolling tracker, not a lifetime forecast</h3>
+            <p><strong>FI Math — rolling calculator.</strong> Horizon: minimum age 75, then rolls two decades ahead (<code>age + 20</code>) — examples: <strong>30 → 75</strong>, <strong>59 → 79</strong>, <strong>70 → 90</strong>, <strong>79 → 99</strong>. Every year you stay on track, the two-decade window rolls forward with you rather than pretending to forecast a fixed end-of-life date.</p>
 
             <h3>FI Score formula (deterministic, 100 points)</h3>
             <p class="fi-definition">FI is when you are able to support yourself without a full time paying job.</p>

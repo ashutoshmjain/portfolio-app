@@ -285,6 +285,14 @@ class TestRenderedIter10Playwright(unittest.TestCase):
 
                         body_text = page.evaluate("document.body.innerText")
                         self.assertIn(pc.FI_DEFINITION, body_text, f"{label}: missing FI definition")
+                        self.assertIn("FI Math rolling calculator", body_text, f"{label}: missing rolling calculator brand")
+                        self.assertIn("A rolling tracker, not a lifetime forecast", body_text, f"{label}: missing rolling tracker banner")
+                        self.assertIn("minimum age 75", body_text, f"{label}: missing 75 minimum")
+                        self.assertIn("age + 20", body_text, f"{label}: missing age + 20")
+                        self.assertIn("30 → 75", body_text, f"{label}: missing 30->75 example")
+                        self.assertIn("59 → 79", body_text, f"{label}: missing 59->79 example")
+                        self.assertIn("70 → 90", body_text, f"{label}: missing 70->90 example")
+                        self.assertIn("79 → 99", body_text, f"{label}: missing 79->99 example")
                         self.assertNotIn("lifetime provision", body_text.lower(), f"{label}: stale lifetime wording")
                         self.assertNotIn("Liquid at age 80", body_text, f"{label}: hardcoded age 80 in verdict")
                         # Sample persona age 51 -> rolling horizon age 75
@@ -304,6 +312,12 @@ class TestRenderedIter10Playwright(unittest.TestCase):
                 demo_srv.server_close()
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
+
+        readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("FI Math — rolling calculator", readme)
+        self.assertIn("A rolling tracker, not a lifetime forecast", readme)
+        self.assertIn("30 → 75", readme)
+        self.assertIn("79 → 99", readme)
 
 
 if __name__ == "__main__":
