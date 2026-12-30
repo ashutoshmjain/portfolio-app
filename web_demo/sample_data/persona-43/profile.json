@@ -1,0 +1,80 @@
+{
+ "after65_agi_threshold": 63000,
+ "cap_note": "",
+ "date_of_birth": "1984-06-15",
+ "employer_medical_cover": false,
+ "expense_inputs": {
+  "child_dobs": [
+   "2012-05-01",
+   "2015-09-01"
+  ],
+  "education_annual_per_child": 80000,
+  "inflation_pct": 6,
+  "living_annual": 50000,
+  "medical_per_person_monthly": 700,
+  "medical_persons": 4,
+  "mortgage_balance": 120000,
+  "mortgage_original_balance": 360000,
+  "mortgage_rate_pct": 5.25,
+  "mortgage_start_year": 2027,
+  "mortgage_term_years": 15,
+  "property_tax_monthly": 850,
+  "travel_annual": 10000
+ },
+ "family_size": 4,
+ "growth_pct": {
+  "bitcoin": 8,
+  "cash": 0,
+  "equities": 6,
+  "gold": 2,
+  "home": 2,
+  "strc_yield_pct": 10
+ },
+ "home_purchase_price": 460000,
+ "magi_ceiling_annual": 44367,
+ "monte_carlo": {
+  "inflation_sd_pct": 2,
+  "paths": 1000,
+  "seed": 42
+ },
+ "other_annual_income": 0.0,
+ "other_realized_gains_current_year": 0.0,
+ "other_realized_gains_note": "",
+ "plugins": {},
+ "private_insurance_per_person_mo": 700,
+ "properties": [
+  {
+   "address": "",
+   "applied_value": 650000,
+   "last_asof": "",
+   "last_estimate": null,
+   "last_source": ""
+  }
+ ],
+ "rentcast_key": "",
+ "setup_saved": true,
+ "ss_owner_monthly": 2500.0,
+ "ss_spouse_monthly": 1500.0,
+ "tax_inputs": {
+  "dividends_annual": 9000,
+  "gain_share_pct": 40,
+  "pension_annual": 0,
+  "pension_cola_pct": 3.0,
+  "social_security_owner_annual": 30000,
+  "social_security_spouse_annual": 18000,
+  "ss_cola_pct": 3.0,
+  "tax_index_pct": 3,
+  "wages_annual": 90000,
+  "wages_through_year": 2036
+ },
+ "volatility_pct": {
+  "bitcoin": 50,
+  "cash": 0,
+  "equities": 16,
+  "gold": 15,
+  "home": 5
+ },
+ "watchlist_classes": {},
+ "watchlist_custom": [],
+ "watchlist_names": {}
+}
