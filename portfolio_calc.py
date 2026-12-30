@@ -4056,19 +4056,27 @@ def expense_projection(prof, today=None, max_age=None):
                 break
             tax = new_tax
 
-        gross_total = buckets_total + tax
-        net_draw = max(0.0, gross_total - other_inc)
-        net_total = net_draw
+        r_living = round(living)
+        r_travel = round(travel)
+        r_edu = round(education)
+        r_med = round(medical)
+        r_mort = round(mortgage)
+        r_prop = round(prop_tax)
+        r_buckets = r_living + r_travel + r_edu + r_med + r_mort + r_prop
+        r_other = round(other_inc)
+        r_tax = round(tax)
+        r_gross = r_buckets + r_tax
+        r_net_draw = max(0, r_gross - r_other)
 
-        tot_living += living
-        tot_travel += travel
-        tot_edu += education
-        tot_med += medical
-        tot_mort += mortgage
-        tot_prop += prop_tax
-        tot_other += other_inc
-        tot_tax += tax
-        tot_net += net_total
+        tot_living += r_living
+        tot_travel += r_travel
+        tot_edu += r_edu
+        tot_med += r_med
+        tot_mort += r_mort
+        tot_prop += r_prop
+        tot_other += r_other
+        tot_tax += r_tax
+        tot_net += r_net_draw
 
         rows.append({
             "year": year,
@@ -4076,19 +4084,19 @@ def expense_projection(prof, today=None, max_age=None):
             "is_65": age == 65,
             "inf_factor": round(inf, 6),
             "tax_inf_factor": round(tax_inf, 6),
-            "living": round(living),
-            "travel": round(travel),
-            "education": round(education),
-            "medical": round(medical),
-            "mortgage": round(mortgage),
+            "living": r_living,
+            "travel": r_travel,
+            "education": r_edu,
+            "medical": r_med,
+            "mortgage": r_mort,
             "mortgage_balance": round(mort_rem_bal),
-            "property_tax": round(prop_tax),
-            "buckets_total": round(buckets_total),
-            "other_income": round(other_inc),
-            "tax": round(tax),
-            "gross_total": round(gross_total),
-            "net_total": round(net_total),
-            "net_draw": round(net_draw),
+            "property_tax": r_prop,
+            "buckets_total": r_buckets,
+            "other_income": r_other,
+            "tax": r_tax,
+            "gross_total": r_gross,
+            "net_total": r_net_draw,
+            "net_draw": r_net_draw,
         })
 
     return {
@@ -4306,12 +4314,16 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=None
         rem_std_y = max(0.0, fed_std_y - (ord_base + from_ira))
         ltcg_0_room = max(0.0, (ltcg_0_y - ord_taxable_y) + rem_std_y - ltcg_base)
 
+        r_exp_incl_tax = round(buckets_total) + round(tax)
+        r_other_cap = round(other_inc)
+        r_net_draw_cap = max(0, r_exp_incl_tax - r_other_cap)
         rows.append({
             "year": year,
             "age": age,
             "is_65": age == 65,
-            "expenses_incl_tax": round(buckets_total + tax),
-            "other_income": round(other_inc),
+            "expenses_incl_tax": r_exp_incl_tax,
+            "net_draw": r_net_draw_cap,
+            "other_income": r_other_cap,
             "tax": round(tax),
             "from_taxable": round(from_taxable),
             "from_ira": round(from_ira),
@@ -4382,7 +4394,7 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=None
     }
 
 
-FI_DEFINITION = "FI is when you are able to support yourself without a full time paying job."
+FI_DEFINITION = "FI is when you are able to support yourself without a full-time paying job."
 
 
 def true_cash_non_ira(lots):
@@ -4595,7 +4607,7 @@ def fi_score(
         "Medical",
         "medical",
         15,
-        "Funded till 65",
+        "Funded until 65",
         "No pre-65 medical remaining — funded 100%",
     )
     # 3. Mortgage (15) — full remaining obligation funded (not paid fraction)
@@ -4622,14 +4634,20 @@ def fi_score(
         tc_val = max(0.0, float(true_cash))
     if next_year_net <= 0.01:
         cf_pts, cf_pct = 10.0, 100.0
-        cf_why = "Other income covers next year — true cash %s" % fmt_usd(tc_val)
+        cf_why = (
+            "Other income covers next year — true cash %s "
+            "(bank + non-IRA CASH_USD only; equities/STRC excluded)" % fmt_usd(tc_val)
+        )
     else:
         cf_ratio = tc_val / next_year_net
         cf_frac = max(0.0, min(1.0, cf_ratio))
         cf_pts = 10.0 if cf_frac >= 0.9999 else round(cf_frac * 10.0, 1)
         cf_pct = 100.0 if cf_frac >= 0.9999 else round(cf_frac * 100.0, 1)
-        cf_why = "True cash %s covers %.0f%% of next year %s" % (
-            fmt_usd(tc_val), cf_ratio * 100.0, fmt_usd(next_year_net)
+        cf_why = (
+            "True cash %s (bank + non-IRA CASH_USD only; equities/STRC excluded) "
+            "covers %.0f%% of next year %s" % (
+                fmt_usd(tc_val), cf_ratio * 100.0, fmt_usd(next_year_net)
+            )
         )
     item_cashflow = {"name": "Cash flow", "weight": 10, "points": cf_pts, "pct": cf_pct, "why": cf_why}
 

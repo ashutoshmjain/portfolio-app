@@ -169,28 +169,14 @@ class TestVersion2MathAndBackup(unittest.TestCase):
             self.assertEqual(restored_dash["capacity"]["liquid_at_80_nominal"], orig["capacity"]["liquid_at_80_nominal"])
             self.assertEqual(restored_dash["expenses"]["inputs"]["child_dobs"], orig["expenses"]["inputs"]["child_dobs"])
 
-            # 5) Legacy multi-file folder backup set still restores cleanly
+            # 5) Iteration 12 Item 21: legacy multi-file folder backup sets are no longer listed or restored
             legacy_dir = Path(bkp_td) / "backup-20250101-1200"
             legacy_dir.mkdir()
-            lots = pc.load_portfolio(str(SAMPLE_DATA_DIR / "sample-holdings.csv"))
-            prof = pc.load_profile(str(Path(data_td) / "profile.json"))
-            kp, enc = pc.backup_encrypt({
-                "lots": local_app._template_row_dicts(lots),
-                "profile": prof,
-                "drift": [],
-                "prices": json.loads((DEMO_SAMPLE_DIR / "prices_cache.json").read_text(encoding="utf-8")),
-                "accounts": {"accounts": []},
-                "_passphrase": "legacy-pass",
-            })
-            (legacy_dir / "keyparams.json").write_text(json.dumps(kp), encoding="utf-8")
-            for k, v in enc.items():
-                (legacy_dir / f"{k}.json.enc").write_bytes(v)
-
-            self.assertIn("backup-20250101-1200", local_app._backup_sets(bkp_td))
-            (Path(data_td) / "portfolio.csv").unlink()
+            (legacy_dir / "keyparams.json").write_text("{}", encoding="utf-8")
+            self.assertNotIn("backup-20250101-1200", local_app._backup_sets(bkp_td))
             leg_dash, leg_msg = store.restore_encrypted_backup("backup-20250101-1200", "legacy-pass")
-            self.assertIsNotNone(leg_dash, leg_msg)
-            self.assertEqual(leg_dash["overview"]["tnw"], orig["overview"]["tnw"])
+            self.assertIsNone(leg_dash)
+            self.assertIn("not found", leg_msg.lower())
 
     def test_sample_files_upload_reproduces_demo_dashboard_and_settings_roundtrip(self):
         bundle = web_main.load_sample_bundle()

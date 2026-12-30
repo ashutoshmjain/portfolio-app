@@ -1323,7 +1323,7 @@ def render_demo_page(
                 <th class="num">Mortgage</th>
                 <th class="num">Other income</th>
                 <th class="num">Tax</th>
-                <th class="num">Net total</th>
+                <th class="num">Net Draw</th>
               </tr>
             </thead>
             <tbody id="demo-exp-body"></tbody>
@@ -1345,7 +1345,8 @@ def render_demo_page(
               <tr>
                 <th>Year</th>
                 <th class="num">Age</th>
-                <th class="num">Expenses incl tax</th>
+                <th class="num">Gross incl. tax</th>
+                <th class="num">Net Draw</th>
                 <th class="num">From taxable</th>
                 <th class="num">From IRA</th>
                 <th class="num">RMD</th>
@@ -1376,6 +1377,7 @@ def render_demo_page(
             <button type="button" class="btn btn-sm" id="btn-demo-liq-collapse">Collapse all</button>
           </div>
         </div>
+        <p class="panel-explainer">Available now = Cash + Taxable + HSA accounts reachable before age 59&frac12; without penalty. Unlocks 59&frac12; = Traditional &amp; Roth IRAs (penalty-free at 59&frac12;; RMDs start at 75). Home equity is never counted as liquid.</p>
         {_guide_note_html("Net worth is not access. Cash, taxable, and HSA money is available now; Traditional and Roth IRA money unlocks at 59&frac12;. Grouped by when you can touch it, so rich-on-paper cannot disguise a thin bridge to 59&frac12;.", "liquidity")}
         <div class="table-wrap">
           <table>

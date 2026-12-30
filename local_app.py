@@ -106,7 +106,20 @@ def _sync_home_from_profile(profile: dict) -> tuple[float, list[tuple[str, float
     return float(pc.HOME_DEFAULT), None
 
 
+def _fmt_drift_pp(pp: float | None) -> str:
+    """Format YTD drift percentage points: single parens for negative, + for positive."""
+    if pp is None:
+        return "—"
+    val = float(pp) * 100.0
+    if abs(val) < 0.05:
+        return "+0.0pp"
+    if val < 0:
+        return f"({abs(val):.1f}pp)"
+    return f"+{val:.1f}pp"
+
+
 def _backup_sets(folder: str) -> list[str]:
+    """Return .rpb single-file backups in folder, newest first (no legacy folder sets)."""
     sets = []
     if not folder or not os.path.isdir(folder):
         return sets
@@ -118,17 +131,25 @@ def _backup_sets(folder: str) -> list[str]:
         full = os.path.join(folder, name)
         if name.startswith("backup-") and name.endswith(".rpb") and os.path.isfile(full):
             sets.append(name)
-            continue
-        if not (name.startswith("backup-") and os.path.isdir(full)):
-            continue
-        if not os.path.isfile(os.path.join(full, "keyparams.json")):
-            continue
-        if all(
-            os.path.isfile(os.path.join(full, n + ".json.enc"))
-            for n in pc.BACKUP_DATASETS
-        ):
-            sets.append(name)
     return sets
+
+
+def _derive_last_backup_label(folder: str, sets: list[str]) -> tuple[str, str]:
+    """Derive (last_backup_time, last_backup_path) from actual .rpb files in folder."""
+    if not folder or not sets:
+        return "", ""
+    newest = sets[0]
+    full = os.path.join(folder, newest)
+    # Parse backup-YYYYMMDD-HHMM[SS].rpb -> YYYY-MM-DD HH:MM
+    stem = newest[len("backup-"):-len(".rpb")]
+    if len(stem) >= 13 and stem[:8].isdigit() and stem[8] == "-" and stem[9:13].isdigit():
+        ts = f"{stem[:4]}-{stem[4:6]}-{stem[6:8]} {stem[9:11]}:{stem[11:13]}"
+        return f"{ts} ({newest})", full
+    try:
+        mtime = datetime.datetime.fromtimestamp(os.path.getmtime(full))
+        return f"{mtime.strftime('%Y-%m-%d %H:%M')} ({newest})", full
+    except OSError:
+        return newest, full
 
 
 def _detect_cloud_folders(home_dir: Path | None = None) -> list[dict[str, str]]:
@@ -585,6 +606,7 @@ class LocalStore:
                 "ira_fmt": pc.fmt_usd(sp["ira"]),
                 "realizable": sp["realizable"],
                 "realizable_fmt": pc.fmt_usd(sp["realizable"]),
+                "real_cash": sp["real_cash"],
                 "real_cash_fmt": pc.fmt_usd(sp["real_cash"]),
                 "cap": sp["cap"],
                 "cap_fmt": pc.fmt_usd(sp["cap"]),
@@ -599,7 +621,9 @@ class LocalStore:
                 "ceiling_fmt": pc.fmt_usd(sp["ceiling"]),
                 "other_fmt": pc.fmt_usd(sp["other"]),
                 "magi_status": sp["magi_status"],
+                "agi_total": sp["agi_total"],
                 "agi_total_fmt": pc.fmt_usd(sp["agi_total"]),
+                "agi_threshold": sp["agi_threshold"],
                 "agi_threshold_fmt": pc.fmt_usd(sp["agi_threshold"]),
             }
 
@@ -676,10 +700,7 @@ class LocalStore:
                     "standard_ytd": drift.get("standard_ytd"),
                     "standard_ytd_fmt": pc.fmt_pct(drift.get("standard_ytd")),
                     "drift_pp": drift.get("drift_pp"),
-                    "drift_pp_fmt": (
-                        "—" if drift.get("drift_pp") is None
-                        else ("%+.1fpp" % (drift["drift_pp"] * 100.0))
-                    ),
+                    "drift_pp_fmt": _fmt_drift_pp(drift.get("drift_pp")),
                     "drift_dollar": drift.get("drift_dollar"),
                     "drift_dollar_fmt": pc.fmt_usd(drift.get("drift_dollar")),
                     "standard_total": drift.get("standard_total"),
@@ -688,13 +709,17 @@ class LocalStore:
                     "chart": chart,
                     "log_count": len(drift_rows),
                 },
-                "backup": {
+                "backup": (lambda _sets: {
                     "backup_folder": backup_folder,
-                    "last_backup_time": str(profile.get("last_backup_time") or ""),
-                    "last_backup_path": str(profile.get("last_backup_path") or ""),
-                    "sets": _backup_sets(backup_folder),
+                    "last_backup_time": _derive_last_backup_label(backup_folder, _sets)[0],
+                    "last_backup_path": _derive_last_backup_label(backup_folder, _sets)[1],
+                    "sets": _sets,
                     "suggested_folders": _detect_cloud_folders(),
-                },
+                    "fetched_yield_count": len(price_meta.get("yields") or {}),
+                    "dividend_override_count": len(
+                        pc.normalize_dividend_overrides(profile.get("dividend_overrides"))
+                    ),
+                })(_backup_sets(backup_folder)),
                 "setup": {
                     "setup_configured": setup_configured,
                     "family_size": fam_size,
@@ -1371,16 +1396,41 @@ class LocalStore:
             try:
                 with open(out_path, "wb") as fh:
                     fh.write(enc_bytes)
-            except OSError as exc:
-                return None, f"Backup failed: {exc}"
+                # Verify newly written .rpb decrypts cleanly BEFORE pruning older backups
+                with open(out_path, "rb") as fh:
+                    pc.backup_decrypt_single(fh.read(), passphrase)
+            except (OSError, ValueError, RuntimeError) as exc:
+                try:
+                    if os.path.exists(out_path):
+                        os.remove(out_path)
+                except OSError:
+                    pass
+                return None, f"Backup verification failed (older backups untouched): {exc}"
+
+            # Keep only the latest .rpb backup — prune older backup-*.rpb files
+            pruned = 0
+            for old_name in _backup_sets(folder):
+                if old_name == out_name:
+                    continue
+                try:
+                    os.remove(os.path.join(folder, old_name))
+                    pruned += 1
+                except OSError:
+                    pass
+
             profile["last_backup_time"] = stamp[:8] + " " + stamp[9:13]
             profile["last_backup_path"] = out_path
             pc.save_profile(str(self.profile_json), profile)
             counts = manifest["counts"]
+            yield_cnt = len((datasets["prices"] or {}).get("yields") or {})
+            div_ov_cnt = len(pc.normalize_dividend_overrides(profile.get("dividend_overrides")))
+            prune_note = f" Pruned {pruned} older .rpb backup(s)." if pruned else ""
             return (
                 self.build_dashboard(),
-                f"Backed up {counts['lots']} rows + {counts['accounts']} accounts + settings + "
-                f"{counts['drift']} drift + {counts['prices']} prices (single-file AES-256-GCM) to {out_path}.",
+                f"Backed up {counts['lots']} rows + {counts['accounts']} accounts + settings "
+                f"({div_ov_cnt} dividend override(s)) + {counts['drift']} drift + "
+                f"{counts['prices']} prices ({yield_cnt} fetched dividend yield(s); annual amounts computed) "
+                f"to {out_path} (verified AES-256-GCM).{prune_note}",
             )
 
     def restore_encrypted_backup(self, set_name: str, passphrase: str) -> tuple[dict | None, str]:
@@ -1391,24 +1441,15 @@ class LocalStore:
             folder = str(profile.get("backup_folder") or "").strip()
             if not folder or not os.path.isdir(folder):
                 return None, "Set the backup folder first."
-            # Prevent path traversal: set_name must be a valid direct child backup file or legacy set
+            # Prevent path traversal: set_name must be a valid direct child .rpb backup file
             valid_sets = _backup_sets(folder)
-            if set_name not in valid_sets:
-                return None, f"Backup set not found: {set_name}"
+            if set_name not in valid_sets or not set_name.endswith(".rpb"):
+                return None, f"Backup file not found: {set_name}"
             setdir = os.path.join(folder, set_name)
             try:
-                if set_name.endswith(".rpb") and os.path.isfile(setdir):
-                    with open(setdir, "rb") as fh:
-                        raw_bytes = fh.read()
-                    data, _manifest = pc.backup_decrypt_single(raw_bytes, passphrase)
-                else:
-                    with open(os.path.join(setdir, "keyparams.json"), encoding="utf-8") as fh:
-                        keyparams = json.load(fh)
-                    payloads = {}
-                    for name in pc.BACKUP_DATASETS:
-                        with open(os.path.join(setdir, name + ".json.enc"), "rb") as fh:
-                            payloads[name] = fh.read()
-                    data = pc.backup_decrypt(keyparams, payloads, passphrase)
+                with open(setdir, "rb") as fh:
+                    raw_bytes = fh.read()
+                data, _manifest = pc.backup_decrypt_single(raw_bytes, passphrase)
             except (ValueError, OSError, RuntimeError) as exc:
                 return None, f"Restore failed: {exc} Current data untouched."
             problems = pc.validate_lot_rows(data.get("lots") or [])

@@ -222,7 +222,7 @@ class TestPlaywrightThreeWidths(unittest.TestCase):
                     # Item 9: Allocation chart labels Actual vs Standard
                     legend = page.locator("#alloc-chart-box .chart-legend").inner_text()
                     self.assertIn("Actual", legend)
-                    self.assertIn("Standard", legend)
+                    self.assertIn("STANDARD", legend)
                     # Item 7: Drift warning shown once (in Drift, not duplicated in Overview notices)
                     self.assertEqual(page.locator("#ov-notices .notice-item").count(), 0)
                     self.assertEqual(page.locator("#drift-notice-box .notice-item").count(), 1)

@@ -282,7 +282,7 @@
       const aY = padT + plotH - aH;
 
       const allocTip = esc(
-        `${row.bucket}: Actual ${row.actual_pct_fmt} (${row.actual_fmt}) vs Target ${row.target_pct_fmt} (${row.deviation_pp_fmt})`
+        `${row.bucket}: Actual ${row.actual_pct_fmt} (${row.actual_fmt}) vs STANDARD ${row.target_pct_fmt} · ${row.deviation_pp_fmt}`
       );
       parts.push(
         `<rect class="chart-hit" x="${tX.toFixed(1)}" y="${tY.toFixed(1)}" width="${barW.toFixed(1)}" height="${tH.toFixed(1)}" fill="var(--target-bar)" rx="2" data-tip="${allocTip}">` +
@@ -692,8 +692,12 @@
     const s = String(rawVal == null ? "" : rawVal).trim();
     if (!s || s === "--" || s === "—") return "—";
     if (s === "-") return "+0.0pp";
-    if (s.startsWith("(") && s.endsWith(")")) return `-${s.slice(1, -1)}`;
-    if (!s.startsWith("+") && !s.startsWith("-") && s.includes("pp")) return `+${s}`;
+    if (s.startsWith("(") && s.endsWith(")")) {
+      const inner = s.slice(1, -1).replace(/^\((.*)\)$/, "$1").replace(/^-/, "");
+      return `(${inner})`;
+    }
+    if (s.startsWith("-")) return `(${s.slice(1)})`;
+    if (!s.startsWith("+") && s.includes("pp")) return `+${s}`;
     return s;
   }
 
@@ -707,7 +711,7 @@
       const scoreTxt = Math.abs(rawScore - Math.round(rawScore)) < 0.05
         ? String(Math.round(rawScore))
         : rawScore.toFixed(1);
-      const defTxt = fs.definition || "FI is when you are able to support yourself without a full time paying job.";
+      const defTxt = fs.definition || "FI is when you are able to support yourself without a full-time paying job.";
       const mcHtml = lastDemoMc && typeof lastDemoMc.successPct === "number"
         ? `<span class="fi-mc-badge${lastDemoMc.successPct < 75 ? " warn" : ""}" id="demo-ov-mc-badge">Monte Carlo ${lastDemoMc.successPct.toFixed(1)}% success</span>`
         : `<span class="fi-mc-badge" id="demo-ov-mc-badge">Monte Carlo confidence badge</span>`;
@@ -881,7 +885,8 @@
         capBody.innerHTML = cap.rows
           .map((r) => {
             const style = r.is_65 ? ' style="background:var(--warn-bg);color:var(--warn-text);font-weight:700"' : "";
-            return `<tr${style}><td>${r.year}</td><td class="num">${r.is_65 ? `${r.age} ★` : r.age}</td><td class="num">${demoFmtUsd(r.expenses_incl_tax)}</td><td class="num">${demoFmtUsd(r.from_taxable)}</td><td class="num">${demoFmtUsd(r.from_ira)}</td><td class="num">${r.rmd != null ? demoFmtUsd(r.rmd) : "—"}</td><td class="num"><strong>${demoFmtUsd(r.liquid)}</strong></td><td class="num">${demoFmtUsd(r.home)}</td><td class="num">${demoFmtUsd(r.net_worth)}</td></tr>`;
+            const netDraw = r.net_draw != null ? r.net_draw : Math.max(0, (r.expenses_incl_tax || 0) - (r.other_income || 0));
+            return `<tr${style}><td>${r.year}</td><td class="num">${r.is_65 ? `${r.age} ★` : r.age}</td><td class="num">${demoFmtUsd(r.expenses_incl_tax)}</td><td class="num"><strong>${demoFmtUsd(netDraw)}</strong></td><td class="num">${demoFmtUsd(r.from_taxable)}</td><td class="num">${demoFmtUsd(r.from_ira)}</td><td class="num">${r.rmd != null ? demoFmtUsd(r.rmd) : "—"}</td><td class="num"><strong>${demoFmtUsd(r.liquid)}</strong></td><td class="num">${demoFmtUsd(r.home)}</td><td class="num">${demoFmtUsd(r.net_worth)}</td></tr>`;
           })
           .join("");
       }
@@ -1079,7 +1084,7 @@
         ["Current actual total", d.today_total_fmt, false],
         ["Current STANDARD total", d.standard_total_fmt, false],
         ["Actual / STANDARD YTD", `${d.actual_ytd_fmt} / ${d.standard_ytd_fmt}`, false],
-        ["Drift (pp / $)", `${demoFmtSignedDrift(d.drift_pp_fmt)} (${d.drift_dollar_fmt})`, d.drift_pp_neg],
+        ["Drift (pp / $)", `${demoFmtSignedDrift(d.drift_pp_fmt)} · ${d.drift_dollar_fmt}`, d.drift_pp_neg],
       ];
       driftKv.innerHTML = items
         .map(
@@ -1093,13 +1098,18 @@
     const sp = data.spending || {};
     const gainsKv = document.getElementById("gains-kv");
     if (gainsKv) {
+      const cashDeriv = sp.real_cash_fmt && sp.headroom_fmt
+        ? `${sp.realizable_fmt} (= True cash ${sp.real_cash_fmt} + remaining cap ${sp.headroom_fmt})`
+        : sp.realizable_fmt;
+      const agiOver = typeof sp.agi_total === "number" && typeof sp.agi_threshold === "number" && sp.agi_threshold > 0 && sp.agi_total > sp.agi_threshold;
+      const agiTxt = `${sp.agi_total_fmt || "—"} / ${sp.agi_threshold_fmt || "—"}${agiOver ? " — above guardrail (IRMAA / tax planning)" : ""}`;
       gainsKv.innerHTML =
         `<dt>Medi-Cal gains headroom</dt><dd class="${sp.headroom_neg ? "neg" : ""}">${esc(sp.headroom_fmt)}</dd>` +
         `<dt>Annual gains cap (Medi-Cal)</dt><dd>${esc(sp.cap_fmt)}</dd>` +
         `<dt>Realized gains (${esc(data.snapshot_year)} YTD)</dt><dd>${esc(sp.realized_fmt)}</dd>` +
-        `<dt>Cash + remaining gains cap</dt><dd>${esc(sp.realizable_fmt)}</dd>` +
+        `<dt>Cash + remaining gains cap</dt><dd>${esc(cashDeriv)}</dd>` +
         `<dt>MAGI vs ceiling</dt><dd>${esc(sp.magi_fmt)} / ${esc(sp.ceiling_fmt)}</dd>` +
-        `<dt>After-65 AGI vs threshold (IRMAA / tax planning guardrail)</dt><dd>${esc(sp.agi_total_fmt || "—")} / ${esc(sp.agi_threshold_fmt || "—")}</dd>`;
+        `<dt>After-65 AGI vs threshold (IRMAA / tax guardrail, not tax-free)</dt><dd class="${agiOver ? "neg" : ""}">${esc(agiTxt)}</dd>`;
     }
     const magiLine = document.getElementById("magi-line");
     if (magiLine) {

@@ -6,8 +6,8 @@
   --subcard: #242b35;
   --border: #323b47;
   --text: #eef2f6;
-  --muted: #9aa7b8;
-  --placeholder: rgba(154, 167, 184, 0.52);
+  --muted: #b3bfce;
+  --placeholder: rgba(179, 191, 206, 0.56);
   --accent: #2f81f7;
   --accent-hover: #4493f8;
   --neg: #f85149;
@@ -28,8 +28,8 @@
   --subcard: #f8fafc;
   --border: #d5dce4;
   --text: #111827;
-  --muted: #4b5563;
-  --placeholder: rgba(75, 85, 99, 0.5);
+  --muted: #374151;
+  --placeholder: rgba(55, 65, 81, 0.54);
   --accent: #1d4ed8;
   --accent-hover: #1e40af;
   --neg: #b91c1c;
@@ -811,8 +811,71 @@ input[type="file"] {
   line-height: 1.45;
   color: var(--text);
 }
+/* v2 iter12 — sticky offset, explainers, dividend badges, AGI warning, readonly fields */
+.panel,
+section[id] {
+  scroll-margin-top: 88px;
+}
+.panel-explainer {
+  margin: 0 0 12px 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.div-yield-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.div-badge {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.div-badge-fetched {
+  background: rgba(59, 130, 246, 0.18);
+  color: var(--accent);
+}
+.div-badge-override {
+  background: rgba(245, 158, 11, 0.22);
+  color: var(--warn-text);
+}
+.div-badge-unknown {
+  background: rgba(248, 81, 73, 0.18);
+  color: var(--neg);
+}
+.div-badge-none {
+  background: var(--subcard);
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+.warn-text {
+  color: var(--warn-text);
+  font-weight: 700;
+}
+.readonly-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  justify-content: center;
+  min-width: 180px;
+}
+.readonly-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+.readonly-val {
+  font-size: 13px;
+  color: var(--text);
+}
 @media (max-width: 700px) {
+  .panel, section[id] { scroll-margin-top: 112px; }
   .fi-score-big { font-size: 44px; }
   .fi-row { grid-template-columns: 125px 1fr 64px; gap: 8px; }
   .fi-row-name { font-size: 13px; }
 }
+

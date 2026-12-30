@@ -47,6 +47,7 @@
         <a href="#magi" data-section="magi">MAGI</a>
         <a href="#upload" data-section="upload">Upload</a>
         <a href="#backup" data-section="backup">Backup</a>
+        <a href="#setup" data-section="setup">Setup</a>
         <a href="#how" data-section="how">How This Works</a>
       </div>
       <div class="nav-controls">
@@ -117,7 +118,7 @@
             <h2>FI Score</h2>
             <span class="sub" id="fi-score-sub">10 weighted items totaling 100 — deterministic score over rolling horizon max(75, age + 20)</span>
           </div>
-          <p class="fi-definition" id="fi-score-def">FI is when you are able to support yourself without a full time paying job.</p>
+          <p class="fi-definition" id="fi-score-def">FI is when you are able to support yourself without a full-time paying job.</p>
           <div id="fi-score-list" class="fi-score-list"></div>
         </section>
 
@@ -142,13 +143,13 @@
                   <th>Mortgage</th>
                   <th>Other income</th>
                   <th>Tax</th>
-                  <th>Net total</th>
+                  <th>Net Draw</th>
                 </tr>
               </thead>
               <tbody id="exp-body"></tbody>
             </table>
           </div>
-          <p class="hint">Expense Projection: Living, Travel, Education, Medical ($1,000/person/mo until age 65/Medicare), and Property tax inflate yearly; Mortgage P&amp;I is fixed nominal (never inflated) until payoff. Tax gross-up models federal standard deduction + 0%/15%/20% LTCG + California brackets. Age-65 row is highlighted.</p>
+          <p class="hint" id="exp-note">Expense Projection: Living, Travel, Education, Medical (until age 65/Medicare), and Property tax inflate yearly; Mortgage P&amp;I is fixed nominal (never inflated) until payoff. Net Draw = gross expenses + tax − other income. Age-65 row is highlighted.</p>
 
           <details class="subcard full-card" id="exp-inputs-details">
             <summary class="details-summary">Edit expense, mortgage &amp; other-income assumptions</summary>
@@ -214,7 +215,8 @@
                 <tr>
                   <th>Year</th>
                   <th>Age</th>
-                  <th>Expenses incl tax</th>
+                  <th>Gross incl. tax</th>
+                  <th>Net Draw</th>
                   <th>From taxable</th>
                   <th>From IRA</th>
                   <th>RMD</th>
@@ -277,6 +279,7 @@
               <button type="button" class="btn secondary sm" id="btn-liq-collapse-all">Collapse all</button>
             </div>
           </div>
+          <p class="panel-explainer">Available now = Cash + Taxable + HSA accounts reachable before age 59½ without early-withdrawal penalty. Unlocks 59½ = Traditional &amp; Roth IRAs (penalty-free at 59½; RMDs start at 75). Home equity is never counted as liquid.</p>
           <div class="table-wrap">
             <table class="data-table sticky-first" id="liq-table">
               <thead>
@@ -344,19 +347,19 @@
           </form>
 
           <div class="action-grid equal-cards">
-            <form id="form-home" class="subcard form-card backup-card" novalidate>
+            <div id="home-summary-card" class="subcard backup-card">
               <div class="backup-card-body">
                 <h3>Home value</h3>
-                <div class="form-row">
-                  <label>Home address <input type="text" name="address" id="home-addr-input" placeholder="e.g. 123 Main St"></label>
-                  <label>Applied home value ($) <input type="number" step="any" name="applied_value" id="home-val-input" placeholder="e.g. 650000"></label>
+                <p class="panel-explainer">Single source of truth lives in <a href="#setup">Setup</a> so address and home value are never edited in two places.</p>
+                <div class="kv-list" id="home-display-kv">
+                  <div class="kv-row"><span class="kv-label">Home address</span><span class="kv-val" id="home-display-addr">—</span></div>
+                  <div class="kv-row"><span class="kv-label">Applied home value</span><span class="kv-val" id="home-display-val">—</span></div>
                 </div>
-                <div class="form-msg hidden" id="msg-home" role="alert"></div>
               </div>
               <div class="backup-card-footer">
-                <button type="submit" class="btn primary">Save home value</button>
+                <a href="#setup" class="btn secondary">Edit home in Setup →</a>
               </div>
-            </form>
+            </div>
 
             <form id="form-add-account" class="subcard form-card backup-card" novalidate>
               <div class="backup-card-body">
@@ -411,7 +414,7 @@
               <tfoot id="div-foot"></tfoot>
             </table>
           </div>
-          <p class="hint">Yield % uses fetched trailing yield (via Refresh quotes) unless overridden. Leave override blank to revert to fetched yield. "?" means yield is unknown (never silently zero); "—" means non-dividend asset.</p>
+          <p class="hint">Yield % shows a <strong>Fetched</strong> (from Refresh quotes, backed up in <code>prices_cache.json</code>) or <strong>Override</strong> (backed up in <code>profile.json</code> settings) badge; annual dollar amounts are computed, not stored. Leave override blank to revert to fetched yield. <strong>?</strong> = unavailable (fetch on Refresh, never silently zero); <strong>—</strong> = non-dividend asset.</p>
         </section>
 
         <section id="allocation" class="panel" data-panel="allocation">
@@ -419,6 +422,7 @@
             <h2>Allocation</h2>
             <span class="sub" id="alloc-total">STANDARD 15/15/35/15/20 · Total —</span>
           </div>
+          <p class="panel-explainer">Compares your current sleeves against STANDARD (15% BTC &amp; related / 15% Gold &amp; silver / 35% Equities / 15% Cash &amp; cash-like / 20% Real estate). Deviation is in percentage points (pp); Rebalance $ shows the dollar shift back to STANDARD.</p>
           <div class="table-wrap">
             <table class="data-table sticky-first" id="alloc-table">
               <thead>
@@ -426,7 +430,7 @@
                   <th>Bucket</th>
                   <th>Actual $</th>
                   <th>Actual %</th>
-                  <th>Standard %</th>
+                  <th>STANDARD %</th>
                   <th>Deviation</th>
                   <th>Rebalance $</th>
                 </tr>
@@ -441,14 +445,14 @@
           <div class="panel-head">
             <h2>Drift</h2>
             <div class="inline-controls">
-              <label class="check-label"><input type="checkbox" id="chk-show-std" checked> Show standard</label>
+              <label class="check-label"><input type="checkbox" id="chk-show-std" checked> Show STANDARD</label>
               <button type="button" id="btn-log-close" class="btn secondary sm">Log today's close</button>
             </div>
           </div>
           <div id="drift-summary" class="drift-summary"></div>
           <div id="drift-notice-box"></div>
           <div class="chart-box" id="drift-chart-box"></div>
-          <p class="hint" id="drift-chart-caption">Actual = logged closes; Standard = logged standard totals (dashed). Baseline dot at Jan-1; faint dotted connectors across unlogged gap only. Straight segment only if no logged standard totals exist.</p>
+          <p class="hint" id="drift-chart-caption">Actual = logged closes; STANDARD = logged standard totals (dashed). Baseline dot at Jan-1; faint dotted connectors across unlogged gap only (no solid interpolation). Straight segment only if no logged standard totals exist.</p>
 
           <form id="form-seed-drift" class="subcard form-card full-card" novalidate>
             <h3>Seed / edit Jan-1 drift baseline</h3>
@@ -561,7 +565,7 @@
             <form id="form-backup-run" class="subcard form-card backup-card" novalidate>
               <div class="backup-card-body">
                 <h3>Run single-file encrypted backup (.rpb)</h3>
-                <p class="hint">Encrypts lots, accounts, settings, expense/tax/growth/volatility inputs, drift log, and prices into a <strong>single <code>.rpb</code> file</strong> (AES-256-GCM + scrypt + manifest checksum). <strong>No recovery: lost passphrase = lost backup.</strong></p>
+                <p class="hint" id="backup-run-explainer">Encrypts lots, accounts, settings (including dividend overrides &amp; character), expense/tax/growth/volatility inputs, drift log, and prices (including fetched dividend yields; annual dividend amounts are computed, not stored) into a <strong>single latest <code>.rpb</code> file</strong> (AES-256-GCM + scrypt + manifest checksum). Older <code>.rpb</code> files are pruned automatically after the new backup verifies. <strong>No recovery: lost passphrase = lost backup.</strong></p>
                 <div class="form-row">
                   <label>Passphrase <input type="password" name="passphrase" autocomplete="new-password" placeholder="Enter passphrase"></label>
                   <label>Confirm passphrase <input type="password" name="confirm_passphrase" autocomplete="new-password" placeholder="Retype passphrase"></label>
@@ -576,9 +580,9 @@
             <form id="form-backup-restore" class="subcard form-card backup-card" novalidate>
               <div class="backup-card-body">
                 <h3>Restore encrypted backup</h3>
-                <p class="hint">Restores single-file <code>.rpb</code> backups and legacy folder backup sets. Validates version &amp; checksum before writing — never destructive on failure.</p>
+                <p class="hint">Restores the latest single-file <code>.rpb</code> backup. Validates version &amp; checksum before writing — never destructive on failure.</p>
                 <div class="form-row">
-                  <label>Backup file / set
+                  <label>Latest backup (.rpb)
                     <select name="set_name" id="backup-set-select"></select>
                   </label>
                   <label>Passphrase <input type="password" name="passphrase" autocomplete="current-password" placeholder="Enter passphrase"></label>
@@ -607,35 +611,12 @@
           </form>
         </section>
 
-        <section id="how" class="panel" data-panel="how">
-          <h2>How This Works</h2>
-
-          <div class="subcard full-card">
-            <h3>Install</h3>
-            <p>Download <strong>FI Math Setup *.exe</strong> from <a href="https://github.com/ashutoshmjain/portfolio-app/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a> (Windows 10/11, 64-bit). The Python computation engine is bundled inside — no Python or Node.js required, and the local server binds <code>127.0.0.1</code> only. Because GitHub releases are unsigned until Store signing is set up, click <strong>More info → Run anyway</strong> on Windows SmartScreen. Your data stays locally in <code>%APPDATA%\FI Math</code> (existing <code>%APPDATA%\Retirement Portfolio</code> folders are detected automatically). Sample templates: <a href="https://github.com/ashutoshmjain/portfolio-app/tree/main/sample-data" target="_blank" rel="noopener noreferrer">sample-data on GitHub</a>.</p>
-
-            <h3>Guide</h3>
-            <p>Every figure in <strong>FI Math (FIMA)</strong> is computed deterministically in <code>portfolio_calc.py</code> from your local files (<code>portfolio.csv</code>, <code>profile.json</code>, <code>drift_log.csv</code>, <code>prices_cache.json</code>, <code>accounts.json</code>) — never typed in as guesses, never placing trades, never leaving your computer. <strong>Overview</strong> shows Net worth, Liquid, Home, Medi-Cal gains headroom, Drift YTD, and your FI Score summary with Monte Carlo confidence badge. <strong>FI Score</strong> breaks down 10 weighted items totaling 100. <strong>Expenses</strong> (Expense Projection) models six categories (Living, Travel, Education from child DOBs, Medical until 65/Medicare, Property tax, and fixed nominal Mortgage P&amp;I) plus grossed-up federal + California Tax (indexed at <code>tax_index_pct</code>, default 3%, separate from expense inflation) and other income. <strong>Capacity</strong> projects 5 buckets (with editable STRC ROC yield inside Cash), yearly rebalance to STANDARD, taxable-first draws, RMD on prior year-end IRA balance (IRS basis) starting at age 75, and 1,000 seeded log-normal Monte Carlo paths. <strong>Liquidity</strong> shows what is reachable now vs locked until 59½ (expandable to holdings and cash). <strong>Holdings</strong>, <strong>Dividends</strong> (taxable accounts only, MAGI-countable excluding ROC), <strong>Allocation</strong>, and <strong>Drift</strong> track lots, distributions, target mix, and logged closes. <strong>MAGI</strong> tracks Medi-Cal gains headroom, annual cap, cash + remaining gains cap, and the after-65 AGI guardrail (IRMAA / tax planning). <strong>Upload</strong> handles CSV + settings JSON templates; <strong>Backup</strong> handles single-file <code>.rpb</code> encrypted backups and Erase all data.</p>
-
-            <h3>A rolling tracker, not a lifetime forecast</h3>
-            <p><strong>FI Math — rolling calculator.</strong> Horizon: minimum age 75, then rolls two decades ahead (<code>age + 20</code>) — examples: <strong>30 → 75</strong>, <strong>59 → 79</strong>, <strong>70 → 90</strong>, <strong>79 → 99</strong>. Every year you stay on track, the two-decade window rolls forward with you rather than pretending to forecast a fixed end-of-life date.</p>
-
-            <h3>FI Score formula (deterministic, 100 points)</h3>
-            <p class="fi-definition">FI is when you are able to support yourself without a full time paying job.</p>
-            <p>The FI Score is purely deterministic (Monte Carlo success rate is shown alongside as a confidence badge only, never added into the score). Planning runs over a rolling horizon <code>end age = max(75, age + 20)</code> (age 30 → 75, 59 → 79, 70 → 90, 79 → 99; RMD Uniform Lifetime Table extended to age 120). Claims are discounted to present value at the blended liquid growth rate (first year undiscounted): <strong>Living &amp; groceries (20)</strong>, <strong>Tax (5)</strong>, <strong>Property tax (5)</strong>, and <strong>Travel (5)</strong> over the rolling horizon; <strong>Medical (15)</strong> till age 65; <strong>Mortgage (15)</strong> and <strong>Education (10)</strong> for their full remaining obligation even past the horizon (funded, not paid fraction). Funding uses two pro-rata passes: pre-65 claims draw from the non-IRA pool (Cash + Taxable + HSA + PV pre-65 other income); post-65 claims draw from the IRA pool (Traditional + Roth + PV 65+ other income) plus any non-IRA surplus. Zero remaining need earns full weight. <strong>Cash flow (10)</strong> scores <code>min(1, true cash / next year net) × 10</code> using non-IRA <code>CASH_USD</code> only (equities and STRC excluded). <strong>Liquidity (5)</strong> scores <code>min(1, (available now / next year net) / 5) × 5</code> covering the next 5 years including travel. <strong>Allocation / drift (10)</strong> scores 5 at 0pp drift, scaling linearly to 10 at +5pp (rewarded outperformance) and 0 at −5pp. Verdict bands: <strong>90+ FI Achieved</strong>, <strong>75+ On Track</strong>, <strong>60+ Building</strong>, <strong>&lt;60 At Risk</strong>.</p>
-
-            <h3>Opinionated framework</h3>
-            <ul>
-              <li><strong>Standardized allocation hunting most diversified:</strong> 15% BTC &amp; related / 15% Gold &amp; silver / 35% Equities / 15% Cash &amp; cash-like / 20% Real estate (home) — each sleeve has a job, rebalanced yearly in projections.</li>
-              <li><strong>No bonds — bonds are dead:</strong> real-asset and cash-buffer sleeves replace traditional fixed income.</li>
-              <li><strong>Major expense brackets:</strong> budget Living, Travel, Education, Medical (until 65/Medicare), fixed nominal Mortgage, and Property tax honestly rather than hiding behind a flat percentage rule.</li>
-              <li><strong>Sweat the IRA to 75:</strong> leave tax-advantaged IRAs compounding untouched until mandatory RMDs begin at age 75 — RMD on prior year-end IRA balance (IRS basis) (unless taxable funds are exhausted first).</li>
-              <li><strong>Taxable-first &amp; 0% LTCG band:</strong> draw taxable first and cap yearly realized long-term capital gains inside the 0% federal LTCG band (~$98,900 taxable MFJ indexed, above ~$30,000 standard deduction) as long as possible.</li>
-              <li><strong>Medi-Cal opportunistic:</strong> never constrains living — treat it as an optional bonus when income naturally falls under the ceiling.</li>
-            </ul>
+        <section id="setup" class="panel">
+          <div class="panel-head">
+            <h2>Setup</h2>
+            <span class="sub">One-time household, home &amp; MAGI settings (saved directly to <code>profile.json</code>)</span>
           </div>
-
-          <p><strong>One-time setup questions:</strong> Family size derives your annual MAGI ceiling (138% FPL), and home address / applied home value feed Real Estate in net worth, allocation, and drift. There is no separate Settings panel — edit setup values here and they save directly to <code>profile.json</code>.</p>
+          <p class="panel-explainer">Single source of truth for household size, DOB, home address, applied home value, and MAGI guardrails. Social Security annual amounts live in <a href="#expenses">Expenses</a> so nothing is entered in two places.</p>
 
           <div id="setup-first-run-note" class="notice-item hidden" role="status">
             First-time setup: enter your household size (or MAGI ceiling) and date of birth below, then click <strong>Save setup</strong>. Blank fields are not assumed as defaults.
@@ -649,14 +630,16 @@
               <label class="check-label"><input type="checkbox" name="derive_magi_ceiling" id="setup-derive-magi"> Derive MAGI ceiling from family size</label>
             </div>
             <div class="form-row">
-              <label>Other annual income ($) <input type="number" step="any" name="other_annual_income" id="setup-other-income" placeholder="e.g. 0"></label>
+              <label>Other current-year MAGI income ($/yr) <input type="number" step="any" name="other_annual_income" id="setup-other-income" placeholder="e.g. 0"></label>
               <label>Other realized gains YTD ($) <input type="number" step="any" name="other_realized_gains_current_year" id="setup-other-gains" placeholder="e.g. 0"></label>
-              <label>Date of birth (YYYY-MM) <input type="text" name="date_of_birth" id="setup-dob" placeholder="e.g. 1976-06-15"></label>
+              <label>Date of birth (YYYY-MM-DD) <input type="text" name="date_of_birth" id="setup-dob" placeholder="e.g. 1976-06-15"></label>
             </div>
             <div class="form-row">
-              <label>Owner SS ($/mo) <input type="number" step="any" name="ss_owner_monthly" id="setup-ss-owner" placeholder="e.g. 2000"></label>
-              <label>Spouse SS ($/mo) <input type="number" step="any" name="ss_spouse_monthly" id="setup-ss-spouse" placeholder="e.g. 1000"></label>
-              <label>After-65 AGI threshold ($/yr) <input type="number" step="any" name="after65_agi_threshold" id="setup-agi-thresh" placeholder="e.g. 63000"></label>
+              <label>After-65 AGI threshold ($/yr — IRMAA / tax guardrail) <input type="number" step="any" name="after65_agi_threshold" id="setup-agi-thresh" placeholder="e.g. 63000"></label>
+              <div class="readonly-field">
+                <span class="readonly-label">Social Security (at 65+)</span>
+                <span class="readonly-val" id="setup-ss-readonly">Managed in <a href="#expenses">Expenses →</a></span>
+              </div>
             </div>
             <div class="form-row">
               <label>Home address <input type="text" name="home_address" id="setup-home-addr" placeholder="e.g. 123 Main St"></label>
@@ -672,6 +655,35 @@
               <button type="submit" class="btn primary">Save setup</button>
             </div>
           </form>
+        </section>
+
+        <section id="how" class="panel" data-panel="how">
+          <h2>How This Works</h2>
+
+          <div class="subcard full-card">
+            <h3>Install</h3>
+            <p>Download <strong>FI Math Setup *.exe</strong> from <a href="https://github.com/ashutoshmjain/portfolio-app/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a> (Windows 10/11, 64-bit). The Python computation engine is bundled inside — no Python or Node.js required, and the local server binds <code>127.0.0.1</code> only. Because GitHub releases are unsigned until Store signing is set up, click <strong>More info → Run anyway</strong> on Windows SmartScreen. Your data stays locally in <code>%APPDATA%\FI Math</code> (existing <code>%APPDATA%\Retirement Portfolio</code> folders are detected automatically). Sample templates: <a href="https://github.com/ashutoshmjain/portfolio-app/tree/main/sample-data" target="_blank" rel="noopener noreferrer">sample-data on GitHub</a>.</p>
+
+            <h3>Guide</h3>
+            <p>Every figure in <strong>FI Math (FIMA)</strong> is computed deterministically in <code>portfolio_calc.py</code> from your local files (<code>portfolio.csv</code>, <code>profile.json</code>, <code>drift_log.csv</code>, <code>prices_cache.json</code>, <code>accounts.json</code>) — never typed in as guesses, never placing trades, never leaving your computer. <strong>Overview</strong> shows Net worth, Liquid, Home, Medi-Cal gains headroom, Drift YTD, and your FI Score summary with Monte Carlo confidence badge. <strong>FI Score</strong> breaks down 10 weighted items totaling 100. <strong>Expenses</strong> (Expense Projection) models six categories (Living, Travel, Education from child DOBs, Medical until 65/Medicare, Property tax, and fixed nominal Mortgage P&amp;I) plus grossed-up federal + California Tax (indexed at <code>tax_index_pct</code>, default 3%, separate from expense inflation) and other income, yielding <strong>Net Draw</strong>. <strong>Capacity</strong> projects 5 buckets (with editable STRC ROC yield inside Cash), yearly rebalance to STANDARD, taxable-first draws, RMD on prior year-end IRA balance (IRS basis) starting at age 75, and 1,000 seeded log-normal Monte Carlo paths. <strong>Liquidity</strong> shows what is reachable now vs locked until 59½ (expandable to holdings and cash). <strong>Holdings</strong>, <strong>Dividends</strong> (taxable accounts only, MAGI-countable excluding ROC), <strong>Allocation</strong>, and <strong>Drift</strong> track lots, distributions, STANDARD mix, and logged closes. <strong>MAGI</strong> tracks Medi-Cal gains headroom, annual cap, cash + remaining gains cap, and the after-65 AGI guardrail (IRMAA / tax planning). <strong>Upload</strong> handles CSV + settings JSON templates; <strong>Backup</strong> keeps the latest single-file <code>.rpb</code> encrypted backup and Erase all data; <strong>Setup</strong> holds one-time household and home values.</p>
+
+            <h3>A rolling tracker, not a lifetime forecast</h3>
+            <p><strong>FI Math — rolling calculator.</strong> Horizon: minimum age 75, then rolls two decades ahead (<code>age + 20</code>) — examples: <strong>30 → 75</strong>, <strong>59 → 79</strong>, <strong>70 → 90</strong>, <strong>79 → 99</strong>. Every year you stay on track, the two-decade window rolls forward with you rather than pretending to forecast a fixed end-of-life date.</p>
+
+            <h3>FI Score formula (deterministic, 100 points)</h3>
+            <p class="fi-definition">FI is when you are able to support yourself without a full-time paying job.</p>
+            <p>The FI Score is purely deterministic (Monte Carlo success rate is shown alongside as a confidence badge only, never added into the score). Planning runs over a rolling horizon <code>end age = max(75, age + 20)</code> (age 30 → 75, 59 → 79, 70 → 90, 79 → 99; RMD Uniform Lifetime Table extended to age 120). Claims are discounted to present value at the blended liquid growth rate (first year undiscounted): <strong>Living &amp; groceries (20)</strong>, <strong>Tax (5)</strong>, <strong>Property tax (5)</strong>, and <strong>Travel (5)</strong> over the rolling horizon; <strong>Medical (15)</strong> until age 65; <strong>Mortgage (15)</strong> and <strong>Education (10)</strong> for their full remaining obligation even past the horizon (funded, not paid fraction). Funding uses two pro-rata passes: pre-65 claims draw from the non-IRA pool (Cash + Taxable + HSA + PV pre-65 other income); post-65 claims draw from the IRA pool (Traditional + Roth + PV 65+ other income) plus any non-IRA surplus. Zero remaining need earns full weight. <strong>Cash flow (10)</strong> scores <code>min(1, true cash / next year net) × 10</code> using bank + non-IRA <code>CASH_USD</code> only (equities and STRC excluded). <strong>Liquidity (5)</strong> scores <code>min(1, (available now / next year net) / 5) × 5</code> covering the next 5 years including travel. <strong>Allocation / drift (10)</strong> scores 5 at 0pp drift, scaling linearly to 10 at +5pp (rewarded outperformance) and 0 at −5pp. Verdict bands: <strong>90+ FI Achieved</strong>, <strong>75+ On Track</strong>, <strong>60+ Building</strong>, <strong>&lt;60 At Risk</strong>.</p>
+
+            <h3>Opinionated framework</h3>
+            <ul>
+              <li><strong>Standardized allocation hunting most diversified:</strong> 15% BTC &amp; related / 15% Gold &amp; silver / 35% Equities / 15% Cash &amp; cash-like / 20% Real estate (home) — each sleeve has a job, rebalanced yearly in projections.</li>
+              <li><strong>No bonds — bonds are dead:</strong> real-asset and cash-buffer sleeves replace traditional fixed income.</li>
+              <li><strong>Major expense brackets:</strong> budget Living, Travel, Education, Medical (until 65/Medicare), fixed nominal Mortgage, and Property tax honestly rather than hiding behind a flat percentage rule.</li>
+              <li><strong>Sweat the IRA to 75:</strong> leave tax-advantaged IRAs compounding untouched until mandatory RMDs begin at age 75 — RMD on prior year-end IRA balance (IRS basis) (unless taxable funds are exhausted first).</li>
+              <li><strong>Taxable-first &amp; 0% LTCG band:</strong> draw taxable first and cap yearly realized long-term capital gains inside the 0% federal LTCG band (~$98,900 taxable MFJ indexed, above ~$30,000 standard deduction) as long as possible.</li>
+              <li><strong>Medi-Cal opportunistic:</strong> never constrains living — treat it as an optional bonus when income naturally falls under the ceiling.</li>
+            </ul>
+          </div>
         </section>
       </main>
     </div>

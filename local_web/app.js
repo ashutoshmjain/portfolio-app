@@ -268,9 +268,13 @@
     if (!s || s === "--" || s === "—") return "—";
     if (s === "-") return "+0.0pp";
     if (s.charAt(0) === "(" && s.charAt(s.length - 1) === ")") {
-      return "-" + s.slice(1, -1);
+      var inner = s.slice(1, -1).replace(/^\((.*)\)$/, "$1").replace(/^-/, "");
+      return "(" + inner + ")";
     }
-    if (s.charAt(0) !== "+" && s.charAt(0) !== "-" && s.indexOf("pp") !== -1) {
+    if (s.charAt(0) === "-") {
+      return "(" + s.slice(1) + ")";
+    }
+    if (s.charAt(0) !== "+" && s.indexOf("pp") !== -1) {
       return "+" + s;
     }
     return s;
@@ -289,7 +293,7 @@
     var scoreTxt = (Math.abs(rawScore - Math.round(rawScore)) < 0.05)
       ? String(Math.round(rawScore))
       : rawScore.toFixed(1);
-    var defTxt = fs.definition || "FI is when you are able to support yourself without a full time paying job.";
+    var defTxt = fs.definition || "FI is when you are able to support yourself without a full-time paying job.";
     var mcHtml = "";
     if (state.lastMc && typeof state.lastMc.successPct === "number") {
       var mcCls = state.lastMc.successPct < 75 ? "fi-mc-badge warn" : "fi-mc-badge";
@@ -357,8 +361,8 @@
     if (empty) {
       el("ov-cards").innerHTML = [
         '<div class="card"><div class="card-title">Liquid</div><div class="card-value">$0</div><div class="card-detail">Add holdings or restore a backup</div></div>',
-        '<div class="card"><div class="card-title">Home</div><div class="card-value">$0</div><div class="card-detail">Set in Holdings or How This Works</div></div>',
-        '<div class="card"><div class="card-title">Setup</div><div class="card-value">' + (setupReady ? "Saved" : "Needed") + '</div><div class="card-detail"><a href="#how">' + (setupReady ? "Review setup →" : "Complete one-time setup →") + "</a></div></div>"
+        '<div class="card"><div class="card-title">Home</div><div class="card-value">$0</div><div class="card-detail"><a href="#setup">Set home value in Setup →</a></div></div>',
+        '<div class="card"><div class="card-title">Setup</div><div class="card-value">' + (setupReady ? "Saved" : "Needed") + '</div><div class="card-detail"><a href="#setup">' + (setupReady ? "Review setup →" : "Complete one-time setup →") + "</a></div></div>"
       ].join("");
       renderOverviewFiScore(d);
       return;
@@ -386,12 +390,18 @@
         cardsHtml.push(
           '<div class="card"><div class="card-title">' + esc(title) + "</div>" +
           '<div class="card-value">—</div>' +
-          '<div class="card-detail"><a href="#how">Complete setup in How This Works →</a></div></div>'
+          '<div class="card-detail"><a href="#setup">Complete setup in Setup →</a></div></div>'
         );
         return;
       }
 
-      var valTxt = isDrift ? fmtSignedDrift(c.value) : normDash(c.value);
+      var valTxt = isDrift
+        ? fmtSignedDrift(d.drift && d.drift.drift_pp_fmt != null ? d.drift.drift_pp_fmt : c.value)
+        : normDash(c.value);
+      var valCls = "";
+      if (isDrift && d.drift && d.drift.drift_pp != null) {
+        valCls = d.drift.drift_pp < 0 ? " neg" : (d.drift.drift_pp > 0 ? " pos" : "");
+      }
       var detailStr = String(c.detail || "");
       if (isMagi && detailStr && detailStr.toLowerCase().indexOf("medi-cal") === -1) {
         detailStr = detailStr + " (Medi-Cal)";
@@ -399,10 +409,12 @@
       var detailHtml = esc(detailStr);
       if (isDrift && ov.baseline_notice) {
         detailHtml = 'Missing baseline — <a href="#drift">Seed in Drift →</a>';
+      } else if (isDrift && d.drift && d.drift.actual_ytd_fmt && d.drift.standard_ytd_fmt) {
+        detailHtml = "Actual " + esc(normDash(d.drift.actual_ytd_fmt)) + " vs STANDARD " + esc(normDash(d.drift.standard_ytd_fmt));
       }
       cardsHtml.push(
         '<div class="card"><div class="card-title">' + esc(title) + "</div>" +
-        '<div class="card-value">' + esc(valTxt) + "</div>" +
+        '<div class="card-value' + valCls + '">' + esc(valTxt) + "</div>" +
         '<div class="card-detail">' + detailHtml + "</div></div>"
       );
     });
@@ -424,25 +436,31 @@
 
     if (empty) {
       box.innerHTML =
-        '<p class="sub">Medi-Cal gains headroom and MAGI details appear once setup and holdings are saved. <a href="#how">Open setup →</a></p>';
+        '<p class="sub">Medi-Cal gains headroom and MAGI details appear once setup and holdings are saved. <a href="#setup">Open Setup →</a></p>';
       return;
     }
     if (!setupReady) {
       box.innerHTML =
-        '<p class="sub">Complete setup (family size / MAGI ceiling &amp; DOB) in <a href="#how">How This Works</a> to compute Medi-Cal gains headroom and MAGI status.</p>';
+        '<p class="sub">Complete setup (family size / MAGI ceiling &amp; DOB) in <a href="#setup">Setup</a> to compute Medi-Cal gains headroom and MAGI status.</p>';
       return;
     }
 
     var statusCls = sp.magi_status === "over" ? "neg" : (sp.magi_status === "within" ? "pos" : "");
     var statusLabel = sp.magi_status ? sp.magi_status.toUpperCase() : "—";
+    var cashGainsDeriv = (sp.real_cash_fmt && sp.headroom_fmt)
+      ? (normDash(sp.realizable_fmt) + " (= True cash " + normDash(sp.real_cash_fmt) + " + remaining cap " + normDash(sp.headroom_fmt) + ")")
+      : normDash(sp.realizable_fmt);
+    var agiOver = (typeof sp.agi_total === "number" && typeof sp.agi_threshold === "number" && sp.agi_threshold > 0 && sp.agi_total > sp.agi_threshold);
+    var agiVal = normDash(sp.agi_total_fmt) + " / " + normDash(sp.agi_threshold_fmt) +
+      (agiOver ? " — above guardrail (IRMAA / tax planning)" : " — within guardrail");
     box.innerHTML = [
       kvRow("Medi-Cal gains headroom", sp.headroom_fmt),
       kvRow("Annual gains cap (Medi-Cal)" + (sp.cap_note ? " — " + sp.cap_note : ""), sp.cap_fmt),
       kvRow("Realized gains YTD", sp.realized_fmt),
-      kvRow("Cash + remaining gains cap", sp.realizable_fmt),
+      kvRow("Cash + remaining gains cap", cashGainsDeriv),
       kvRow("MAGI vs ceiling", normDash(sp.magi_fmt) + " / " + normDash(sp.ceiling_fmt)),
       kvRow("MAGI status", statusLabel, statusCls),
-      kvRow("After-65 AGI vs threshold (IRMAA / tax planning guardrail)", normDash(sp.agi_total_fmt) + " / " + normDash(sp.agi_threshold_fmt))
+      kvRow("After-65 AGI vs threshold (IRMAA / tax guardrail, not tax-free)", agiVal, agiOver ? "warn-text" : "")
     ].join("");
   }
 
@@ -584,12 +602,20 @@
         var lbl = c === "ROC" ? "Return of capital (ROC)" : c;
         return '<option value="' + esc(c) + '"' + (r.character === c ? " selected" : "") + ">" + esc(lbl) + "</option>";
       }).join("");
+      var src = r.yield_source || (r.yield_overridden ? "override" : (r.yield_pct != null ? "fetched" : (r.character === "None" ? "none" : "missing")));
+      var badgeHtml = src === "override"
+        ? '<span class="div-badge div-badge-override" title="Manual override (saved in profile.json)">Override</span>'
+        : src === "fetched"
+        ? '<span class="div-badge div-badge-fetched" title="Fetched via Refresh quotes (saved in prices_cache.json)">Fetched</span>'
+        : src === "none"
+        ? '<span class="div-badge div-badge-none" title="Non-dividend asset">None</span>'
+        : '<span class="div-badge div-badge-unknown" title="Yield unavailable — click Refresh quotes or enter an override">? Fetch on Refresh</span>';
       return '<tr data-div-ticker="' + esc(r.ticker) + '">' +
         "<td><strong>" + esc(r.ticker) + "</strong></td>" +
         "<td>" + esc(r.account) + "</td>" +
         "<td>" + esc(shTxt) + "</td>" +
         "<td>" + esc(normDash(r.price_fmt)) + "</td>" +
-        '<td><input type="number" step="any" min="0" max="100" class="div-override-input" data-div-yield="' + esc(r.ticker) + '" value="' + esc(yVal) + '" placeholder="' + esc(yPh) + '" aria-label="Yield % for ' + esc(r.ticker) + '"></td>' +
+        '<td><div class="div-yield-cell"><input type="number" step="any" min="0" max="100" class="div-override-input" data-div-yield="' + esc(r.ticker) + '" value="' + esc(yVal) + '" placeholder="' + esc(yPh) + '" aria-label="Yield % for ' + esc(r.ticker) + '">' + badgeHtml + "</div></td>" +
         "<td><strong>" + esc(r.annual_income_fmt) + "</strong></td>" +
         '<td><div class="inline-controls"><select class="div-char-select" data-div-char="' + esc(r.ticker) + '" aria-label="Character for ' + esc(r.ticker) + '">' + opts + '</select><button type="button" class="btn secondary sm div-save-btn" data-div-save="' + esc(r.ticker) + '">Save</button></div></td>' +
         "</tr>";
@@ -658,6 +684,10 @@
     var homeVal = el("home-val-input");
     if (homeAddr) homeAddr.value = h.home.address || "";
     if (homeVal) homeVal.value = h.home.applied_value ? h.home.applied_value : "";
+    var homeDispAddr = el("home-display-addr");
+    var homeDispVal = el("home-display-val");
+    if (homeDispAddr) homeDispAddr.textContent = h.home.address || "Not set (edit in Setup)";
+    if (homeDispVal) homeDispVal.textContent = h.home.applied_value_fmt || "$0";
 
     var rowsHtml = [];
     sortedHoldingRows(h.rows).forEach(function (r) {
@@ -665,7 +695,8 @@
       var hasLots = (r.lots || []).length > 0;
       var arrow = hasLots ? (expanded ? "▾ " : "▸ ") : "";
       var dpCls = r.day_pct == null ? "" : (r.day_pct < 0 ? "neg" : "pos");
-      var sharesTxt = r.is_home ? "1" : (Number(r.shares || 0).toLocaleString("en-US", { maximumFractionDigits: 4 }));
+      var isBtc = String(r.asset || "").toUpperCase() === "BTC";
+      var sharesTxt = r.is_home ? "1" : (Number(r.shares || 0).toLocaleString("en-US", { maximumFractionDigits: isBtc ? 6 : 4 }));
       rowsHtml.push(
         "<tr>" +
         "<td>" + (hasLots
@@ -839,10 +870,10 @@
     var legendHtml =
       '<div class="chart-legend">' +
       '<span style="color:' + cAct + '">■ Actual</span>' +
-      '<span style="color:' + cStd + '">■ Standard</span>' +
+      '<span style="color:' + cStd + '">■ STANDARD</span>' +
       "</div>";
 
-    var parts = ['<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Actual vs Standard allocation chart">'];
+    var parts = ['<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Actual vs STANDARD allocation chart">'];
     [0, 0.25, 0.5].forEach(function (tick) {
       if (tick > maxPct) return;
       var y = padT + plotH * (1 - tick / maxPct);
@@ -855,10 +886,18 @@
       var cx = padL + step * (i + 0.5);
       var hAct = plotH * ((r.actual_pct || 0) / maxPct);
       var hStd = plotH * ((r.target_pct || 0) / maxPct);
+      var actUsd = r.actual_fmt && r.actual_fmt !== "--"
+        ? r.actual_fmt
+        : fmtUsd(r.actual != null ? r.actual : (r.value || 0));
+      var devPp = r.deviation_pp != null
+        ? Number(r.deviation_pp)
+        : (r.diff_pp != null ? Number(r.diff_pp) : ((r.actual_pct || 0) - (r.target_pct || 0)) * 100);
+      var devStr = r.deviation_pp_fmt && r.deviation_pp_fmt !== "--"
+        ? r.deviation_pp_fmt
+        : ((devPp < 0 ? "(" + Math.abs(devPp).toFixed(1) + "pp)" : "+" + devPp.toFixed(1) + "pp"));
       var tip = esc(
-        r.bucket + ": Actual " + ((r.actual_pct || 0) * 100).toFixed(1) + "% (" + fmtCompactUsd(r.value || 0) +
-        ") vs Target " + ((r.target_pct || 0) * 100).toFixed(0) + "% (" +
-        (r.diff_pp >= 0 ? "+" : "") + (r.diff_pp || 0).toFixed(1) + " pp)"
+        r.bucket + ": Actual " + ((r.actual_pct || 0) * 100).toFixed(1) + "% (" + actUsd +
+        ") vs STANDARD " + ((r.target_pct || 0) * 100).toFixed(0) + "% · " + devStr
       );
       parts.push('<rect class="chart-hit" x="' + (cx - bw - 2).toFixed(1) + '" y="' + (padT + plotH - hAct).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + hAct.toFixed(1) + '" fill="' + cAct + '" rx="3" data-tip="' + tip + '"><title>' + tip + "</title></rect>");
       parts.push('<rect class="chart-hit" x="' + (cx + 2).toFixed(1) + '" y="' + (padT + plotH - hStd).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + hStd.toFixed(1) + '" fill="' + cStd + '" rx="3" opacity="0.8" data-tip="' + tip + '"><title>' + tip + "</title></rect>");
@@ -873,13 +912,18 @@
 
   function renderDrift(d) {
     var dr = d.drift;
+    var actCls = dr.actual_ytd == null ? "" : (dr.actual_ytd < 0 ? "neg" : "pos");
+    var stdCls = dr.standard_ytd == null ? "" : (dr.standard_ytd < 0 ? "neg" : "pos");
     var ppCls = dr.drift_pp == null ? "" : (dr.drift_pp < 0 ? "neg" : "pos");
+    var dolCls = dr.drift_dollar == null ? "" : (dr.drift_dollar < 0 ? "neg" : "pos");
+    var driftPpTxt = fmtSignedDrift(dr.drift_pp_fmt);
+    var driftDolTxt = normDash(dr.drift_dollar_fmt);
     el("drift-summary").innerHTML =
       "Baseline (" + esc(dr.baseline_date || "missing") + "): <strong>" + esc(normDash(dr.baseline_total_fmt)) + "</strong>" +
-      " · Actual YTD " + esc(normDash(dr.actual_ytd_fmt)) +
-      " vs Standard YTD " + esc(normDash(dr.standard_ytd_fmt)) +
-      ' · Drift <strong class="' + ppCls + '">' + esc(normDash(dr.drift_pp_fmt)) + "</strong>" +
-      " (" + esc(normDash(dr.drift_dollar_fmt)) + ")";
+      ' · Actual YTD <span class="' + actCls + '">' + esc(normDash(dr.actual_ytd_fmt)) + "</span>" +
+      ' vs STANDARD YTD <span class="' + stdCls + '">' + esc(normDash(dr.standard_ytd_fmt)) + "</span>" +
+      ' · Drift <strong class="' + ppCls + '">' + esc(driftPpTxt) + "</strong>" +
+      (driftDolTxt && driftDolTxt !== "—" ? (' · <span class="' + dolCls + '">' + esc(driftDolTxt) + "</span>") : "");
 
     // Show the drift baseline notice once here in Drift (never duplicated on Overview).
     el("drift-notice-box").innerHTML = dr.baseline_notice
@@ -1239,15 +1283,22 @@
       tax: "#a78bfa"
     };
 
+    var legendItems = [
+      { key: "living", label: "Living", color: colors.living },
+      { key: "travel", label: "Travel", color: colors.travel },
+      { key: "education", label: "Education", color: colors.education },
+      { key: "medical", label: "Medical", color: colors.medical },
+      { key: "property_tax", label: "Property tax", color: colors.property_tax },
+      { key: "mortgage", label: "Mortgage", color: colors.mortgage },
+      { key: "tax", label: "Tax", color: colors.tax }
+    ].filter(function (it) {
+      return rows.some(function (r) { return (r[it.key] || 0) > 0; });
+    });
     var legend =
       '<div class="chart-legend">' +
-      '<span style="color:' + colors.living + '">■ Living</span>' +
-      '<span style="color:' + colors.travel + '">■ Travel</span>' +
-      '<span style="color:' + colors.education + '">■ Education</span>' +
-      '<span style="color:' + colors.medical + '">■ Medical</span>' +
-      '<span style="color:' + colors.property_tax + '">■ Property tax</span>' +
-      '<span style="color:' + colors.mortgage + '">■ Mortgage</span>' +
-      '<span style="color:' + colors.tax + '">■ Tax</span>' +
+      legendItems.map(function (it) {
+        return '<span style="color:' + it.color + '">■ ' + it.label + "</span>";
+      }).join("") +
       "</div>";
 
     var parts = ['<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Expense projection stacked bar chart">'];
@@ -1263,16 +1314,19 @@
     rows.forEach(function (r, idx) {
       var x = padL + idx * step + (step - bw) / 2;
       var curY = padT + plotH;
+      var grossVal = r.gross_total != null ? r.gross_total : ((r.buckets_total || 0) + (r.tax || 0));
+      var netVal = r.net_draw != null ? r.net_draw : r.net_total;
       var tip = esc(
-        r.year + " (Age " + r.age + ") · Net draw " + fmtUsd(r.net_total) +
-        " (Living " + fmtUsd(r.living) +
+        r.year + " (Age " + r.age + ") · Gross expenses " + fmtUsd(grossVal) +
+        (r.other_income ? (" · Other income (" + fmtUsd(r.other_income) + ")") : "") +
+        " · Net Draw " + fmtUsd(netVal) +
+        " [Living " + fmtUsd(r.living) +
         (r.travel ? (", Travel " + fmtUsd(r.travel)) : "") +
         (r.education ? (", Edu " + fmtUsd(r.education)) : "") +
         (r.medical ? (", Med " + fmtUsd(r.medical)) : "") +
         ", Prop " + fmtUsd(r.property_tax) +
         (r.mortgage ? (", Mortgage " + fmtUsd(r.mortgage)) : "") +
-        ", Tax " + fmtUsd(r.tax) +
-        (r.other_income ? (", −Income " + fmtUsd(r.other_income)) : "") + ")"
+        ", Tax " + fmtUsd(r.tax) + "]"
       );
       keys.forEach(function (k) {
         var val = Math.max(0, r[k] || 0);
@@ -1304,6 +1358,16 @@
       sumEl.textContent =
         "Expense Projection · Inflated " + exp.inflation_pct + "%/yr · Tax brackets indexed " + tidx + "%/yr · Ages " + exp.start_age + "–" + exp.end_age +
         " · " + exp.filing_status + (exp.dob_assumed ? " (DOB assumed age 50)" : "");
+    }
+    var eiLive = exp.inputs || {};
+    var noteEl = el("exp-note");
+    if (noteEl) {
+      var medMo = eiLive.medical_per_person_monthly != null ? Number(eiLive.medical_per_person_monthly) : 1000;
+      var medP = eiLive.medical_persons != null ? Number(eiLive.medical_persons) : 2;
+      noteEl.textContent =
+        "Expense Projection: Living, Travel, Education, Medical (" + fmtUsd(medMo) + "/person/mo × " + medP +
+        " until age 65/Medicare), and Property tax inflate yearly; Mortgage P&I is fixed nominal (never inflated) until payoff. " +
+        "Net Draw = gross expenses + tax − other income. Age-65 row is highlighted.";
     }
     var ms = exp.mortgage_summary || {};
     var mortSumEl = el("exp-mort-summary");
@@ -1532,17 +1596,19 @@
 
     if (empty) {
       if (el("cap-chart-box")) el("cap-chart-box").innerHTML = "";
-      if (el("cap-body")) el("cap-body").innerHTML = '<tr><td colspan="9" class="sub">No holdings yet.</td></tr>';
+      if (el("cap-body")) el("cap-body").innerHTML = '<tr><td colspan="10" class="sub">No holdings yet.</td></tr>';
     } else {
       renderCapacityChart(cap);
       if (el("cap-body")) {
         el("cap-body").innerHTML = (cap.rows || []).map(function (r) {
           var cls = r.is_65 ? ' class="row-age-65"' : "";
           var ageLbl = r.is_65 ? (r.age + " ★") : String(r.age);
+          var netDraw = r.net_draw != null ? r.net_draw : Math.max(0, (r.expenses_incl_tax || 0) - (r.other_income || 0));
           return "<tr" + cls + ">" +
             "<td>" + r.year + "</td>" +
             "<td>" + ageLbl + "</td>" +
             "<td>" + fmtUsd(r.expenses_incl_tax) + "</td>" +
+            "<td><strong>" + fmtUsd(netDraw) + "</strong></td>" +
             "<td>" + fmtUsd(r.from_taxable) + "</td>" +
             "<td>" + fmtUsd(r.from_ira) + "</td>" +
             "<td>" + (r.rmd != null ? fmtUsd(r.rmd) : "—") + "</td>" +
@@ -1610,6 +1676,17 @@
 
     el("backup-folder-input").value = b.backup_folder || "";
     el("backup-last").textContent = "Last backup: " + (b.last_backup_time || "never");
+    var expEl = el("backup-run-explainer");
+    if (expEl) {
+      var yCnt = b.fetched_yield_count != null ? b.fetched_yield_count : 0;
+      var oCnt = b.dividend_override_count != null ? b.dividend_override_count : 0;
+      expEl.innerHTML =
+        "Encrypts lots, accounts, settings (including <strong>" + esc(oCnt) + " dividend override(s)</strong> &amp; character), " +
+        "expense/tax/growth/volatility inputs, drift log, and prices (including <strong>" + esc(yCnt) + " fetched dividend yield(s)</strong>; " +
+        "annual dividend amounts are computed, not stored) into a <strong>single latest <code>.rpb</code> file</strong> " +
+        "(AES-256-GCM + scrypt + manifest checksum). Older <code>.rpb</code> files are pruned automatically after the new backup verifies. " +
+        "<strong>No recovery: lost passphrase = lost backup.</strong>";
+    }
 
     var sel = el("backup-set-select");
     if (!hasFolder) {
@@ -1619,7 +1696,7 @@
         return '<option value="' + esc(s) + '">' + esc(s) + "</option>";
       }).join("");
     } else {
-      sel.innerHTML = '<option value="">(no backup files or sets in chosen folder)</option>';
+      sel.innerHTML = '<option value="">(no .rpb backup in chosen folder)</option>';
     }
     el("btn-download-csv").setAttribute("href", "/api/export.csv?token=" + encodeURIComponent(TOKEN));
     var dlSet = el("btn-download-settings");
@@ -1636,8 +1713,16 @@
     el("setup-other-income").value = s.other_annual_income === "" ? "" : s.other_annual_income;
     el("setup-other-gains").value = s.other_realized_gains_current_year === "" ? "" : s.other_realized_gains_current_year;
     el("setup-dob").value = s.date_of_birth || "";
-    el("setup-ss-owner").value = s.ss_owner_monthly === "" ? "" : s.ss_owner_monthly;
-    el("setup-ss-spouse").value = s.ss_spouse_monthly === "" ? "" : s.ss_spouse_monthly;
+    if (el("setup-ss-owner")) el("setup-ss-owner").value = s.ss_owner_monthly === "" ? "" : s.ss_owner_monthly;
+    if (el("setup-ss-spouse")) el("setup-ss-spouse").value = s.ss_spouse_monthly === "" ? "" : s.ss_spouse_monthly;
+    var ssRo = el("setup-ss-readonly");
+    if (ssRo) {
+      var ti = (d.expenses && d.expenses.tax_inputs) || {};
+      var oYr = Number(ti.social_security_owner_annual || 0);
+      var sYr = Number(ti.social_security_spouse_annual || 0);
+      ssRo.innerHTML =
+        "Owner " + esc(fmtUsd(oYr)) + "/yr · Spouse " + esc(fmtUsd(sYr)) + '/yr — <a href="#expenses">Edit in Expenses →</a>';
+    }
     el("setup-agi-thresh").value = s.after65_agi_threshold === "" ? "" : s.after65_agi_threshold;
     el("setup-home-addr").value = s.home_address || "";
     el("setup-home-val").value = s.home_applied_value === "" ? "" : s.home_applied_value;
@@ -1779,7 +1864,7 @@
       }
     });
 
-    el("form-home").addEventListener("submit", async function (ev) {
+    if (el("form-home")) el("form-home").addEventListener("submit", async function (ev) {
       ev.preventDefault();
       setFormMsg("msg-home", "");
       var fd = new FormData(ev.target);
