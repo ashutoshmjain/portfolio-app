@@ -172,7 +172,7 @@ class TestComputeAndValidation(unittest.TestCase):
             self.assertAlmostEqual(sample["liquid"], 3_301_000.0)
             self.assertAlmostEqual(sample["home_value"], 650_000.0)
             self.assertAlmostEqual(sample["tnw"], 3_951_000.0)
-            self.assertAlmostEqual(sample["spending"]["headroom"], 44_367.0)
+            self.assertAlmostEqual(sample["spending"]["headroom"], 33_783.0)
 
             # Edit first VTI lot (+100 shares @ $280 = +$28,000) and home (+$50,000).
             edited_lots = copy.deepcopy(sample["lots"])
@@ -411,7 +411,7 @@ class TestPagesPortAndFence(unittest.TestCase):
             self.assertIn("Or run it as an independent Windows app", body)
             self.assertIn("git clone", body)
             self.assertIn("pip install -r requirements.txt", body)
-            self.assertIn("python portfolio_app.py", body)
+            self.assertIn("python local_app.py", body)
             self.assertIn("gitignored", body)
             self.assertIn("Encrypted backup", body)
             # Old 3-step wording gone
@@ -505,10 +505,10 @@ class TestV3GuideAndFixes(unittest.TestCase):
         self.assertNotIn('id="quest-list"', body)
         self.assertNotIn('id="btn-reopen-guide"', body)
         self.assertIn('id="sec-how"', body)
-        self.assertIn("<h3>Install</h3>", body)
+        self.assertIn("<h3>Install FI Math</h3>", body)
         self.assertIn("<h3>Guide</h3>", body)
         self.assertIn("<h3>Opinionated framework</h3>", body)
-        self.assertIn('href="/install#paste-prompt"', body)
+        self.assertIn('href="/install"', body)
         self.assertNotIn("3-step", body.lower())
 
     def test_bucket_label_has_no_zillow(self):

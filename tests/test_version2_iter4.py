@@ -221,7 +221,9 @@ class TestIter4UiParityAndCleanup(unittest.TestCase):
         bundle = main.load_sample_bundle()
         demo_html = main.render_demo_page(bundle)
         for html_doc in (local_html, demo_html):
-            self.assertIn("<h3>Install</h3>", html_doc)
+            self.assertTrue(
+                "<h3>Install</h3>" in html_doc or "<h3>Install FI Math</h3>" in html_doc
+            )
             self.assertIn("<h3>Guide</h3>", html_doc)
             self.assertIn("<h3>Opinionated framework</h3>", html_doc)
             self.assertIn("bonds are dead", html_doc.lower())

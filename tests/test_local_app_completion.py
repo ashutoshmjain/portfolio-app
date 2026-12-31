@@ -330,7 +330,7 @@ class TestPartCDemoParity(unittest.TestCase):
             self.assertEqual(sample["spending"]["age"], 42)
             self.assertEqual(sample["capacity"]["end_age"], 75)
             self.assertAlmostEqual(sample["spending"]["ceiling"], 44367.0)
-            self.assertAlmostEqual(sample["spending"]["headroom"], 44367.0)
+            self.assertAlmostEqual(sample["spending"]["headroom"], 33783.0)
             self.assertEqual(sample["spending"]["magi_status"], "within")
 
             conn.request("GET", "/api/export.csv")

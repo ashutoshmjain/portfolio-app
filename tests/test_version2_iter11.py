@@ -44,7 +44,7 @@ class TestIteration11Personas(unittest.TestCase):
     def test_three_personas_score_bands_horizons_weights_and_standard_buckets(self):
         expected = {
             "32": {"lo": 30.0, "hi": 50.0, "horizon": 75, "verdicts": {"At Risk", "Building"}},
-            "43": {"lo": 70.0, "hi": 85.0, "horizon": 75, "verdicts": {"On Track"}},
+            "43": {"lo": 70.0, "hi": 85.0, "horizon": 75, "verdicts": {"Building"}},
             "58": {"lo": 90.0, "hi": 100.0, "horizon": 78, "verdicts": {"FI Achieved"}},
         }
         personas = web_main.load_all_personas()

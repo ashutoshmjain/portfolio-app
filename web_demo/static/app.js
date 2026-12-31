@@ -718,16 +718,30 @@
       ovBox.innerHTML =
         `<div class="fi-score-big">${esc(scoreTxt)}<span class="fi-score-denom">/100</span></div>` +
         `<div class="fi-score-meta">` +
-        `<div class="fi-score-verdict">Financial Independence Score &mdash; ${esc(fs.verdict || "")}</div>` +
+        `<div class="fi-score-verdict">FISCO (Financial Independence Score) &mdash; ${esc(fs.verdict || "")}</div>` +
         `<div class="fi-definition" style="margin:0">${esc(defTxt)}</div>` +
         mcHtml +
-        `<a href="#sec-fi-score">See score detail &rarr;</a>` +
+        `<a href="#sec-fi-score">See FISCO breakdown &rarr;</a> &middot; <a href="#fisco-explained">FISCO Explained</a>` +
         `</div>`;
     }
     const subEl = document.getElementById("demo-fi-score-sub");
     if (subEl && fs) {
       const hAge = fs.horizon_age || (data.expenses && data.expenses.end_age) || 75;
-      subEl.textContent = `Score ${fs.score} / 100 (${fs.verdict}) · rolling horizon to age ${hAge} · discounted at ${fs.discount_rate_pct}%/yr`;
+      subEl.textContent = `FISCO ${fs.score} / 100 (${fs.verdict}) · rolling horizon to age ${hAge} · discounted at ${fs.discount_rate_pct}%/yr`;
+    }
+    const vNoteEl = document.getElementById("demo-fisco-verdict-note");
+    if (vNoteEl && fs) {
+      if (fs.verdict_note) {
+        vNoteEl.textContent = fs.verdict_note;
+        vNoteEl.classList.remove("hidden");
+      } else {
+        vNoteEl.textContent = "";
+        vNoteEl.classList.add("hidden");
+      }
+    }
+    const recEl = document.getElementById("demo-fisco-reconcile");
+    if (recEl && fs && fs.reconciliation_note) {
+      recEl.textContent = fs.reconciliation_note;
     }
     const listEl = document.getElementById("demo-fi-score-list");
     if (listEl && fs) {
@@ -927,8 +941,13 @@
             parts.push(`<line x1="${hx.toFixed(1)}" y1="${padT}" x2="${hx.toFixed(1)}" y2="${padT + plotH}" stroke="${cLbl}" stroke-dasharray="3 3" opacity="0.55"/>`);
             parts.push(`<text x="${hx.toFixed(1)}" y="${padT - 6}" text-anchor="middle" font-size="10" font-weight="700" fill="${cLbl}">Age 65</text>`);
           }
+          if (cap.depleted_age != null && r.age === cap.depleted_age) {
+            const cWarn = cs.getPropertyValue("--neg").trim() || "#f87171";
+            parts.push(`<line x1="${hx.toFixed(1)}" y1="${padT}" x2="${hx.toFixed(1)}" y2="${padT + plotH}" stroke="${cWarn}" stroke-dasharray="4 3" opacity="0.85"/>`);
+            parts.push(`<text x="${Math.min(W - padR - 46, Math.max(padL + 46, hx)).toFixed(1)}" y="${(padT + 14).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="${cWarn}">Liquid $0 (Age ${r.age})</text>`);
+          }
           const draw = (r.from_taxable || 0) + (r.from_ira || 0);
-          const tip = esc(`${r.year} (Age ${r.age}) · Liquid ${demoFmtCompact(r.liquid)} · Home ${demoFmtCompact(r.home)}${r.mortgage_balance ? ` · Mortgage ${demoFmtCompact(r.mortgage_balance)}` : ""} · Net worth ${demoFmtCompact(r.net_worth)} · Draw ${demoFmtUsd(draw)}`);
+          const tip = esc(`${r.year} (Age ${r.age}) · EOY Liquid ${demoFmtCompact(r.liquid)} · EOY Home ${demoFmtCompact(r.home)}${r.mortgage_balance ? ` · Mortgage ${demoFmtCompact(r.mortgage_balance)}` : ""} · EOY Net worth ${demoFmtCompact(r.net_worth)} · Draw ${demoFmtUsd(draw)}`);
           parts.push(`<rect class="chart-hit" x="${Math.max(padL, hx - sliceW / 2).toFixed(1)}" y="${padT}" width="${Math.max(8, sliceW).toFixed(1)}" height="${plotH}" fill="transparent" data-tip="${tip}"><title>${tip}</title></rect>`);
         });
         parts.push(`<text x="${padL}" y="${H - 8}" font-size="11" fill="${cLbl}">Age ${cap.rows[0].age} (${cap.rows[0].year})</text>`);
@@ -939,6 +958,10 @@
       }
       renderDemoMonteCarlo(data);
     }
+    const expAssump = document.getElementById("demo-exp-assumptions");
+    if (expAssump && data.assumptions_note) expAssump.textContent = data.assumptions_note;
+    const capAssump = document.getElementById("demo-cap-assumptions");
+    if (capAssump && data.assumptions_note) capAssump.textContent = data.assumptions_note;
   }
 
   let activePersona = (currentData && currentData.persona && currentData.persona.id) || "43";
@@ -976,7 +999,7 @@
 
     // Header
     const hdrTnw = document.getElementById("hdr-tnw");
-    if (hdrTnw) hdrTnw.textContent = data.tnw_fmt;
+    if (hdrTnw) hdrTnw.textContent = data.net_worth_fmt || data.tnw_fmt;
     const hdrSub = document.getElementById("hdr-sub");
     if (hdrSub) {
       const p = data.persona || { name: "Sample Persona", age: 43, subtitle: "" };
@@ -985,11 +1008,11 @@
       hdrSub.textContent =
         `Sample persona: ${p.name} (age ${p.age}, family of ${fam}, horizon age ${horizon}) · ` +
         `${p.subtitle ? p.subtitle + " · " : ""}` +
-        `Snapshot ${data.snapshot_date} · ` +
-        `Record-keeping view only (never executes trades).`;
+        `Sample snapshot ${data.snapshot_date} · ` +
+        `Sandbox only (never executes trades or saves edits).`;
     }
 
-    // Top 4 cards: Liquid, Home, Medi-Cal gains headroom, Drift YTD
+    // Top 5 cards: Liquid, Home, Mortgage, Medi-Cal gains headroom, Drift YTD
     const cardsGrid = document.getElementById("cards-grid");
     if (cardsGrid) {
       const sp0 = data.spending || {};
@@ -1008,15 +1031,21 @@
           neg: false,
         },
         {
+          title: "Mortgage",
+          value: data.mortgage_balance_fmt || "$0",
+          detail: `netted from Net worth (Home equity ${data.home_equity_fmt || data.home_value_fmt})`,
+          neg: false,
+        },
+        {
           title: "Medi-Cal gains headroom",
           value: sp0.headroom_fmt || "—",
-          detail: `of the ${sp0.cap_fmt || "—"} cap (Medi-Cal)`,
+          detail: `of the ${sp0.cap_fmt || "—"} annual gains cap (dividends subtracted)`,
           neg: !!sp0.headroom_neg,
         },
         {
           title: "Drift YTD",
           value: demoFmtSignedDrift(dr0.drift_pp_fmt),
-          detail: `actual ${dr0.actual_ytd_fmt || "—"} vs standard ${dr0.standard_ytd_fmt || "—"}`,
+          detail: `actual ${dr0.actual_ytd_fmt || "—"} vs STANDARD ${dr0.standard_ytd_fmt || "—"} (+ ahead, − behind)`,
           neg: !!dr0.drift_pp_neg,
         },
       ];
@@ -1032,7 +1061,30 @@
         .join("");
     }
 
-    // Allocation chart & table
+    // Allocation chart & tables (Liquid-only + Total portfolio with Home context)
+    const allocHomeCtx = document.getElementById("alloc-home-context");
+    if (allocHomeCtx && data.home_context) {
+      allocHomeCtx.textContent = data.home_context.note || "";
+    }
+    const allocLiqBody = document.getElementById("alloc-liquid-tbody");
+    if (allocLiqBody) {
+      allocLiqBody.innerHTML = (data.liquid_allocation || [])
+        .map((r) => {
+          const isOver = typeof r.deviation_pp === "number" && r.deviation_pp > 0;
+          const isUnder = typeof r.deviation_pp === "number" && r.deviation_pp < 0;
+          const cls = isOver ? " neg" : isUnder ? " pos" : "";
+          return (
+            `<tr>` +
+            `<td>${esc(r.bucket)}</td>` +
+            `<td class="num">${esc(r.actual_fmt)}</td>` +
+            `<td class="num">${esc(r.actual_pct_fmt)}</td>` +
+            `<td class="num">${esc(r.target_pct_fmt)}</td>` +
+            `<td class="num${cls}">${esc(r.deviation_pp_fmt)}</td>` +
+            `</tr>`
+          );
+        })
+        .join("");
+    }
     const allocChart = document.getElementById("alloc-chart");
     if (allocChart) {
       allocChart.innerHTML = renderAllocationSvg(data.view3 || []);
@@ -1098,8 +1150,10 @@
         .join("");
     }
 
-    // MAGI (below Drift)
+    // MAGI (below Drift) — dividends explicitly subtracted from ceiling
     const sp = data.spending || {};
+    const magiFormula = document.getElementById("magi-formula-line");
+    if (magiFormula) magiFormula.textContent = sp.cap_formula || "";
     const gainsKv = document.getElementById("gains-kv");
     if (gainsKv) {
       const cashDeriv = sp.real_cash_fmt && sp.headroom_fmt
@@ -1110,6 +1164,7 @@
       gainsKv.innerHTML =
         `<dt>Medi-Cal gains headroom</dt><dd class="${sp.headroom_neg ? "neg" : ""}">${esc(sp.headroom_fmt)}</dd>` +
         `<dt>Annual gains cap (Medi-Cal)</dt><dd>${esc(sp.cap_fmt)}</dd>` +
+        `<dt>MAGI-countable dividends subtracted (ROC excluded)</dt><dd>${esc(sp.magi_dividends_fmt || "$0")}</dd>` +
         `<dt>Realized gains (${esc(data.snapshot_year)} YTD)</dt><dd>${esc(sp.realized_fmt)}</dd>` +
         `<dt>Cash + remaining gains cap</dt><dd>${esc(cashDeriv)}</dd>` +
         `<dt>MAGI vs ceiling</dt><dd>${esc(sp.magi_fmt)} / ${esc(sp.ceiling_fmt)}</dd>` +
@@ -1240,8 +1295,9 @@
     const liqFootNote = document.getElementById("liq-foot");
     if (liqFootNote) {
       liqFootNote.textContent =
-        `Liquid total ${data.liquid_fmt} + home ${data.home_value_fmt} = net worth ${data.tnw_fmt}. ` +
-        `Available-now pool covers ${liq.years_covered} of before-65 spending.`;
+        `Liquid ${data.liquid_fmt} + Home ${data.home_value_fmt} − Mortgage ${data.mortgage_balance_fmt || "$0"} = Net worth ${data.net_worth_fmt || data.tnw_fmt}. ` +
+        `Available-now pool covers ${liq.years_covered}` +
+        (liq.denominator_fmt ? ` (at ${liq.denominator_fmt}/yr ${liq.denominator_label || "next-year Net Draw"} — same denominator as FISCO Liquidity).` : ".");
     }
 
     // Dividends panel (taxable accounts only)

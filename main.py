@@ -602,12 +602,6 @@ def compute_view_payload(
             }
         )
 
-    years_covered = (
-        f"{tot_under / spending['before65']:.1f} yrs"
-        if spending["before65"] and spending["before65"] > 0
-        else "--"
-    )
-
     div_summary = pc.dividends_summary(
         lots_copy, prices, profile, fetched_yields=bundle.get("yields")
     )
@@ -625,6 +619,16 @@ def compute_view_payload(
     if strc_row and strc_row.get("yield_pct") is not None:
         cap_proj["strc_fetched_yield_pct"] = strc_row["yield_pct"]
         cap_proj["strc_fetched_yield_source"] = strc_row.get("yield_source", "fetched")
+
+    # Item 10: One denominator for Liquidity years covered (next-year Net Draw, matching FISCO Liquidity)
+    next_yr_net = float(exp_proj["rows"][0]["net_draw"]) if exp_proj.get("rows") else 0.0
+    if next_yr_net > 0:
+        years_covered = f"{tot_under / next_yr_net:.1f} yrs"
+    elif tot_under > 0:
+        years_covered = "Full coverage"
+    else:
+        years_covered = "--"
+
     _d_pp_raw = drift.get("drift_pp")
     fi_score_obj = pc.fi_score(
         exp_proj,
@@ -635,6 +639,122 @@ def compute_view_payload(
         profile=profile,
     )
 
+    # Item 5: Verdict gate — if deterministic liquid depletes before horizon age,
+    # never display "On Track" or "FI Achieved"; cap at Building (>=60) or At Risk (<60).
+    dep_age = cap_proj.get("depleted_age")
+    end_age = cap_proj.get("end_age")
+    verdict_gated = False
+    verdict_note = ""
+    if dep_age is not None and end_age is not None and dep_age < end_age:
+        orig_verdict = fi_score_obj["verdict"]
+        if orig_verdict in ("On Track", "FI Achieved"):
+            fi_score_obj["verdict"] = "Building" if fi_score_obj["score"] >= 60.0 else "At Risk"
+            verdict_gated = True
+            verdict_note = (
+                f"Capped from {orig_verdict} to {fi_score_obj['verdict']}: "
+                f"projected liquid savings deplete at age {dep_age}, before horizon age {end_age}."
+            )
+        else:
+            verdict_note = (
+                f"Projected liquid savings deplete at age {dep_age} (horizon age {end_age})."
+            )
+    fi_score_obj["verdict_gated"] = verdict_gated
+    fi_score_obj["verdict_note"] = verdict_note
+    fi_score_obj["reconciliation_note"] = (
+        "FISCO (Financial Independence Score) measures deterministic funding ratios at expected returns; "
+        "Monte Carlo stress-tests 1,000 volatile return sequences. A strong FISCO with early depletion "
+        "or lower Monte Carlo success highlights sequence-of-returns risk."
+    )
+
+    # Item 4: Net worth = Liquid + Home - Mortgage
+    exp_in = (profile.get("expense_inputs") or {})
+    mortgage_balance = max(0.0, float(exp_in.get("mortgage_balance") or 0.0))
+    net_worth = computed["liquid"] + home_value - mortgage_balance
+    home_equity = max(0.0, home_value - mortgage_balance)
+
+    # Item 6: Accumulation / Maya assumptions note (flat salary, $0 new savings, $0 post-65 medical)
+    tax_in_eff = exp_proj.get("tax_inputs") or {}
+    wages_yr = float(tax_in_eff.get("wages_annual") or 0.0)
+    wages_end = int(tax_in_eff.get("wages_through_year") or 0)
+    accum_assumptions = ""
+    if wages_yr > 0:
+        accum_assumptions = (
+            f"Demo assumptions: flat nominal salary ({pc.fmt_usd(wages_yr)}/yr through {wages_end}, "
+            "no raises or bonuses), $0 ongoing savings contributions modeled, and $0 post-65 medical "
+            "(Medicare assumed). Real-world salary growth and ongoing savings improve the trajectory."
+        )
+    else:
+        accum_assumptions = (
+            "Demo assumptions: retired / no wage income, $0 new savings contributions, "
+            "and $0 post-65 medical (Medicare assumed)."
+        )
+
+    # Item 7: Liquid-only allocation (4 sleeves over 100% liquid) + Home context
+    liq_total = float(computed["liquid"] or 0.0)
+    liq_targets = {
+        "BTC & related": 15.0 / 80.0,
+        "Gold & silver": 15.0 / 80.0,
+        "Equities": 35.0 / 80.0,
+        "Cash & cash-like": 15.0 / 80.0,
+    }
+    liquid_allocation = []
+    for r in view3_fmt:
+        bname = r["bucket"]
+        if bname in liq_targets:
+            act_v = float(r.get("actual") or 0.0)
+            act_p = (act_v / liq_total) if liq_total > 0 else 0.0
+            tgt_p = liq_targets[bname]
+            dev_pp = (act_p - tgt_p) * 100.0
+            liquid_allocation.append({
+                "bucket": bname,
+                "actual": act_v,
+                "actual_fmt": pc.fmt_usd(act_v),
+                "actual_pct": act_p,
+                "actual_pct_fmt": f"{act_p * 100:.1f}%",
+                "target_pct": tgt_p,
+                "target_pct_fmt": f"{tgt_p * 100:.1f}%",
+                "deviation_pp": dev_pp,
+                "deviation_pp_fmt": pc.fmt_pp(dev_pp),
+                "deviation_neg": dev_pp < 0,
+            })
+    home_context = {
+        "home_value": home_value,
+        "home_value_fmt": pc.fmt_usd(home_value),
+        "mortgage_balance": mortgage_balance,
+        "mortgage_balance_fmt": pc.fmt_usd(mortgage_balance),
+        "home_equity": home_equity,
+        "home_equity_fmt": pc.fmt_usd(home_equity),
+        "home_equity_pct_nw_fmt": (
+            f"{(home_equity / net_worth) * 100:.1f}%" if net_worth > 0 else "--"
+        ),
+        "note": (
+            f"Home value {pc.fmt_usd(home_value)} minus mortgage {pc.fmt_usd(mortgage_balance)} "
+            f"= {pc.fmt_usd(home_equity)} home equity (kept separate from spendable liquid allocation)."
+        ),
+    }
+
+    # Item 8: MAGI arithmetic with MAGI-countable dividends subtracted
+    magi_div = float(div_summary.get("magi_countable_total") or 0.0)
+    base_other = float(spending.get("other") or 0.0)
+    other_incl_div = base_other + magi_div
+    ceiling_val = spending.get("ceiling")
+    if ceiling_val is not None:
+        cap_adj = max(0.0, float(ceiling_val) - other_incl_div)
+        realized_val = float(spending.get("realized") or 0.0)
+        headroom_adj = cap_adj - realized_val
+        magi_total_adj = other_incl_div + realized_val
+        realizable_adj = float(spending.get("real_cash") or 0.0) + max(0.0, headroom_adj)
+        cap_formula = (
+            f"{pc.fmt_usd(ceiling_val)} ceiling − {pc.fmt_usd(base_other)} other income "
+            f"− {pc.fmt_usd(magi_div)} MAGI-countable dividends = {pc.fmt_usd(cap_adj)} annual gains cap"
+        )
+    else:
+        cap_adj = cap
+        headroom_adj = spending.get("headroom")
+        magi_total_adj = spending.get("magi")
+        realizable_adj = spending.get("realizable")
+        cap_formula = ""
+
     persona_meta = dict(bundle.get("persona") or PERSONA_SPECS[DEFAULT_PERSONA_ID])
     return {
         "persona": persona_meta,
@@ -642,17 +762,26 @@ def compute_view_payload(
         "snapshot_year": SNAPSHOT_YEAR,
         "home_value": home_value,
         "home_value_fmt": pc.fmt_usd(home_value),
+        "mortgage_balance": mortgage_balance,
+        "mortgage_balance_fmt": pc.fmt_usd(mortgage_balance),
+        "home_equity": home_equity,
+        "home_equity_fmt": pc.fmt_usd(home_equity),
         "home_address": bundle["home_address"],
         "liquid": computed["liquid"],
         "liquid_fmt": pc.fmt_usd(computed["liquid"]),
         "tnw": computed["tnw"],
         "tnw_fmt": pc.fmt_usd(computed["tnw"]),
+        "net_worth": net_worth,
+        "net_worth_fmt": pc.fmt_usd(net_worth),
+        "assumptions_note": accum_assumptions,
         "cards": [
             {**c, "neg": pc.is_negative_figure(c["value"])}
             for c in cards
         ],
         "fi_score": fi_score_obj,
         "view3": view3_fmt,
+        "liquid_allocation": liquid_allocation,
+        "home_context": home_context,
         "drift": {
             **drift,
             "baseline_date": (bundle["drift_baseline"] or {}).get("date", "--"),
@@ -682,17 +811,26 @@ def compute_view_payload(
             "after65_base_fmt": pc.fmt_usd(spending["after65_base"]),
             "ira_fmt": pc.fmt_usd(spending["ira"]),
             "after65_allin_fmt": pc.fmt_usd(spending["after65_allin"]),
-            "realizable_fmt": pc.fmt_usd(spending["realizable"]),
+            "realizable": realizable_adj,
+            "realizable_fmt": pc.fmt_usd(realizable_adj),
             "real_cash_fmt": pc.fmt_usd(spending["real_cash"]),
-            "cap": cap,
-            "cap_fmt": pc.fmt_usd(cap),
+            "cap": cap_adj,
+            "cap_fmt": pc.fmt_usd(cap_adj),
+            "cap_formula": cap_formula,
             "cap_note": profile.get("cap_note") or "",
             "ceiling_fmt": pc.fmt_usd(spending["ceiling"]),
-            "other_fmt": pc.fmt_usd(spending["other"]),
+            "other": base_other,
+            "other_fmt": pc.fmt_usd(base_other),
+            "magi_dividends": magi_div,
+            "magi_dividends_fmt": pc.fmt_usd(magi_div),
+            "other_incl_div": other_incl_div,
+            "other_incl_div_fmt": pc.fmt_usd(other_incl_div),
             "realized_fmt": pc.fmt_usd(spending["realized"]),
-            "headroom_fmt": pc.fmt_usd(spending["headroom"]),
-            "headroom_neg": pc.is_negative_figure(pc.fmt_usd(spending["headroom"])),
-            "magi_fmt": pc.fmt_usd(spending["magi"]),
+            "headroom": headroom_adj,
+            "headroom_fmt": pc.fmt_usd(headroom_adj),
+            "headroom_neg": pc.is_negative_figure(pc.fmt_usd(headroom_adj)),
+            "magi": magi_total_adj,
+            "magi_fmt": pc.fmt_usd(magi_total_adj),
             "agi_total_fmt": pc.fmt_usd(spending["agi_total"]),
             "agi_threshold_fmt": pc.fmt_usd(spending["agi_threshold"]),
         },
@@ -703,6 +841,8 @@ def compute_view_payload(
             "total_over_fmt": pc.fmt_usd(tot_over),
             "total_liquid_fmt": pc.fmt_usd(tot_under + tot_over),
             "years_covered": years_covered,
+            "denominator_fmt": pc.fmt_usd(next_yr_net),
+            "denominator_label": "next-year Net Draw",
         },
         "lots": ui_lots,
         "dividends": div_summary,
@@ -1109,13 +1249,12 @@ def _render_shell(
       <nav class="nav">
         <a href="/"{demo_cls}>Overview</a>
         {extra_nav}
-        <a href="/install"{install_cls}>How it works / Install</a>
+        <a href="/install"{install_cls}>Install FI Math</a>
       </nav>
       {sidebar_extra}
       <div class="sidebar-foot">
-        Synthetic <strong>{_esc(SAMPLE_LABEL)}</strong> sample computed by
-        <code>portfolio_calc.py</code>.<br>
-        Edits stay in your browser session only &mdash; no accounts or database.<br>
+        Interactive sandbox on synthetic <strong>{_esc(SAMPLE_LABEL)}</strong>.<br>
+        Edits stay in this browser tab only &mdash; no accounts, uploads, or database.<br>
         <a href="{_esc(REPO_URL)}" target="_blank" rel="noopener noreferrer">GitHub repository</a>
       </div>
     </aside>
@@ -1131,10 +1270,8 @@ def _render_shell(
       </div>
       <main class="content">
         <div class="demo-banner" role="note">
-          <strong>SAMPLE DATA &mdash; {_esc(SAMPLE_LABEL).upper()}:</strong>
-          Fictional portfolio for demo purposes. Your edits live in this browser
-          session only and reset on reload. Your real portfolio belongs in your own
-          private Muse Space &mdash; see <a href="/install">How it works</a>.
+          <strong>SANDBOX SAMPLE DATA &mdash; {_esc(SAMPLE_LABEL).upper()}:</strong>
+          Fictional sample portfolios (snapshot {_esc(SNAPSHOT_DATE.isoformat())}). Edits stay in this browser tab only and reset on reload; Refresh quotes fetches live Yahoo prices for sample tickers without saving anything. Want the private desktop app? See <a href="/install">Install FI Math</a>.
         </div>
         <div id="status-stack" class="status-stack" aria-live="polite"></div>
         {body_html}
@@ -1215,7 +1352,7 @@ def render_demo_page(
     payload_json = _safe_json_for_script(initial)
 
     extra_nav = """
-        <a class="nav-sub" href="#sec-fi-score">FI Score</a>
+        <a class="nav-sub" href="#sec-fi-score">FISCO</a>
         <a class="nav-sub" href="#sec-expenses">Expenses</a>
         <a class="nav-sub" href="#sec-capacity">Capacity</a>
         <a class="nav-sub" href="#sec-liquidity">Liquidity</a>
@@ -1235,13 +1372,37 @@ def render_demo_page(
         "</option>"
         for a in bundle["accounts"]
     )
-    ticker_hints = ", ".join(sorted(bundle["allowed_tickers"]) + ["CASH_USD"])
+    ticker_hints = ", ".join(sorted(bundle["allowed_tickers"]) + ["Cash (USD)"])
     switcher_html = _render_persona_switcher(active_pid, persona_summaries)
     horizon_age = initial["capacity"]["end_age"]
     fam_size = bundle["profile"].get("family_size") or 2
 
-    # Exact app panel order (v2 iteration 8):
-    # Overview -> FI Score -> Expenses -> Capacity -> Liquidity -> Holdings ->
+    # Build 3-persona comparison rows (Item 13)
+    compare_rows_list = []
+    for p in persona_summaries:
+        sc = p.get("score")
+        sc_str = f"{sc:.1f}" if isinstance(sc, (int, float)) else "--"
+        compare_rows_list.append(
+            "<tr>"
+            f"<td><strong>{_esc(p['name'])}</strong> (age {_esc(str(p['age']))})</td>"
+            f'<td class="num">{_esc(str(p.get("horizon") or 75))}</td>'
+            f'<td class="num">{_esc(p.get("net_worth_fmt") or "--")}</td>'
+            f'<td class="num">{_esc(p.get("liquid_fmt") or "--")}</td>'
+            f'<td class="num">{_esc(p.get("mortgage_balance_fmt") or "$0")}</td>'
+            f'<td class="num"><strong>{_esc(sc_str)}</strong> &middot; {_esc(p.get("verdict") or p.get("stage") or "")}</td>'
+            f'<td>{_esc(p.get("subtitle") or "")}</td>'
+            "</tr>"
+        )
+    compare_rows_html = "".join(compare_rows_list)
+
+    verdict_note_html = (
+        f'<div class="demo-banner" id="demo-fisco-verdict-note" role="note">{_esc(initial["fi_score"]["verdict_note"])}</div>'
+        if initial["fi_score"].get("verdict_note")
+        else '<div class="demo-banner hidden" id="demo-fisco-verdict-note" role="note"></div>'
+    )
+
+    # Exact app panel order:
+    # Overview -> FISCO -> Expenses -> Capacity -> Liquidity -> Holdings ->
     # Dividends -> Allocation -> Drift -> MAGI -> Upload -> Backup -> How This Works.
     body = f"""
       {switcher_html}
@@ -1250,8 +1411,8 @@ def render_demo_page(
           <div class="ov-persona-row">
             <span class="ov-persona-avatar" id="ov-persona-avatar">{active_persona['avatar_svg']}</span>
             <div>
-              <h1>Net worth &mdash; <span id="hdr-tnw">{_esc(initial['tnw_fmt'])}</span></h1>
-              <div class="ov-persona-tag" id="ov-persona-tag">{_esc(active_persona['name'])} (age {_esc(str(active_persona['age']))}) &middot; {_esc(active_persona['stage'])} &middot; horizon age {_esc(str(horizon_age))}</div>
+              <h1>Net worth &mdash; <span id="hdr-tnw">{_esc(initial['net_worth_fmt'])}</span></h1>
+              <div class="ov-persona-tag" id="ov-persona-tag">{_esc(active_persona['name'])} (age {_esc(str(active_persona['age']))}) &middot; {_esc(active_persona['stage'])} &middot; horizon age {_esc(str(horizon_age))} &middot; Liquid + Home &minus; Mortgage</div>
             </div>
           </div>
         </div>
@@ -1264,13 +1425,13 @@ def render_demo_page(
       <p class="header-sub" id="hdr-sub">
         Sample persona: {_esc(active_persona['name'])} (age {_esc(str(active_persona['age']))}, family of {_esc(str(fam_size))}, horizon age {_esc(str(horizon_age))}) &middot;
         {_esc(active_persona['subtitle'])} &middot;
-        Snapshot {_esc(SNAPSHOT_DATE.isoformat())} &middot;
-        Record-keeping view only (never executes trades).
+        Sample snapshot {_esc(SNAPSHOT_DATE.isoformat())} &middot;
+        Sandbox only (never executes trades or saves edits).
       </p>
       <div class="rolling-banner" id="demo-rolling-banner" role="note">
-        <strong>A rolling tracker, not a lifetime forecast</strong> &mdash; FI Math &mdash; rolling calculator. Horizon: minimum age 75, then rolls two decades ahead (<code>age + 20</code>): 30 &rarr; 75, 59 &rarr; 79, 70 &rarr; 90, 79 &rarr; 99.
+        <strong>A rolling tracker, not a lifetime forecast</strong> &mdash; FI Math &mdash; rolling calculator. Horizon: minimum age 75, then rolls two decades ahead (age + 20): 30 &rarr; 75, 59 &rarr; 79, 70 &rarr; 90, 79 &rarr; 99.
       </div>
-      {_guide_note_html("One number first: Net worth, split Liquid vs Home. The home is real wealth but it does not pay grocery bills, so the app never lets it hide inside Liquid. Every figure is computed from holdings &mdash; edit a quantity and watch this page move.", "overview")}
+      {_guide_note_html("One number first: Net worth = Liquid + Home &minus; Mortgage. The home is real wealth but it does not pay grocery bills, so the app never lets it hide inside Liquid. Every figure is computed live from sample holdings &mdash; edit a quantity and watch this page move.", "overview")}
 
       <section class="cards" id="cards-grid" aria-label="Key figures">
         <div class="card">
@@ -1284,41 +1445,73 @@ def render_demo_page(
           <div class="card-detail">{_esc(bundle['home_address'])}</div>
         </div>
         <div class="card">
+          <div class="card-title">Mortgage</div>
+          <div class="card-value">{_esc(initial['mortgage_balance_fmt'])}</div>
+          <div class="card-detail">netted from Net worth (Home equity {_esc(initial['home_equity_fmt'])})</div>
+        </div>
+        <div class="card">
           <div class="card-title">Medi-Cal gains headroom</div>
           <div class="card-value">{_esc(initial['spending']['headroom_fmt'])}</div>
-          <div class="card-detail">of the {_esc(initial['spending']['cap_fmt'])} cap (Medi-Cal)</div>
+          <div class="card-detail">of the {_esc(initial['spending']['cap_fmt'])} annual gains cap (dividends subtracted)</div>
         </div>
         <div class="card">
           <div class="card-title">Drift YTD</div>
           <div class="card-value">{_esc(initial['drift']['drift_pp_fmt'])}</div>
-          <div class="card-detail">actual {_esc(initial['drift']['actual_ytd_fmt'])} vs standard {_esc(initial['drift']['standard_ytd_fmt'])}</div>
+          <div class="card-detail">actual {_esc(initial['drift']['actual_ytd_fmt'])} vs STANDARD {_esc(initial['drift']['standard_ytd_fmt'])} (+ ahead, &minus; behind)</div>
         </div>
       </section>
 
-      <div id="demo-ov-fi-score" class="fi-score-summary" aria-label="Financial Independence Score summary">
+      <div id="demo-ov-fi-score" class="fi-score-summary" aria-label="FISCO (Financial Independence Score) summary">
         <div class="fi-score-big">{_esc(str(initial['fi_score']['score']))}<span class="fi-score-denom">/100</span></div>
         <div class="fi-score-meta">
-          <div class="fi-score-verdict">Financial Independence Score &mdash; {_esc(initial['fi_score']['verdict'])}</div>
+          <div class="fi-score-verdict">FISCO (Financial Independence Score) &mdash; {_esc(initial['fi_score']['verdict'])}</div>
           <div class="fi-definition" style="margin:0">{_esc(initial['fi_score']['definition'])}</div>
           <span class="fi-mc-badge" id="demo-ov-mc-badge">Monte Carlo confidence badge</span>
-          <a href="#sec-fi-score">See score detail &rarr;</a>
+          <a href="#sec-fi-score">See FISCO breakdown &rarr;</a> &middot; <a href="#fisco-explained">FISCO Explained</a>
         </div>
       </div>
 
-      <section class="panel" id="sec-fi-score" data-panel="fi_score" aria-label="FI Score">
-        <h2>FI Score</h2>
+      <section class="panel" id="sec-fi-score" data-panel="fi_score" aria-label="FISCO">
+        <h2>FISCO</h2>
         <p class="fi-definition">{_esc(initial['fi_score']['definition'])}</p>
         <p class="panel-note" id="demo-fi-score-sub">
-          10 weighted items totaling 100 &mdash; deterministic score over rolling horizon max(75, age + 20).
+          10 weighted items totaling 100 &mdash; deterministic funding score over rolling horizon max(75, age + 20).
         </p>
+        {verdict_note_html}
+        <p class="footer-note" id="demo-fisco-reconcile">{_esc(initial['fi_score']['reconciliation_note'])}</p>
         <div id="demo-fi-score-list" class="fi-score-list"></div>
+        <div class="demo-banner" id="demo-not-advice" role="note" style="margin-top:12px">
+          <strong>Planning estimates only &mdash; not financial, tax, legal, or investment advice.</strong>
+          All figures below use fictional sample personas with fixed growth, inflation, and tax assumptions.
+          <a href="#fisco-explained">Read FISCO Explained &rarr;</a>
+        </div>
+        <details class="guide-note" id="persona-compare-details" open style="margin-top:10px">
+          <summary>Compare all three sample personas &amp; assumptions</summary>
+          <div class="table-wrap" style="margin-top:8px">
+            <table id="persona-compare-table">
+              <thead>
+                <tr>
+                  <th>Persona</th>
+                  <th class="num">Horizon age</th>
+                  <th class="num">Net worth</th>
+                  <th class="num">Liquid</th>
+                  <th class="num">Mortgage</th>
+                  <th class="num">FISCO &amp; Verdict</th>
+                  <th>Key assumptions</th>
+                </tr>
+              </thead>
+              <tbody>{compare_rows_html}</tbody>
+            </table>
+          </div>
+        </details>
       </section>
 
       <section class="panel" id="sec-expenses" data-panel="expenses" aria-label="Expense projection">
         <h2>Expenses</h2>
         <p class="panel-note" id="demo-exp-summary">
-          Expense Projection &middot; Six buckets (Living, Travel, Education for 2 sample children from age 18, Medical until 65/Medicare, Property tax &mdash; all inflated 6%/yr &mdash; plus optional fixed-nominal Mortgage P&amp;I, never inflated) + federal/CA Tax gross-up (tax brackets indexed 3%/yr via <code>tax_index_pct</code>, separate from expense inflation) over rolling horizon max(75, age + 20). Age-65 row highlighted.
+          Expense Projection &middot; Six categories (Living, Travel, Education for sample children ages 18&ndash;21, Medical until 65/Medicare, Property tax &mdash; all inflated 6%/yr &mdash; plus optional fixed-nominal Mortgage P&amp;I, never inflated) + grossed-up federal &amp; California Tax (tax brackets indexed 3%/yr, separate from expense inflation) over rolling horizon max(75, age + 20). Age-65 row highlighted.
         </p>
+        <p class="footer-note" id="demo-exp-assumptions">{_esc(initial['assumptions_note'])}</p>
         <p class="footer-note" id="demo-mort-summary"></p>
         <div class="chart-wrap" id="demo-exp-chart"></div>
         <div class="table-wrap" style="max-height:340px;overflow-y:auto">
@@ -1347,8 +1540,9 @@ def render_demo_page(
       <section class="panel" id="sec-capacity" data-panel="capacity" aria-label="Capacity and Monte Carlo">
         <h2>Capacity</h2>
         <p class="panel-note">
-          Capacity &amp; Monte Carlo &middot; Five buckets grow (BTC 8% &middot; Gold 2% &middot; Equities 6% &middot; Cash 0% idle + STRC 10% ROC &middot; Home 2%, home never drawn; remaining mortgage balance netted from net worth), yearly rebalance to STANDARD, taxable first, RMD on prior year-end IRA balance (IRS basis) starting at age 75.
+          Capacity &amp; Monte Carlo &middot; Five buckets grow (BTC 8% &middot; Gold 2% &middot; Equities 6% &middot; Cash 0% idle + STRC 10% ROC assumption &middot; Home 2%, home never drawn; remaining mortgage balance netted from Net worth), yearly rebalance to STANDARD, taxable first, RMD on prior year-end IRA balance (IRS basis) starting at age 75.
         </p>
+        <p class="footer-note" id="demo-cap-assumptions">{_esc(initial['assumptions_note'])}</p>
         <p class="footer-note" id="demo-strc-note"></p>
         <div class="demo-banner" id="demo-cap-verdict" role="status"></div>
         <div class="chart-wrap" id="demo-cap-chart"></div>
@@ -1363,9 +1557,9 @@ def render_demo_page(
                 <th class="num">From taxable</th>
                 <th class="num">From IRA</th>
                 <th class="num">RMD</th>
-                <th class="num">Liquid</th>
-                <th class="num">Home</th>
-                <th class="num">Net worth</th>
+                <th class="num">EOY Liquid</th>
+                <th class="num">EOY Home</th>
+                <th class="num">EOY Net worth</th>
               </tr>
             </thead>
             <tbody id="demo-cap-body"></tbody>
@@ -1378,7 +1572,7 @@ def render_demo_page(
         <div class="cards" id="demo-mc-cards" style="margin-bottom:10px"></div>
         <div class="chart-wrap" id="demo-mc-chart"></div>
         <p class="footer-note">
-          Assumptions: independent normal annual draws per bucket (vols BTC 50% / Gold 15% / Equities 16% / Cash 0% / Home 5%, inflation SD 2%), yearly rebalance to STANDARD, same expense/mortgage/tax/taxable-first/RMD-at-75 model.
+          Assumptions: independent normal annual draws per bucket (volatility: BTC 50% / Gold 15% / Equities 16% / Cash 0% / Home 5%, inflation SD 2%), yearly rebalance to STANDARD, same expense, mortgage, tax, taxable-first, and age-75 RMD rules.
         </p>
       </section>
 
@@ -1390,7 +1584,7 @@ def render_demo_page(
             <button type="button" class="btn btn-sm" id="btn-demo-liq-collapse">Collapse all</button>
           </div>
         </div>
-        <p class="panel-explainer">Available now = Cash + Taxable + HSA accounts reachable before age 59&frac12; without penalty. Unlocks 59&frac12; = Traditional &amp; Roth IRAs (penalty-free at 59&frac12;; RMDs start at 75). Home equity is never counted as liquid.</p>
+        <p class="panel-explainer">Available now = Cash + Taxable + HSA accounts reachable before age 59&frac12; without penalty. Unlocks 59&frac12; = Traditional &amp; Roth IRAs (penalty-free at 59&frac12;; RMDs start at 75). Home equity is never counted as liquid. Years covered uses the same next-year Net Draw denominator as FISCO Liquidity.</p>
         {_guide_note_html("Net worth is not access. Cash, taxable, and HSA money is available now; Traditional and Roth IRA money unlocks at 59&frac12;. Grouped by when you can touch it, so rich-on-paper cannot disguise a thin bridge to 59&frac12;.", "liquidity")}
         <div class="table-wrap">
           <table>
@@ -1414,9 +1608,9 @@ def render_demo_page(
       <section class="panel" id="sec-holdings" data-panel="holdings" aria-label="Editable holdings">
         <div class="panel-head-row">
           <h2>Holdings &amp; Home Value (Editable)</h2>
-          <span class="muted small-text">Changes stay in this browser session only.</span>
+          <span class="muted small-text">Sandbox edits stay in this browser tab only.</span>
         </div>
-        {_guide_note_html("The whole method in one table. Edit, add, delete, refresh, reset &mdash; every view recomputes through the same <code>portfolio_calc</code> core. Edits live in the browser session only; nothing is stored on this server.", "holdings")}
+        {_guide_note_html("The whole method in one table. Edit, add, delete, refresh quotes, or reset &mdash; every view recomputes live in this sandbox. Nothing is saved on the server; reload or click Reset to return to the sample.", "holdings")}
 
         <div class="home-edit-row">
           <label for="input-home-value">
@@ -1468,7 +1662,7 @@ def render_demo_page(
             </div>
           </div>
           <p class="footer-note">
-            Sample tickers with live quote support: <code>{_esc(ticker_hints)}</code>.
+            Sample tickers with live quote support: {_esc(ticker_hints)}.
           </p>
         </div>
       </section>
@@ -1507,7 +1701,24 @@ def render_demo_page(
 
       <section class="panel" id="sec-allocation" data-panel="allocation" aria-label="Allocation vs standard">
         <h2>Allocation</h2>
-        {_guide_note_html("The STANDARD (15 / 15 / 35 / 15 / 20) is a specific way to look at a portfolio, not a prediction. Five buckets, each with a job: BTC &amp; related (15%) the growth sleeve, sized to matter without breaking the plan; gold &amp; silver (15%) the hedge; equities (35%) the engine; cash &amp; cash-like (15%) the spending buffer, years of expenses never sold into a down market; real estate (20%) the home, counted in net worth, kept separate from spendable money. Deviation is percentage points; rebalance dollars bring a bucket back to target. Display only &mdash; never places orders.", "allocation")}
+        {_guide_note_html("The STANDARD (15 / 15 / 35 / 15 / 20) is a target mix, not a prediction. Five buckets, each with a job: BTC &amp; related (15%) the growth sleeve; gold &amp; silver (15%) the hedge; equities (35%) the engine; cash &amp; cash-like (15%) the spending buffer; real estate (20%) the home, shown separately from spendable liquid money. Deviation is percentage points (+ overweight, &minus; underweight). Display only &mdash; never places orders.", "allocation")}
+        <p class="panel-note" id="alloc-home-context">{_esc(initial['home_context']['note'])}</p>
+        <h3>Liquid-only allocation (spendable + IRA sleeves = 100%)</h3>
+        <div class="table-wrap" id="alloc-liquid-wrap" style="margin-bottom:14px">
+          <table>
+            <thead>
+              <tr>
+                <th>Liquid bucket</th>
+                <th class="num">Actual $</th>
+                <th class="num">Actual % of liquid</th>
+                <th class="num">STANDARD liquid %</th>
+                <th class="num">Deviation</th>
+              </tr>
+            </thead>
+            <tbody id="alloc-liquid-tbody"></tbody>
+          </table>
+        </div>
+        <h3>Total portfolio vs STANDARD (including home)</h3>
         <div class="chart-legend">
           <span class="legend-item"><span class="swatch" style="background:var(--target-bar);"></span> Target %</span>
           <span class="legend-item"><span class="swatch" style="background:var(--actual-bar);"></span> Actual %</span>
@@ -1537,10 +1748,10 @@ def render_demo_page(
           <h2>Drift</h2>
           <label class="toggle-label">
             <input type="checkbox" id="toggle-standard" checked>
-            <span>Show standard</span>
+            <span>Show STANDARD</span>
           </label>
         </div>
-        {_guide_note_html("Did you beat your own standard, or just ride the market? The standard line is the same starting money grown at the target mix&rsquo;s returns. Actual above standard means your holdings beat the plan; below means the plan was the better portfolio. The toggle hides the standard.", "drift")}
+        {_guide_note_html("Did you beat your own standard, or just ride the market? The STANDARD line grows the same starting portfolio at the target mix&rsquo;s returns. Positive (+) drift means your holdings are ahead of STANDARD; minus (&minus;) means behind.", "drift")}
         <p class="panel-note" id="drift-note">
           Baseline from the first row of the bundled {SNAPSHOT_YEAR} drift log.
           Today&rsquo;s point updates live from your edits.
@@ -1551,18 +1762,19 @@ def render_demo_page(
 
       <section class="panel" id="sec-magi" data-panel="magi" aria-label="MAGI and Medi-Cal gains headroom">
         <h2>MAGI</h2>
-        {_guide_note_html("Realized capital gains are the lever you control. The annual gains cap is derived &mdash; 138% FPL MAGI ceiling for a family of 2 ($29,864) minus other income &mdash; never hardcoded. Medi-Cal is opportunistic and never constrains living.", "gains")}
+        {_guide_note_html("Realized capital gains are the lever you control. Annual gains cap = Medi-Cal MAGI ceiling minus other income minus MAGI-countable dividends (return-of-capital distributions excluded). Medi-Cal is opportunistic and never constrains living.", "gains")}
+        <p class="panel-note" id="magi-formula-line">{_esc(initial['spending'].get('cap_formula') or '')}</p>
         <dl class="kv" id="gains-kv"></dl>
         <p class="footer-note" id="magi-line"></p>
       </section>
 
       <section class="panel" id="sec-upload" data-panel="upload" aria-label="Upload and templates">
         <h2>Upload &amp; Templates</h2>
+        <div class="demo-banner" role="note" style="margin-bottom:10px">
+          <strong>Privacy warning:</strong> Never upload or paste real account numbers, Social Security numbers, or login credentials into a public website or AI chatbot. Always hide or redact personal identifiers before sharing screenshots, and only import real holdings into your private local FI Math desktop app.
+        </div>
         <p class="panel-note">
-          <strong>Easiest path &mdash; use an AI chatbot:</strong> take screenshots of your bank and brokerage accounts
-          (hide account numbers if you are a privacy maximalist), paste them into an AI chatbot, and ask it to cast
-          your holdings into the CSV template (<code>bank, account, account_type, asset, shares, cost_per_share, acquired_date, sold_date, sale_price_per_share</code>)
-          and your assumptions into the v2 settings JSON template.
+          <strong>Quick setup tip:</strong> in the local desktop app, you can convert redacted brokerage screenshots into the CSV holdings template and settings JSON template, then import both locally on your computer.
         </p>
         <div class="action-bar" style="margin-bottom:10px">
           <a class="btn btn-primary" href="/api/export.csv" id="btn-download-sample-csv">Download sample CSV (plaintext)</a>
@@ -1570,68 +1782,69 @@ def render_demo_page(
           <a class="btn" href="{_esc(REPO_URL)}/tree/main/sample-data" target="_blank" rel="noopener noreferrer">Sample templates on GitHub</a>
         </div>
         <p class="footer-note">
-          Plaintext CSV and settings JSON downloads are <strong>not encrypted</strong> &mdash; they export the synthetic sample dataset in exact v2 schema so you can import both into the local FI Math (FIMA) app and reproduce this exact dashboard. Uploads are disabled on this stateless public demo.
+          Plaintext CSV and settings JSON downloads are <strong>not encrypted</strong> &mdash; they export this fictional sample persona so you can test importing into your local FI Math app. Uploads are disabled on this stateless public sandbox.
         </p>
       </section>
 
-      <section class="panel" id="sec-backup" data-panel="backup" aria-label="Encrypted backup and reset">
+      <section class="panel" id="sec-backup" data-panel="backup" aria-label="Encrypted backup walkthrough">
         <h2>Backup</h2>
         <p class="panel-note">
-          In the local FI Math (FIMA) desktop app, single-file encrypted backup (<code>.rpb</code>, AES-256-GCM + passphrase) saves all holdings, settings, expense/tax/growth/volatility inputs, drift log, and prices to your cloud-synced folder (legacy backup folders also restore). You can also reset local app data via <strong>Erase all data</strong> (typed confirmation; encrypted backups in your folder are never touched).
+          In the local FI Math desktop app, your entire portfolio and settings save into one encrypted file (AES-256-GCM + your passphrase):
         </p>
+        <ol class="small-text" style="margin:6px 0 12px 20px;line-height:1.6">
+          <li><strong>Pick a folder:</strong> choose a local or cloud-synced folder (OneDrive, Dropbox, Google Drive) where your encrypted backup lives.</li>
+          <li><strong>Enter a passphrase:</strong> used to encrypt locally &mdash; never stored on disk and never transmitted.</li>
+          <li><strong>Run encrypted backup:</strong> writes a single encrypted backup file, verifies it decrypts cleanly, and prunes older backup files so only the latest verified copy stays in the folder.</li>
+        </ol>
         <div class="action-bar" style="margin-bottom:10px">
-          <button type="button" class="btn" disabled title="Available in the local app only">Run encrypted backup (local app only)</button>
+          <button type="button" class="btn" disabled title="Available in the local desktop app only">Run encrypted backup (local app only)</button>
         </div>
       </section>
 
       <section class="panel" id="sec-how" data-panel="how" aria-label="How this works">
         <h2>How This Works</h2>
 
-        <h3>Install</h3>
+        <h3>Install FI Math</h3>
         <p class="panel-note">
-          Download the latest Windows installer from
-          <a href="{_esc(REPO_URL)}/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a>
-          (no Python install needed; everything stays on your computer), or paste the prompt on
-          <a href="/install#paste-prompt">/install</a> into Meta Muse to build your own private Space.
-          Sample templates live at
-          <a href="{_esc(REPO_URL)}/tree/main/sample-data" target="_blank" rel="noopener noreferrer">github.com/ashutoshmjain/portfolio-app/tree/main/sample-data</a>.
+          Download the signed-release-ready Windows desktop installer (<strong>v2.0.0 .exe</strong>, no Python required, everything stays on your computer) from
+          <a href="{_esc(REPO_URL)}/releases/tag/v2.0.0" target="_blank" rel="noopener noreferrer">GitHub Releases (v2.0.0)</a>,
+          or open <a href="/install">Install FI Math</a> for SmartScreen guidance, SHA-256 verification, and developer options.
         </p>
 
         <h3>Guide</h3>
         <p class="panel-note" data-guide="how">
-          The repo is the method. <strong>FI Math (FIMA)</strong> is a read-only record-keeping and planning tool &mdash; it never executes trades and never uploads your real portfolio.
-          Start by reviewing <strong>Overview</strong> (Net worth, Liquid, Home, Medi-Cal gains headroom, Drift YTD, and FI Score summary with Monte Carlo confidence badge),
-          then inspect <strong>FI Score</strong> (10 weighted items totaling 100) and <strong>Expenses</strong> (Expense Projection: 6 categories &mdash; Living, Travel, Education, Medical until 65/Medicare, Property tax, all inflated, plus optional fixed-nominal Mortgage P&amp;I, never inflated, with federal/CA Tax gross-up indexed at <code>tax_index_pct</code>, default 3%).
-          <strong>Capacity</strong> grows the five buckets (Cash reflects STRC ROC yield + idle cash), nets remaining mortgage balance from net worth, rebalances yearly to STANDARD, draws taxable first, applies RMD on prior year-end IRA balance (IRS basis) starting at age 75, and runs 1,000 seeded Monte Carlo paths.
-          <strong>Liquidity</strong> separates money available now from IRA money locked until 59&frac12; (expandable to holdings and cash).
-          <strong>Holdings</strong> lets you edit quantities or home value in this session; <strong>Dividends</strong> tracks taxable-account distributions (MAGI-countable excluding ROC); <strong>Allocation</strong> compares actual vs STANDARD; <strong>Drift</strong> plots logged closes only with honest gaps; <strong>MAGI</strong> tracks Medi-Cal gains headroom, cash + remaining gains cap, and the after-65 AGI guardrail (IRMAA / tax planning).
+          The repo is the method. <strong>FI Math (FIMA)</strong> is a read-only record-keeping and retirement planning calculator &mdash; it never executes trades and never uploads your real portfolio.
+          Start with <strong>Overview</strong> (Net worth = Liquid + Home &minus; Mortgage, Medi-Cal gains headroom, Drift YTD, and your FISCO summary),
+          then inspect <strong>FISCO</strong> (10 weighted items totaling 100), <strong>Expenses</strong> (6 categories + grossed-up federal &amp; California Tax indexed at 3%/yr, yielding Gross incl. tax and Net Draw),
+          and <strong>Capacity</strong> (5 growth buckets, yearly rebalance to STANDARD, taxable-first draws, age-75 RMD on prior year-end IRA balance, and 1,000 Monte Carlo paths).
+          <strong>Liquidity</strong> shows available now vs locked until 59&frac12; using the same next-year Net Draw denominator; <strong>Holdings</strong> lets you test edits in this sandbox; <strong>Dividends</strong> tracks taxable-account distributions (MAGI-countable excluding return of capital); <strong>Allocation</strong> shows liquid-only mix plus home context; <strong>Drift</strong> compares actual YTD vs STANDARD; <strong>MAGI</strong> shows Medi-Cal gains headroom with dividends subtracted.
         </p>
 
         <h3>A rolling tracker, not a lifetime forecast</h3>
         <p class="panel-note">
-          <strong>FI Math &mdash; rolling calculator.</strong> Horizon: minimum age 75, then rolls two decades ahead (<code>age + 20</code>) &mdash; examples: <strong>30 &rarr; 75</strong>, <strong>59 &rarr; 79</strong>, <strong>70 &rarr; 90</strong>, <strong>79 &rarr; 99</strong>. Every year you stay on track, the two-decade window rolls forward with you rather than pretending to forecast a fixed end-of-life date.
+          <strong>FI Math &mdash; rolling calculator.</strong> Horizon: minimum age 75, then rolls two decades ahead (age + 20) &mdash; examples: <strong>30 &rarr; 75</strong>, <strong>59 &rarr; 79</strong>, <strong>70 &rarr; 90</strong>, <strong>79 &rarr; 99</strong>. Every year you stay on track, the two-decade window rolls forward with you rather than pretending to forecast a fixed end-of-life date.
         </p>
 
-        <h3>FI Score formula (deterministic, 100 points)</h3>
+        <h3 id="fisco-explained">FISCO Explained (Financial Independence Score, 0&ndash;100)</h3>
         <p class="fi-definition">FI is when you are able to support yourself without a full time paying job.</p>
         <p class="panel-note">
-          Purely deterministic (Monte Carlo success rate is shown alongside as a confidence badge only). Planning runs over a rolling horizon <code>end age = max(75, age + 20)</code> (age 30 &rarr; 75, 59 &rarr; 79, 70 &rarr; 90, 79 &rarr; 99; RMD Uniform Lifetime Table extended to age 120). Claims are discounted to present value at the blended liquid growth rate (first year undiscounted): <strong>Living &amp; groceries (20)</strong>, <strong>Tax (5)</strong>, <strong>Property tax (5)</strong>, and <strong>Travel (5)</strong> over the rolling horizon; <strong>Medical (15)</strong> till age 65; <strong>Mortgage (15)</strong> and <strong>Education (10)</strong> for their full remaining obligation even past the horizon (funded, not paid fraction). Funding uses two pro-rata passes: pre-65 claims draw from the non-IRA pool (Cash + Taxable + HSA + PV pre-65 other income); post-65 claims draw from the IRA pool (Traditional + Roth + PV 65+ other income) plus any non-IRA surplus (zero need = full weight). <strong>Cash flow (10)</strong> scores <code>min(1, true cash / next year net) &times; 10</code> using non-IRA <code>CASH_USD</code> only. <strong>Liquidity (5)</strong> scores <code>min(1, (available now / next year net) / 5) &times; 5</code> covering the next 5 years including travel. <strong>Allocation / drift (10)</strong> scores 5 at 0pp, +5pp = 10 (rewarded outperformance), &minus;5pp = 0. Verdict bands: <strong>90+ FI Achieved</strong>, <strong>75+ On Track</strong>, <strong>60+ Building</strong>, <strong>&lt;60 At Risk</strong>.
+          <strong>FISCO</strong> is a purely deterministic 100-point score (Monte Carlo success rate is shown alongside as a separate confidence badge, never added into FISCO). Planning runs over a rolling horizon of <strong>max(75, age + 20)</strong> with IRS Uniform Lifetime Table RMDs extended to age 120. Claims are discounted to present value at the blended liquid growth rate (first year undiscounted): <strong>Living &amp; groceries (20)</strong>, <strong>Tax (5)</strong>, <strong>Property tax (5)</strong>, and <strong>Travel (5)</strong> over the rolling horizon; <strong>Medical (15)</strong> until age 65; <strong>Mortgage (15)</strong> and <strong>Education (10)</strong> for their full remaining obligation even past the horizon. Funding uses two pro-rata passes: pre-65 claims draw from non-IRA funds (Cash + Taxable + HSA + pre-65 other income); post-65 claims draw from IRAs + 65+ other income plus any non-IRA surplus. <strong>Cash flow (10)</strong> scores true non-IRA cash vs next-year Net Draw. <strong>Liquidity (5)</strong> scores available-now funds vs 5 years of next-year Net Draw. <strong>Allocation / drift (10)</strong> scores 5 at 0pp, +5pp = 10, &minus;5pp = 0. Verdict bands: <strong>90+ FI Achieved</strong>, <strong>75+ On Track</strong>, <strong>60+ Building</strong>, <strong>&lt;60 At Risk</strong> &mdash; gated so any plan whose projected liquid balance depletes before the horizon age is never labeled On Track or FI Achieved.
         </p>
 
         <h3>Opinionated framework</h3>
         <ul class="small-text" style="margin:6px 0 12px 18px;line-height:1.6">
-          <li><strong>Standardized allocation hunting most diversified:</strong> STANDARD targets 15% BTC &amp; related (BTC, IBIT, FBTC, TBIT, MSTR, etc.), 15% Gold &amp; silver, 35% Equities, 15% Cash &amp; cash-like (with optional STRC ROC yield), and 20% Real Estate (home).</li>
+          <li><strong>Standardized allocation hunting most diversified:</strong> STANDARD targets 15% BTC &amp; related (BTC, IBIT, FBTC, TBIT, MSTR, etc.), 15% Gold &amp; silver, 35% Equities, 15% Cash &amp; cash-like (with optional STRC ROC yield assumption), and 20% Real Estate (home).</li>
           <li><strong>STANDARD YTD drift benchmark:</strong> <code>0.15 &times; (0.6 &times; BTC + 0.4 &times; MSTR) + 0.15 &times; GLD + 0.35 &times; VTI + 0.15 &times; (0.05 &times; days/365) + 0.20 &times; RE</code>, anchored to unadjusted Yahoo Finance closes on the first trading day on or after Jan 1 (never dividend-adjusted closes).</li>
-          <li><strong>No bonds &mdash; bonds are dead:</strong> fixed-income duration is deliberately omitted in favor of real assets, equities, and liquid cash/STRC buffer.</li>
+          <li><strong>No bonds &mdash; bonds are dead:</strong> fixed-income duration is deliberately omitted in favor of real assets, equities, and a liquid cash/STRC buffer.</li>
           <li><strong>Major expense brackets:</strong> Living, Travel, Education (ages 18&ndash;21), Medical (drops at 65/Medicare), Property tax, and optional fixed-nominal Mortgage P&amp;I.</li>
           <li><strong>Sweat the IRA to 75:</strong> let tax-advantaged compounding run untouched as long as possible, drawing <strong>taxable first</strong> and touching the IRA only when taxable is exhausted or RMDs begin at 75 &mdash; RMD on prior year-end IRA balance (IRS basis).</li>
           <li><strong>0% LTCG band:</strong> federal long-term capital gains up to the 0% threshold keep realized-gain taxes minimal while funding living expenses.</li>
-          <li><strong>Medi-Cal opportunistic:</strong> Medi-Cal / 138% FPL MAGI tracking is an optional opportunistic plugin concern, never a core planning pillar.</li>
+          <li><strong>Medi-Cal opportunistic:</strong> Medi-Cal / 138% FPL MAGI tracking is an optional opportunistic concern, never a core planning pillar.</li>
         </ul>
 
         <div class="action-bar">
-          <a class="btn btn-primary" href="/install#paste-prompt">Open Meta Muse paste prompt</a>
-          <a class="btn" href="{_esc(REPO_URL)}/releases/latest" target="_blank" rel="noopener noreferrer">Download Windows app (Releases)</a>
+          <a class="btn btn-primary" href="{_esc(REPO_URL)}/releases/tag/v2.0.0" target="_blank" rel="noopener noreferrer">Download FI Math v2.0.0 (.exe)</a>
+          <a class="btn" href="/install">Install FI Math &amp; SHA-256</a>
         </div>
       </section>
 
@@ -1660,60 +1873,82 @@ MUSE_PASTE_PROMPT = (
 
 
 def render_install_page() -> str:
-    """Render the paste-in-Meta-Muse install page and independent Windows app door."""
+    """Render the Install FI Math page: Windows v2.0.0 .exe primary + SmartScreen + SHA-256 + collapsed developer/Muse options."""
+    release_url = f"{REPO_URL}/releases/tag/v2.0.0"
     body = f"""
       <div class="page-header">
-        <h1>How it works &mdash; a Muse app</h1>
+        <h1>Install FI Math</h1>
       </div>
       <p class="header-sub">
-        Build your own private Retirement Portfolio Space in Meta Muse from this open-source
-        repository, or run the independent Windows desktop app locally.
+        Free, open-source Windows desktop app. Your data never leaves your computer &mdash;
+        no accounts, no cloud database, no ads, no Python install required.
       </p>
 
-      <section class="panel" id="paste-prompt" aria-label="Install in Meta Muse">
-        <h2>Install &mdash; paste this in your Meta Muse main chat</h2>
-        <pre class="paste-pre" id="muse-paste-block"><code>{_esc(MUSE_PASTE_PROMPT)}</code></pre>
-        <div class="paste-actions">
-          <button type="button" class="btn btn-primary" id="btn-copy-prompt">Copy prompt</button>
-          <a class="btn" href="{_esc(REPO_URL)}" target="_blank" rel="noopener noreferrer">
-            Open ashutoshmjain/portfolio-app on GitHub
+      <section class="panel" id="windows-binary" aria-label="Download FI Math for Windows">
+        <h2>Download for Windows (v2.0.0)</h2>
+        <p class="panel-note">
+          Install <strong>FI Math Setup 2.0.0.exe</strong> (Windows 10/11, 64-bit).
+          Everything is bundled inside &mdash; download, run the installer, and launch FI Math from your Start menu.
+        </p>
+        <div class="paste-actions" style="margin:12px 0">
+          <a class="btn btn-primary" id="btn-download-exe" href="{_esc(release_url)}" target="_blank" rel="noopener noreferrer">
+            Download FI Math v2.0.0 (.exe)
+          </a>
+          <a class="btn" href="{_esc(REPO_URL)}/releases/latest" target="_blank" rel="noopener noreferrer">
+            All GitHub Releases
           </a>
         </div>
+
+        <div class="demo-banner" id="smartscreen-note" role="note" style="margin-bottom:10px">
+          <strong>Windows SmartScreen notice:</strong> Because this open-source release is currently unsigned,
+          Windows SmartScreen may show &ldquo;Windows protected your PC.&rdquo; Click
+          <strong>More info &rarr; Run anyway</strong> after verifying the SHA-256 checksum below.
+        </div>
+
+        <h3>Verify SHA-256 checksum</h3>
+        <p class="panel-note">
+          Every release includes a <code>SHA256SUMS.txt</code> file on GitHub Releases. Verify your download in PowerShell:
+        </p>
+        <pre class="cmd-pre"><code>Get-FileHash ".\\FI Math Setup 2.0.0.exe" -Algorithm SHA256</code></pre>
         <p class="privacy-line">
-          <strong>Your real portfolio belongs in your own private Space</strong>, never in this
-          repo and never on a public page. This repo is code only: no holdings, no account data,
-          no API keys.
+          <strong>Your real portfolio stays on your own computer</strong> (encrypted single-file backups live in a folder you pick).
+          This public sandbox never stores accounts, holdings, or keys.
         </p>
         <p class="footer-note">
-          This public demo runs strictly on synthetic <strong>{_esc(SAMPLE_LABEL)}</strong> sample
-          data. Edits stay in your browser session and reset on reload; no sign-up, account, or
-          database is stored on this server (only ordinary HTTP access logs kept by the hosting
-          platform).
+          Want to try the live calculations first? Return to the <a href="/">Overview sandbox</a> or read <a href="/#fisco-explained">FISCO Explained</a>.
         </p>
       </section>
 
-      <section class="panel" id="windows-app" aria-label="Independent Windows desktop app">
-        <h2>Or run it as an independent Windows app</h2>
-        <p>
-          Same computation core (<code>portfolio_calc.py</code>), same data model, everything
-          local on your PC &mdash; no Muse needed:
-        </p>
-        <pre class="cmd-pre"><code>git clone {_esc(REPO_URL)}
+      <details class="panel" id="dev-options" aria-label="For developers and Meta Muse users">
+        <summary class="guide-summary" style="cursor:pointer;font-weight:700">For developers &amp; Meta Muse users (paste prompt &amp; build from source)</summary>
+        <div style="margin-top:12px" id="paste-prompt">
+          <h2>Run as a private Meta Muse Space</h2>
+          <p class="panel-note">Or paste this in your Meta Muse main chat:</p>
+          <pre class="paste-pre" id="muse-paste-block"><code>{_esc(MUSE_PASTE_PROMPT)}</code></pre>
+          <div class="paste-actions">
+            <button type="button" class="btn btn-primary" id="btn-copy-prompt">Copy prompt</button>
+            <a class="btn" href="{_esc(REPO_URL)}" target="_blank" rel="noopener noreferrer">
+              Open ashutoshmjain/portfolio-app on GitHub
+            </a>
+          </div>
+          <p class="footer-note">
+            Your real portfolio belongs in your own private Space or local desktop app &mdash; this repository is code only.
+          </p>
+        </div>
+
+        <div style="margin-top:18px" id="windows-app">
+          <h2>Or run it as an independent Windows app from source</h2>
+          <pre class="cmd-pre"><code>git clone {_esc(REPO_URL)}
 cd portfolio-app
 pip install -r requirements.txt
-python portfolio_app.py</code></pre>
-        <p>
-          Your data lives beside the app in <code>portfolio.csv</code> and
-          <code>profile.json</code> (both gitignored, never committed). Add accounts and holdings
-          in the app, or upload a filled template. Encrypted backup to a folder you choose;
-          restore needs your passphrase.
-        </p>
-        <p class="footer-note">
-          Want to try the live calculations first? Return to the <a href="/">Overview demo</a>.
-        </p>
-      </section>
+python local_app.py</code></pre>
+          <p class="footer-note">
+            Local data files live in your user data folder and are gitignored. Encrypted backup uses AES-256-GCM with your passphrase.
+          </p>
+        </div>
+      </details>
     """
-    return _render_shell("Install", "install", body, include_js=True)
+    return _render_shell("Install FI Math", "install", body, include_js=True)
 
 
 # ---------------- HTTP Server ----------------
@@ -1738,6 +1973,10 @@ def build_app(
             "score": pv["fi_score"]["score"],
             "verdict": pv["fi_score"]["verdict"],
             "horizon": pv["capacity"]["end_age"],
+            "net_worth_fmt": pv["net_worth_fmt"],
+            "liquid_fmt": pv["liquid_fmt"],
+            "mortgage_balance_fmt": pv["mortgage_balance_fmt"],
+            "depleted_age": pv["capacity"].get("depleted_age"),
         })
     demo_pages = {
         pid: render_demo_page(personas[pid], persona_summaries).encode("utf-8")
