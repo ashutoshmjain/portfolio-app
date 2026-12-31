@@ -266,13 +266,13 @@
   function fmtSignedDrift(rawVal) {
     var s = String(rawVal == null ? "" : rawVal).trim();
     if (!s || s === "--" || s === "—") return "—";
-    if (s === "-") return "+0.0pp";
+    if (s === "-") return "+0.00pp";
     if (s.charAt(0) === "(" && s.charAt(s.length - 1) === ")") {
       var inner = s.slice(1, -1).replace(/^\((.*)\)$/, "$1").replace(/^-/, "");
-      return "(" + inner + ")";
+      return "-" + inner;
     }
     if (s.charAt(0) === "-") {
-      return "(" + s.slice(1) + ")";
+      return s;
     }
     if (s.charAt(0) !== "+" && s.indexOf("pp") !== -1) {
       return "+" + s;
@@ -894,7 +894,7 @@
         : (r.diff_pp != null ? Number(r.diff_pp) : ((r.actual_pct || 0) - (r.target_pct || 0)) * 100);
       var devStr = r.deviation_pp_fmt && r.deviation_pp_fmt !== "--"
         ? r.deviation_pp_fmt
-        : ((devPp < 0 ? "(" + Math.abs(devPp).toFixed(1) + "pp)" : "+" + devPp.toFixed(1) + "pp"));
+        : ((devPp < 0 ? "-" + Math.abs(devPp).toFixed(1) + "pp" : "+" + devPp.toFixed(1) + "pp"));
       var tip = esc(
         r.bucket + ": Actual " + ((r.actual_pct || 0) * 100).toFixed(1) + "% (" + actUsd +
         ") vs STANDARD " + ((r.target_pct || 0) * 100).toFixed(0) + "% · " + devStr

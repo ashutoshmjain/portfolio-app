@@ -31,12 +31,12 @@ DEMO_SAMPLE_DIR = ROOT / "web_demo" / "sample_data"
 
 class TestIteration12CoreAndBackup(unittest.TestCase):
     def test_drift_pp_formatting_negative_positive_zero_no_double_parens(self):
-        self.assertEqual(local_app._fmt_drift_pp(-0.002), "(0.2pp)")
-        self.assertEqual(local_app._fmt_drift_pp(0.006), "+0.6pp")
-        self.assertEqual(local_app._fmt_drift_pp(0.0), "+0.0pp")
+        self.assertEqual(local_app._fmt_drift_pp(-0.002), "-0.20pp")
+        self.assertEqual(local_app._fmt_drift_pp(0.006), "+0.60pp")
+        self.assertEqual(local_app._fmt_drift_pp(0.0), "+0.00pp")
         self.assertEqual(local_app._fmt_drift_pp(None), "—")
-        # Never double parens
-        self.assertNotIn("((", local_app._fmt_drift_pp(-0.088))
+        # Never parentheses around negative drift
+        self.assertNotIn("(", local_app._fmt_drift_pp(-0.088))
 
     def test_expense_and_capacity_rounding_reconciles_net_draw(self):
         prof = {

@@ -225,11 +225,11 @@ def _sample_accounts_from_lots(lots: list[dict[str, Any]]) -> list[dict[str, str
 def _fmt_drift_pp(pp: float | None) -> str:
     if pp is None:
         return "--"
-    if pp == 0:
-        return "-"
+    if abs(pp) < 1e-9:
+        return "+0.00pp"
     if pp < 0:
-        return f"({abs(pp) * 100:.1f}pp)"
-    return f"+{pp * 100:.1f}pp"
+        return f"-{abs(pp) * 100:.2f}pp"
+    return f"+{pp * 100:.2f}pp"
 
 
 def resolve_persona_id(raw: Any) -> str:
@@ -1607,7 +1607,8 @@ def render_demo_page(
 
         <h3>Opinionated framework</h3>
         <ul class="small-text" style="margin:6px 0 12px 18px;line-height:1.6">
-          <li><strong>Standardized allocation hunting most diversified:</strong> STANDARD targets 15% BTC &amp; related, 15% Gold &amp; silver, 35% Equities, 15% Cash &amp; cash-like (with optional STRC ROC yield), and 20% Real Estate (home).</li>
+          <li><strong>Standardized allocation hunting most diversified:</strong> STANDARD targets 15% BTC &amp; related (BTC, IBIT, FBTC, TBIT, MSTR, etc.), 15% Gold &amp; silver, 35% Equities, 15% Cash &amp; cash-like (with optional STRC ROC yield), and 20% Real Estate (home).</li>
+          <li><strong>STANDARD YTD drift benchmark:</strong> <code>0.15 &times; (0.6 &times; BTC + 0.4 &times; MSTR) + 0.15 &times; GLD + 0.35 &times; VTI + 0.15 &times; (0.05 &times; days/365) + 0.20 &times; RE</code>, anchored to unadjusted Yahoo Finance closes on the first trading day on or after Jan 1 (never dividend-adjusted closes).</li>
           <li><strong>No bonds &mdash; bonds are dead:</strong> fixed-income duration is deliberately omitted in favor of real assets, equities, and liquid cash/STRC buffer.</li>
           <li><strong>Major expense brackets:</strong> Living, Travel, Education (ages 18&ndash;21), Medical (drops at 65/Medicare), Property tax, and optional fixed-nominal Mortgage P&amp;I.</li>
           <li><strong>Sweat the IRA to 75:</strong> let tax-advantaged compounding run untouched as long as possible, drawing <strong>taxable first</strong> and touching the IRA only when taxable is exhausted or RMDs begin at 75 &mdash; RMD on prior year-end IRA balance (IRS basis).</li>

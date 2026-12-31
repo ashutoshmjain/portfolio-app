@@ -107,19 +107,19 @@ def _sync_home_from_profile(profile: dict) -> tuple[float, list[tuple[str, float
 
 
 def _fmt_drift_pp(pp: float | None) -> str:
-    """Format YTD drift percentage points: single parens for negative, + for positive."""
+    """Format YTD drift percentage points: minus sign for negative, + for positive."""
     if pp is None:
         return "—"
     val = float(pp) * 100.0
-    if abs(val) < 0.05:
-        return "+0.0pp"
+    if abs(val) < 0.005:
+        return "+0.00pp"
     if val < 0:
-        return f"({abs(val):.1f}pp)"
-    return f"+{val:.1f}pp"
+        return f"-{abs(val):.2f}pp"
+    return f"+{val:.2f}pp"
 
 
-def _backup_sets(folder: str) -> list[str]:
-    """Return .rpb single-file backups in folder, newest first (no legacy folder sets)."""
+def _all_rpb_files(folder: str) -> list[str]:
+    """Return all backup-*.rpb files in folder, newest first."""
     sets = []
     if not folder or not os.path.isdir(folder):
         return sets
@@ -132,6 +132,11 @@ def _backup_sets(folder: str) -> list[str]:
         if name.startswith("backup-") and name.endswith(".rpb") and os.path.isfile(full):
             sets.append(name)
     return sets
+
+
+def _backup_sets(folder: str) -> list[str]:
+    """Return ONLY the single latest .rpb backup in folder (no legacy sets, no older list)."""
+    return _all_rpb_files(folder)[:1]
 
 
 def _derive_last_backup_label(folder: str, sets: list[str]) -> tuple[str, str]:
@@ -250,7 +255,7 @@ def fetch_yahoo_year_start(ticker: str, year: int) -> float | None:
             or []
         )
         valid = [c for c in closes if isinstance(c, (int, float))]
-        return round(float(valid[0]), 2) if valid else None
+        return float(valid[0]) if valid else None
     except (urllib.error.URLError, TimeoutError, ValueError, OSError):
         return None
 
@@ -1211,29 +1216,30 @@ class LocalStore:
                 pc.save_price_cache(
                     str(self.prices_cache), prices, now_str, day_pct=day_pct, yields=yields
                 )
-            # Fill missing year-start prices for current year (once per year)
+            # Refresh unadjusted year-start closes for all STANDARD tickers so stale
+            # auto_adjust=True cached values (e.g. VTI adjclose) heal automatically.
             year = datetime.date.today().year
             have_ys = pc.cached_year_start(str(self.prices_cache), year)
-            missing_ys = [t for t in pc.STD_START_TICKERS if t not in have_ys]
-            if missing_ys:
-                for t in missing_ys:
-                    try:
-                        ys_val = self.year_start_fetcher(t, year)
-                    except Exception:  # noqa: BLE001
-                        ys_val = None
-                    if ys_val is not None:
-                        have_ys[t] = ys_val
-                if have_ys:
-                    raw_cache = _read_json(self.prices_cache, {})
-                    if not isinstance(raw_cache, dict):
-                        raw_cache = {}
-                    ys_all = raw_cache.get("year_start")
-                    if not isinstance(ys_all, dict):
-                        ys_all = {}
-                        raw_cache["year_start"] = ys_all
-                    ys_all[str(year)] = have_ys
-                    with open(self.prices_cache, "w", encoding="utf-8") as fh:
-                        json.dump(raw_cache, fh, indent=1, sort_keys=True)
+            ys_updated = False
+            for t in pc.STD_START_TICKERS:
+                try:
+                    ys_val = self.year_start_fetcher(t, year)
+                except Exception:  # noqa: BLE001
+                    ys_val = None
+                if ys_val is not None:
+                    have_ys[t] = ys_val
+                    ys_updated = True
+            if ys_updated and have_ys:
+                raw_cache = _read_json(self.prices_cache, {})
+                if not isinstance(raw_cache, dict):
+                    raw_cache = {}
+                ys_all = raw_cache.get("year_start")
+                if not isinstance(ys_all, dict):
+                    ys_all = {}
+                    raw_cache["year_start"] = ys_all
+                ys_all[str(year)] = have_ys
+                with open(self.prices_cache, "w", encoding="utf-8") as fh:
+                    json.dump(raw_cache, fh, indent=1, sort_keys=True)
             dash = self.build_dashboard()
             yield_note = ""
             if yields_failed:
@@ -1409,7 +1415,7 @@ class LocalStore:
 
             # Keep only the latest .rpb backup — prune older backup-*.rpb files
             pruned = 0
-            for old_name in _backup_sets(folder):
+            for old_name in _all_rpb_files(folder):
                 if old_name == out_name:
                     continue
                 try:
@@ -1442,7 +1448,7 @@ class LocalStore:
             if not folder or not os.path.isdir(folder):
                 return None, "Set the backup folder first."
             # Prevent path traversal: set_name must be a valid direct child .rpb backup file
-            valid_sets = _backup_sets(folder)
+            valid_sets = _all_rpb_files(folder)
             if set_name not in valid_sets or not set_name.endswith(".rpb"):
                 return None, f"Backup file not found: {set_name}"
             setdir = os.path.join(folder, set_name)

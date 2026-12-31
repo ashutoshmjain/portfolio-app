@@ -39,7 +39,8 @@ TARGETS = [0.15, 0.15, 0.35, 0.15, 0.20]
 # Ticker -> bucket. Anything not listed here is Equities (sheet's "E" code).
 TICKER_BUCKET = {
     "BTC": "BTC & related", "ETH": "BTC & related", "ARKB": "BTC & related",
-    "IBIT": "BTC & related", "MSTR": "BTC & related", "BMNR": "BTC & related",
+    "IBIT": "BTC & related", "TBIT": "BTC & related", "MSTR": "BTC & related",
+    "BMNR": "BTC & related",
     "GLD": "Gold & silver", "SLV": "Gold & silver",
     "STRC": "Cash & cash-like", "CASH_USD": "Cash & cash-like",
 }
@@ -260,9 +261,10 @@ def ensure_year_start(cache_path, year):
         for t in missing:
             try:
                 h = yf.Ticker(YAHOO.get(t, t)).history(
-                    start="%d-01-01" % year, end="%d-01-09" % year)
+                    start="%d-01-01" % year, end="%d-01-09" % year,
+                    auto_adjust=False)
                 if len(h):
-                    have[t] = round(float(h["Close"].iloc[0]), 2)
+                    have[t] = float(h["Close"].iloc[0])
             except Exception:  # noqa: BLE001 - per-ticker resilience
                 pass
     finally:
@@ -516,7 +518,7 @@ WATCHLIST_CLASSES = {
     # BTC (price from BTC-USD; market cap COMPUTED as mined supply x price
     # — BTC-USD quotes carry no market cap, so never show "--") plus the
     # Bitcoin proxy rows. Class total = the computed Bitcoin market cap.
-    "Bitcoin": ["BTC", "MSTR", "IBIT", "ARKB"],
+    "Bitcoin": ["BTC", "MSTR", "IBIT", "ARKB", "TBIT"],
     # GLD (price; market cap = the ETF's net assets — the same fallback
     # every fund without a market cap gets).
     # Class total is COMPUTED: above-ground gold stock x live gold price
@@ -805,11 +807,11 @@ def overview_cards(drift, spending, cap, cap_note, proj, med_figures):
     elif pp == 0:
         pp_txt = "-"
     else:
-        s = "%.1fpp" % abs(pp * 100)
-        pp_txt = "(%s)" % s if pp < 0 else s
+        s = "%.2fpp" % abs(pp * 100)
+        pp_txt = "-%s" % s if pp < 0 else "+%s" % s
     cards = [{"title": "Drift (year to date)",
               "value": pp_txt,
-              "detail": "actual %s vs standard %s" % (
+              "detail": "actual %s vs STANDARD %s" % (
                   fmt_pct(drift.get("actual_ytd")),
                   fmt_pct(drift.get("standard_ytd")))}]
     if med_figures is not None:
@@ -853,54 +855,53 @@ def overview_cards(drift, spending, cap, cap_note, proj, med_figures):
 # ================= views =================
 def fmt_usd(x):
     # House money style: exactly zero renders as a bare "-" (known-and-zero,
-    # never "$0"); negatives render in parentheses with the $ inside and no
-    # minus sign — tables color those cells red. "--" stays reserved for
-    # unknown / not computable (gains without cost, % of a $0 total);
-    # "upload" (set by the app) stays the prompt for cost awaiting entry.
-    # Never collapse "--" into "-" or vice versa.
+    # never "$0"); negatives render with a leading minus sign ("-$8,000") —
+    # tables color those cells red. "--" stays reserved for unknown / not
+    # computable. Never collapse "--" into "-" or vice versa.
     if x is None:
         return "--"
     if x == 0:
         return "-"
     if x < 0:
-        return "($%s)" % f"{abs(x):,.0f}"
+        return "-$%s" % f"{abs(x):,.0f}"
     return "$%s" % f"{x:,.0f}"
 
 
 def fmt_pct(x):
-    # Same zero/negative rules as fmt_usd, for percentages.
+    # Same zero/negative rules as fmt_usd, for percentages ("-8.8%").
     if x is None:
         return "--"
     if x == 0:
         return "-"
     if x < 0:
-        return "(%.1f%%)" % abs(x * 100)
+        return "-%.1f%%" % abs(x * 100)
     return "%.1f%%" % (x * 100)
 
 
 def fmt_pp(x):
     # Signed percentage-point deviations (Diversification table): positives
-    # keep their "+", negatives render parenthesized (red in tables), zero
+    # keep their "+", negatives render with leading minus ("-0.2pp"), zero
     # is "-". None stays "--".
     if x is None:
         return "--"
     if x == 0:
         return "-"
     if x < 0:
-        return "(%.1fpp)" % abs(x)
+        return "-%.1fpp" % abs(x)
     return "+%.1fpp" % x
 
 
 def is_negative_figure(text):
-    """True when a formatted cell holds a negative figure: parenthesized
-    money/percent/pp like "($5,000)", "(2.3%)", "(1.2pp)". Plain account
-    names that merely contain parentheses ("Chase Brokerage (Lovey)")
-    never match — the whole cell must be the parenthesized figure."""
+    """True when a formatted cell holds a negative figure: minus-prefixed
+    money/percent/pp like "-$5,000", "-2.3%", "-1.2pp" (or legacy parenthesized)."""
     import re
     t = (text or "").strip()
     if t.startswith("**"):
         t = t[2:]
-    return re.match(r"^\(\$?[\d,]+(\.\d+)?\s?(%|pp)?\)$", t) is not None
+    return (
+        re.match(r"^-\$?[\d,]+(\.\d+)?\s?(%|pp)?$", t) is not None
+        or re.match(r"^\(\$?[\d,]+(\.\d+)?\s?(%|pp)?\)$", t) is not None
+    )
 
 
 def rebalance_account(positions, sells, acct_types=None):
@@ -3143,18 +3144,11 @@ def spending_capacity(prof, lots=None, prices=None, today=None):
     else:
         magi_status = "over" if magi > ceiling else "within"
     headroom = None if (cap is None or realized is None) else cap - realized
-    # Realizable (before-65 pool): cash straight out, then sales within
-    # the remaining headroom at the pool's average gain ratio. Headroom
-    # exhausted -> cash only; pool at a loss -> fully realizable.
+    # Cash + remaining gains cap (exact Space derivation): true cash plus
+    # remaining gains headroom (floored at 0 when headroom is exhausted).
     realizable = None
     if lots is not None and headroom is not None:
-        if headroom <= 0:
-            realizable = cash_avail
-        elif pool_value > 0 and pool_gain > 0:
-            realizable = min(under65, cash_avail + headroom
-                             * pool_value / pool_gain)
-        else:
-            realizable = under65
+        realizable = cash_avail + max(0.0, headroom)
     try:
         agi_threshold = prof.get("after65_agi_threshold")
         agi_threshold = None if agi_threshold in (None, "") \
@@ -4476,13 +4470,19 @@ def fi_score(
     pv_other_pre65 = 0.0
     pv_other_post65 = 0.0
 
-    # Horizon-bounded buckets + other income from expense_projection rows
+    # Horizon-bounded buckets + other income from expense_projection rows.
+    # Tax claim aligns to Capacity projection yearly tax (incl. IRA draws & RMDs)
+    # when cap_proj rows are available, falling back to expense_projection tax.
+    cap_rows = list((cap_proj or {}).get("rows") or [])
     for idx, row in enumerate(rows):
         disc = (1.0 + r) ** idx
         age = int(row.get("age") or (start_age + idx))
         target = pre65 if age < 65 else post65
-        for k in ("living", "medical", "tax", "property_tax", "travel"):
+        for k in ("living", "medical", "property_tax", "travel"):
             target[k] += max(0.0, float(row.get(k) or 0.0)) / disc
+        cap_tax = cap_rows[idx].get("tax") if idx < len(cap_rows) and isinstance(cap_rows[idx], dict) else None
+        yr_tax = cap_tax if cap_tax is not None else row.get("tax")
+        target["tax"] += max(0.0, float(yr_tax or 0.0)) / disc
         other_pv = max(0.0, float(row.get("other_income") or 0.0)) / disc
         if age < 65:
             pv_other_pre65 += other_pv
@@ -4672,7 +4672,7 @@ def fi_score(
         d_val = float(drift_pp)
         dr_pts = round(max(0.0, min(10.0, 5.0 + d_val)), 1)
         dr_pct = round(dr_pts * 10.0, 1)
-        sign_str = "+%.1fpp" % d_val if d_val >= 0 else "-%.1fpp" % abs(d_val)
+        sign_str = "+%.2fpp" % d_val if d_val >= 0 else "-%.2fpp" % abs(d_val)
         dr_why = "Drift %s; 0=5, +5pp=10 rewarded outperformance" % sign_str
     item_drift = {"name": "Allocation / drift", "weight": 10, "points": dr_pts, "pct": dr_pct, "why": dr_why}
 
@@ -4681,7 +4681,7 @@ def fi_score(
         "Tax",
         "tax",
         5,
-        "Funded to age %d" % end_age,
+        "Funded to age %d (incl. IRA/RMD tax)" % end_age,
         "No tax provision needed — funded 100%",
     )
     # 9. Property tax (5)

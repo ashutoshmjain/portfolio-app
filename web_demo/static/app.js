@@ -691,12 +691,12 @@
   function demoFmtSignedDrift(rawVal) {
     const s = String(rawVal == null ? "" : rawVal).trim();
     if (!s || s === "--" || s === "—") return "—";
-    if (s === "-") return "+0.0pp";
+    if (s === "-") return "+0.00pp";
     if (s.startsWith("(") && s.endsWith(")")) {
       const inner = s.slice(1, -1).replace(/^\((.*)\)$/, "$1").replace(/^-/, "");
-      return `(${inner})`;
+      return `-${inner}`;
     }
-    if (s.startsWith("-")) return `(${s.slice(1)})`;
+    if (s.startsWith("-")) return s;
     if (!s.startsWith("+") && s.includes("pp")) return `+${s}`;
     return s;
   }
