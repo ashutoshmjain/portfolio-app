@@ -3251,8 +3251,31 @@ def _v2_int(val, default):
     return int(default) if v is None else int(round(v))
 
 
+def normalize_dob(dob_val):
+    """Normalize a DOB to 'YYYY-MM-DD' (or 'YYYY-MM') string, never a float."""
+    if dob_val is None or isinstance(dob_val, bool):
+        return ""
+    if isinstance(dob_val, (int, float)):
+        return ""
+    s = _s(dob_val)
+    if not s:
+        return ""
+    if "T" in s:
+        s = s.split("T", 1)[0].strip()
+    parts = s.split("-")
+    if len(parts) == 3 and len(parts[0]) == 4 and all(p.isdigit() for p in parts):
+        y, m, d = int(parts[0]), int(parts[1]), int(parts[2])
+        if 1900 <= y <= 2100 and 1 <= m <= 12 and 1 <= d <= 31:
+            return "%04d-%02d-%02d" % (y, m, d)
+    if len(parts) == 2 and len(parts[0]) == 4 and all(p.isdigit() for p in parts):
+        y, m = int(parts[0]), int(parts[1])
+        if 1900 <= y <= 2100 and 1 <= m <= 12:
+            return "%04d-%02d" % (y, m)
+    return ""
+
+
 def _parse_birth_year(dob_str):
-    s = _s(dob_str)
+    s = normalize_dob(dob_str) or _s(dob_str)
     if len(s) >= 4 and s[:4].isdigit():
         return int(s[:4])
     return None
@@ -3347,10 +3370,21 @@ def v2_settings_from_profile(prof):
 
     ss_owner_default = _v2_float(prof.get("ss_owner_monthly"), 0.0) * 12.0
     ss_spouse_default = _v2_float(prof.get("ss_spouse_monthly"), 0.0) * 12.0
+    raw_div_ov = raw_tax.get("dividends_override")
+    div_ov_val = None
+    if raw_div_ov not in (None, ""):
+        dv = _fnum(raw_div_ov)
+        if dv is not None and dv >= 0:
+            div_ov_val = float(dv)
+    div_annual_val = _v2_float(raw_tax.get("dividends_annual"), V2_TAX_DEFAULTS["dividends_annual"])
+    div_source = "override" if div_ov_val is not None else "live"
+
     tax = {
         "pension_annual": _v2_float(raw_tax.get("pension_annual"), V2_TAX_DEFAULTS["pension_annual"]),
         "pension_cola_pct": _v2_float(raw_tax.get("pension_cola_pct"), V2_TAX_DEFAULTS["pension_cola_pct"]),
-        "dividends_annual": _v2_float(raw_tax.get("dividends_annual"), V2_TAX_DEFAULTS["dividends_annual"]),
+        "dividends_annual": div_ov_val if div_ov_val is not None else div_annual_val,
+        "dividends_override": div_ov_val,
+        "dividends_source": div_source,
         "wages_annual": _v2_float(raw_tax.get("wages_annual"), V2_TAX_DEFAULTS["wages_annual"]),
         "wages_through_year": _v2_int(raw_tax.get("wages_through_year"), V2_TAX_DEFAULTS["wages_through_year"]),
         "social_security_owner_annual": _v2_float(
@@ -3394,12 +3428,23 @@ def v2_settings_from_profile(prof):
     }
 
 
+NON_DIVIDEND_TICKERS = frozenset({
+    "TSLA",
+    "GLD",
+    "SLV",
+    "IBIT",
+    "TBIT",
+    "BTC",
+    "ETH",
+})
+
 DIVIDEND_DEFAULT_CHARACTER = {
     "VTI": "Qualified",
     "VTSAX": "Qualified",
     "VPU": "Qualified",
     "TOPT": "Qualified",
     "STRC": "ROC",
+    "TSLA": "None",
     "GLD": "None",
     "SLV": "None",
     "IBIT": "None",
@@ -3462,8 +3507,9 @@ def dividends_summary(lots, prices, prof=None, fetched_yields=None):
     """Compute annual dividend & distribution projection for taxable/non-IRA accounts.
     - Excludes Traditional IRA, Roth IRA, and HSA (dividends inside IRA/HSA are not MAGI).
     - Excludes Cash accounts / CASH_USD except when an explicit interest yield is known (>0).
-    - Yield resolution: override > fetched yield; None-character shows '—'; missing yield shows '?'
-      (never silently zero).
+    - Known non-payers (NON_DIVIDEND_TICKERS: TSLA, GLD, SLV, IBIT, TBIT, BTC, ETH) render
+      character 'None', yield '—', annual '$0', yield_source 'none' (no badge, never '?').
+    - Yield resolution: override > fetched yield; '?' only when fetch fails for a known/potential payer.
     - MAGI-countable subtotal = Qualified + Ordinary (ROC excluded)."""
     prof = prof or {}
     overrides = normalize_dividend_overrides(prof.get("dividend_overrides"))
@@ -3523,7 +3569,12 @@ def dividends_summary(lots, prices, prof=None, fetched_yields=None):
         val = (sh * float(pr)) if pr is not None else None
 
         ov = overrides.get(tk) or {}
-        default_char = "Ordinary" if item["is_cash"] else DIVIDEND_DEFAULT_CHARACTER.get(tk, "?")
+        if item["is_cash"]:
+            default_char = "Ordinary"
+        elif tk in NON_DIVIDEND_TICKERS:
+            default_char = "None"
+        else:
+            default_char = DIVIDEND_DEFAULT_CHARACTER.get(tk, "?")
         char = ov.get("character") or default_char
         char_overridden = "character" in ov
 
@@ -3542,9 +3593,9 @@ def dividends_summary(lots, prices, prof=None, fetched_yields=None):
             y_source = "missing"
 
         if char == "None" and not yield_overridden:
-            annual_inc = None
+            annual_inc = 0.0
             yield_fmt = "—"
-            annual_fmt = "—"
+            annual_fmt = "$0"
         elif y_pct is None or val is None:
             annual_inc = None
             yield_fmt = "?" if y_pct is None else ("%.2f%%" % y_pct)
@@ -3625,7 +3676,7 @@ def export_settings_v2(prof):
     home_cost = _fnum(prof.get("home_purchase_price"))
     fam = _fnum(prof.get("family_size"))
     p_out = {
-        "dob": _s(prof.get("date_of_birth")),
+        "dob": normalize_dob(prof.get("date_of_birth")) or _s(prof.get("date_of_birth")),
         "family_size": int(fam) if fam is not None and fam >= 1 else "",
         "home_value": round(home_val) if home_val is not None else 0,
         "home_purchase_price": round(home_cost) if home_cost is not None else "",
@@ -3679,8 +3730,8 @@ def import_settings_v2(existing_prof, data):
     if "dob" in p_in or "date_of_birth" in p_in:
         raw_dob = p_in.get("dob") if "dob" in p_in else p_in.get("date_of_birth")
         if not _is_blank_import(raw_dob):
-            dob = _s(raw_dob)
-            if len(dob) < 7 or dob[4] != "-":
+            dob = normalize_dob(raw_dob)
+            if not dob:
                 raise ValueError("profile.dob must be YYYY-MM or YYYY-MM-DD.")
             prof["date_of_birth"] = dob
     if "family_size" in p_in and not _is_blank_import(p_in.get("family_size")):
@@ -3747,9 +3798,14 @@ def import_settings_v2(existing_prof, data):
         if isinstance(data.get(section_key), dict):
             cur = dict(prof.get(section_key) or {})
             for k, v in data[section_key].items():
+                if section_key == "tax_inputs" and k == "dividends_override" and v is None:
+                    cur["dividends_override"] = None
+                    continue
                 if _is_blank_import(v):
                     continue
                 cur[k] = v
+            if section_key == "tax_inputs" and cur.get("dividends_source") == "live":
+                cur["dividends_override"] = None
             prof[section_key] = cur
 
     if isinstance(data.get("dividend_overrides"), dict):
@@ -3966,174 +4022,6 @@ def mortgage_amortization(balance, rate_pct, term_years, start_year):
     }
 
 
-def expense_projection(prof, today=None, max_age=None):
-    """Year-by-year Expense Projection over rolling horizon max(75, age + 20)
-    across 6 buckets (5 inflated: Living, Travel, Education, Medical till 65,
-    Property tax + 1 fixed nominal: Mortgage) + grossed-up Tax line."""
-    today = today or datetime.date.today()
-    prof = prof or {}
-    v2 = v2_settings_from_profile(prof)
-    exp_in = v2["expense_inputs"]
-    tax_in = v2["tax_inputs"]
-
-    by = _parse_birth_year(prof.get("date_of_birth"))
-    dob_assumed = by is None
-    start_year = today.year + 1
-    start_age = 50 if by is None else max(18, start_year - by)
-    if max_age is None:
-        max_age = rolling_horizon_end_age(start_age)
-    elif start_age > max_age:
-        max_age = start_age
-
-    fam = _v2_int(prof.get("family_size"), 2)
-    filing_married = fam >= 2
-    inf_rate = exp_in["inflation_pct"] / 100.0
-    tax_index_rate = tax_in["tax_index_pct"] / 100.0
-    gain_share = tax_in["gain_share_pct"] / 100.0
-    child_birth_years = [
-        y for y in (_parse_birth_year(d) for d in exp_in["child_dobs"]) if y is not None
-    ]
-
-    mort_start = exp_in["mortgage_start_year"] or start_year
-    mort = mortgage_amortization(
-        exp_in["mortgage_balance"],
-        exp_in["mortgage_rate_pct"],
-        exp_in["mortgage_term_years"],
-        mort_start,
-    )
-    mort_by_year = mort["by_year"]
-
-    rows = []
-    tot_living = tot_travel = tot_edu = tot_med = tot_mort = tot_prop = tot_other = tot_tax = tot_net = 0.0
-    for t in range(0, max_age - start_age + 1):
-        year = start_year + t
-        age = start_age + t
-        inf = (1.0 + inf_rate) ** t
-        tax_inf = (1.0 + tax_index_rate) ** t
-
-        living = exp_in["living_annual"] * inf
-        travel = exp_in["travel_annual"] * inf
-        edu_kids = sum(1 for cby in child_birth_years if 18 <= (year - cby) <= 21)
-        education = edu_kids * exp_in["education_annual_per_child"] * inf
-        medical = (
-            0.0 if age >= 65
-            else exp_in["medical_per_person_monthly"] * 12.0 * exp_in["medical_persons"] * inf
-        )
-        # Mortgage payment is fixed nominal — NEVER inflated
-        m_yr = mort_by_year.get(year)
-        mortgage = float(m_yr["payment"]) if m_yr else 0.0
-        if m_yr:
-            mort_rem_bal = float(m_yr["ending_balance"])
-        elif mort["balance"] > 0 and year < mort["start_year"]:
-            mort_rem_bal = float(mort["balance"])
-        else:
-            mort_rem_bal = 0.0
-
-        prop_tax = exp_in["property_tax_monthly"] * 12.0 * inf
-        buckets_total = living + travel + education + medical + mortgage + prop_tax
-
-        other_inc, ord_base, ltcg_base, _inc_parts = _other_income_for_year(tax_in, year, age, t)
-        pre_tax_need = max(0.0, buckets_total - other_inc)
-
-        # Gross-up tax assuming taxable (LTCG) withdrawal character for standalone Expense Projection
-        tax = 0.0
-        for _ in range(8):
-            gross_draw = pre_tax_need + tax
-            new_tax = compute_year_tax(
-                ord_base,
-                ltcg_base + gross_draw * gain_share,
-                filing_married=filing_married,
-                inf_factor=tax_inf,
-            )
-            if abs(new_tax - tax) < 0.5:
-                tax = new_tax
-                break
-            tax = new_tax
-
-        r_living = round(living)
-        r_travel = round(travel)
-        r_edu = round(education)
-        r_med = round(medical)
-        r_mort = round(mortgage)
-        r_prop = round(prop_tax)
-        r_buckets = r_living + r_travel + r_edu + r_med + r_mort + r_prop
-        r_other = round(other_inc)
-        r_tax = round(tax)
-        r_gross = r_buckets + r_tax
-        r_net_draw = max(0, r_gross - r_other)
-
-        tot_living += r_living
-        tot_travel += r_travel
-        tot_edu += r_edu
-        tot_med += r_med
-        tot_mort += r_mort
-        tot_prop += r_prop
-        tot_other += r_other
-        tot_tax += r_tax
-        tot_net += r_net_draw
-
-        rows.append({
-            "year": year,
-            "age": age,
-            "is_65": age == 65,
-            "inf_factor": round(inf, 6),
-            "tax_inf_factor": round(tax_inf, 6),
-            "living": r_living,
-            "travel": r_travel,
-            "education": r_edu,
-            "medical": r_med,
-            "mortgage": r_mort,
-            "mortgage_balance": round(mort_rem_bal),
-            "property_tax": r_prop,
-            "buckets_total": r_buckets,
-            "other_income": r_other,
-            "tax": r_tax,
-            "gross_total": r_gross,
-            "net_total": r_net_draw,
-            "net_draw": r_net_draw,
-        })
-
-    return {
-        "start_year": start_year,
-        "end_year": rows[-1]["year"] if rows else start_year,
-        "start_age": start_age,
-        "end_age": max_age,
-        "dob_assumed": dob_assumed,
-        "filing_status": "Married Filing Jointly" if filing_married else "Single",
-        "inflation_pct": exp_in["inflation_pct"],
-        "tax_index_pct": tax_in["tax_index_pct"],
-        "travel_migration_notice": v2.get("travel_migration_notice", ""),
-        "inputs": exp_in,
-        "tax_inputs": tax_in,
-        "mortgage_summary": {
-            "balance": mort["balance"],
-            "rate_pct": mort["rate_pct"],
-            "term_years": mort["term_years"],
-            "start_year": mort["start_year"],
-            "monthly_payment": mort["monthly_payment"],
-            "annual_payment": mort["annual_payment"],
-            "payoff_year": mort["payoff_year"],
-            "total_interest": mort["total_interest"],
-            "term_previews": mort["term_previews"],
-            "arm_note": "ARM (5/7/10 yr fixed then adjusts): rate adjustments are not modeled; fixed-rate P&I shown.",
-        },
-        "rows": rows,
-        "totals": {
-            "living": round(tot_living),
-            "travel": round(tot_travel),
-            "education": round(tot_edu),
-            "medical": round(tot_med),
-            "mortgage": round(tot_mort),
-            "property_tax": round(tot_prop),
-            "other_income": round(tot_other),
-            "tax": round(tot_tax),
-            "net_total": round(tot_net),
-        },
-        "first_year": rows[0] if rows else None,
-        "age_65_row": next((r for r in rows if r["is_65"]), None),
-    }
-
-
 def _pool_balances(lots, prices):
     """Split live liquid holdings into taxable/non-IRA pool vs IRA pool."""
     taxable = 0.0
@@ -4184,34 +4072,94 @@ def _cash_bucket_strc_split(lots, prices):
     return strc_val, cash_total
 
 
-def capacity_projection(lots, prices, home_value, prof, today=None, max_age=None):
-    """Deterministic Capacity Projection over rolling horizon max(75, age + 20):
-    - Five buckets with editable growth (BTC 8%, Gold 2%, Equities 6%, Cash 0%
-      with editable STRC 10% ROC yield on the STRC portion of Cash, Home 2%;
-      home grows, never drawn).
-    - Yearly rebalance of liquid pool to STANDARD liquid weights (15:15:35:15
-      normalized over 80% liquid).
-    - Draw order: taxable/non-IRA first at all ages; IRA untouched until taxable
-      exhausted or RMD at age 75 (Uniform Lifetime Table to 120; excess reinvested in
-      taxable).
-    - Net worth nets remaining mortgage balance each year.
-    - Verdict: liquid at horizon age in nominal AND today's dollars (discounted at
-      expense inflation)."""
+def _resolve_effective_dividends(tax_in, live_dividends=None):
+    """Single-source dividends resolution:
+    - Manual override (tax_in['dividends_override'] is not None) wins -> ('override', val)
+    - Else if live_dividends is provided -> ('live', round(float(live_dividends), 2))
+    - Else fallback to tax_in['dividends_annual'] ('override' if > 0 else 'live')."""
+    ov = tax_in.get("dividends_override")
+    if ov is not None:
+        return "override", float(ov)
+    if live_dividends is not None:
+        return "live", round(float(live_dividends), 2)
+    legacy = float(tax_in.get("dividends_annual") or 0.0)
+    return ("override" if legacy > 0 else "live"), legacy
+
+
+def _simulate_projection_years(
+    prof,
+    lots=None,
+    prices=None,
+    home_value=0.0,
+    today=None,
+    max_age=None,
+    live_dividends=None,
+):
+    """Single shared year-by-year engine for both Expense Projection and
+    Capacity Projection over rolling horizon max(75, age + 20):
+    - 6 expense buckets (5 inflated: Living, Travel, Education, Medical till 65,
+      Property tax + 1 fixed nominal: Mortgage)
+    - Other income (_other_income_for_year, SS 85% taxable, single-source dividends)
+    - Prior year-end IRA saved pre-growth (IRS RMD basis); pools grow at blended
+      liquid growth before draw
+    - Mandatory RMD starting at age 75 (Uniform Lifetime Table to 120)
+    - Taxable-first draw order; fixed-point compute_year_tax(ord_base + from_ira,
+      ltcg_base + from_taxable * gain_share); surplus reinvested in taxable
+    - One Net Draw definition: net_draw = max(0, round(buckets) + round(tax) - round(other_income))
+      with gross_total = expenses_incl_tax = round(buckets) + round(tax) footing exact."""
     today = today or datetime.date.today()
     prof = prof or {}
     v2 = v2_settings_from_profile(prof)
     exp_in = v2["expense_inputs"]
-    tax_in = v2["tax_inputs"]
+    tax_in_raw = v2["tax_inputs"]
     growth = v2["growth_pct"]
     vol = v2["volatility_pct"]
     mc = v2["monte_carlo"]
 
-    exp_proj = expense_projection(prof, today=today, max_age=max_age)
-    taxable_pool, ira_pool = _pool_balances(lots, prices)
+    div_source, div_effective = _resolve_effective_dividends(tax_in_raw, live_dividends=live_dividends)
+    tax_in = dict(tax_in_raw)
+    tax_in["dividends_annual"] = div_effective
+    tax_in["dividends_source"] = div_source
+    if live_dividends is not None:
+        tax_in["dividends_live"] = round(float(live_dividends), 2)
+
+    by = _parse_birth_year(prof.get("date_of_birth"))
+    dob_assumed = by is None
+    start_year = today.year + 1
+    start_age = 50 if by is None else max(18, start_year - by)
+    if max_age is None:
+        max_age = rolling_horizon_end_age(start_age)
+    elif start_age > max_age:
+        max_age = start_age
+
+    fam = _v2_int(prof.get("family_size"), 2)
+    filing_married = fam >= 2
+    inf_rate = exp_in["inflation_pct"] / 100.0
+    tax_index_rate = tax_in["tax_index_pct"] / 100.0
+    gain_share = tax_in["gain_share_pct"] / 100.0
+    child_birth_years = [
+        y for y in (_parse_birth_year(d) for d in exp_in["child_dobs"]) if y is not None
+    ]
+
+    mort_start = exp_in["mortgage_start_year"] or start_year
+    mort = mortgage_amortization(
+        exp_in["mortgage_balance"],
+        exp_in["mortgage_rate_pct"],
+        exp_in["mortgage_term_years"],
+        mort_start,
+    )
+    mort_by_year = mort["by_year"]
+
+    has_pools = lots is not None
+    if has_pools:
+        taxable_pool, ira_pool = _pool_balances(lots, prices or {})
+        strc_val, cash_bucket_total = _cash_bucket_strc_split(lots, prices or {})
+    else:
+        taxable_pool, ira_pool = 0.0, 0.0
+        strc_val, cash_bucket_total = 0.0, 0.0
     home = max(0.0, float(home_value or 0.0))
 
-    # Cash bucket effective growth: STRC portion earns editable ROC yield, idle cash earns cash rate
-    strc_val, cash_bucket_total = _cash_bucket_strc_split(lots, prices)
+    # Cash bucket effective growth: STRC portion earns editable ROC assumption, idle cash earns cash rate
     strc_share = (strc_val / cash_bucket_total) if cash_bucket_total > 0 else 0.0
     strc_yield = growth.get("strc_yield_pct", 10.0) / 100.0
     idle_cash_rate = growth["cash"] / 100.0
@@ -4226,44 +4174,68 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=None
         + liq_w["cash"] * effective_cash_growth
     )
     home_growth = growth["home"] / 100.0
-    inf_rate = exp_in["inflation_pct"] / 100.0
-    tax_index_rate = tax_in["tax_index_pct"] / 100.0
-    gain_share = tax_in["gain_share_pct"] / 100.0
-    fam = _v2_int(prof.get("family_size"), 2)
-    filing_married = fam >= 2
 
-    rows = []
-    depleted_age = None
     start_taxable = taxable_pool
     start_ira = ira_pool
     start_home = home
     prior_year_end_ira = ira_pool
+    depleted_age = None
 
-    for t, erow in enumerate(exp_proj["rows"]):
-        year = erow["year"]
-        age = erow["age"]
-        inf = erow["inf_factor"]
+    rows = []
+    tot_living = tot_travel = tot_edu = tot_med = tot_mort = tot_prop = tot_other = tot_tax = tot_net = 0
+
+    for t in range(0, max_age - start_age + 1):
+        year = start_year + t
+        age = start_age + t
+        inf = (1.0 + inf_rate) ** t
         tax_inf = (1.0 + tax_index_rate) ** t
-        buckets_total = float(erow["buckets_total"])
-        mort_bal = float(erow.get("mortgage_balance") or 0.0)
-        other_inc, ord_base, ltcg_base, _ = _other_income_for_year(tax_in, year, age, t)
+
+        living = exp_in["living_annual"] * inf
+        travel = exp_in["travel_annual"] * inf
+        edu_kids = sum(1 for cby in child_birth_years if 18 <= (year - cby) <= 21)
+        education = edu_kids * exp_in["education_annual_per_child"] * inf
+        medical = (
+            0.0 if age >= 65
+            else exp_in["medical_per_person_monthly"] * 12.0 * exp_in["medical_persons"] * inf
+        )
+        # Mortgage payment is fixed nominal — NEVER inflated
+        m_yr = mort_by_year.get(year)
+        mortgage = float(m_yr["payment"]) if m_yr else 0.0
+        if m_yr:
+            mort_rem_bal = float(m_yr["ending_balance"])
+        elif mort["balance"] > 0 and year < mort["start_year"]:
+            mort_rem_bal = float(mort["balance"])
+        else:
+            mort_rem_bal = 0.0
+
+        prop_tax = exp_in["property_tax_monthly"] * 12.0 * inf
+
+        r_living = round(living)
+        r_travel = round(travel)
+        r_edu = round(education)
+        r_med = round(medical)
+        r_mort = round(mortgage)
+        r_prop = round(prop_tax)
+        r_buckets = r_living + r_travel + r_edu + r_med + r_mort + r_prop
+        buckets_total = float(r_buckets)
+
+        other_inc, ord_base, ltcg_base, _inc_parts = _other_income_for_year(tax_in, year, age, t)
 
         # Save prior year-end IRA balance BEFORE current-year growth (IRS RMD basis)
         rmd_basis_ira = prior_year_end_ira
 
-        # Yearly rebalance to STANDARD liquid weights + growth
-        taxable_pool *= (1.0 + blended_liq_growth)
-        ira_pool *= (1.0 + blended_liq_growth)
-        home *= (1.0 + home_growth)
+        if has_pools:
+            taxable_pool *= (1.0 + blended_liq_growth)
+            ira_pool *= (1.0 + blended_liq_growth)
+            home *= (1.0 + home_growth)
 
-        # Mandatory RMD from IRA starting at age 75 on prior year-end IRA balance (IRS basis),
-        # capped at current IRA balance after growth
+        # Mandatory RMD from IRA starting at age 75 on prior year-end IRA balance (IRS basis)
         rmd = 0.0
-        if age >= 75 and rmd_basis_ira > 0 and ira_pool > 0:
+        if has_pools and age >= 75 and rmd_basis_ira > 0 and ira_pool > 0:
             divisor = RMD_DIVISORS.get(age, 2.0)
             rmd = min(ira_pool, rmd_basis_ira / divisor)
 
-        # Fixed-point solve for tax + draw split (taxable first, IRA only after taxable exhausted or via RMD)
+        # Single fixed-point solve for tax + draw split (taxable first, IRA only after taxable exhausted or via RMD)
         from_taxable = 0.0
         from_ira = rmd
         tax = 0.0
@@ -4275,9 +4247,13 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=None
                 from_taxable = 0.0
             else:
                 rem = net_need_after_other - rmd
-                from_taxable = min(taxable_pool, rem)
-                shortfall = rem - from_taxable
-                extra_ira = min(max(0.0, ira_pool - rmd), shortfall)
+                if has_pools:
+                    from_taxable = min(taxable_pool, rem)
+                    shortfall = rem - from_taxable
+                    extra_ira = min(max(0.0, ira_pool - rmd), shortfall)
+                else:
+                    from_taxable = rem
+                    extra_ira = 0.0
                 from_ira = rmd + extra_ira
             new_tax = compute_year_tax(
                 ord_base + from_ira,
@@ -4290,16 +4266,16 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=None
                 break
             tax = new_tax
 
-        # Apply draws & reinvest any surplus (other_inc + RMD exceeding expenses + tax) into taxable
-        taxable_pool = max(0.0, taxable_pool - from_taxable)
-        ira_pool = max(0.0, ira_pool - from_ira)
-        prior_year_end_ira = ira_pool
-        surplus = (other_inc + from_ira + from_taxable) - (buckets_total + tax)
-        if surplus > 0:
-            taxable_pool += surplus
+        if has_pools:
+            taxable_pool = max(0.0, taxable_pool - from_taxable)
+            ira_pool = max(0.0, ira_pool - from_ira)
+            prior_year_end_ira = ira_pool
+            surplus = (other_inc + from_ira + from_taxable) - (buckets_total + tax)
+            if surplus > 0:
+                taxable_pool += surplus
 
         liquid = taxable_pool + ira_pool
-        if liquid <= 0.01 and depleted_age is None:
+        if has_pools and liquid <= 0.01 and depleted_age is None:
             depleted_age = age
 
         fed_std_y = (30000.0 if filing_married else 15000.0) * tax_inf
@@ -4308,59 +4284,213 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=None
         rem_std_y = max(0.0, fed_std_y - (ord_base + from_ira))
         ltcg_0_room = max(0.0, (ltcg_0_y - ord_taxable_y) + rem_std_y - ltcg_base)
 
-        r_exp_incl_tax = round(buckets_total) + round(tax)
-        r_other_cap = round(other_inc)
-        r_net_draw_cap = max(0, r_exp_incl_tax - r_other_cap)
+        r_other = round(other_inc)
+        r_tax = round(tax)
+        r_gross = r_buckets + r_tax
+        r_net_draw = max(0, r_buckets + r_tax - r_other)
+
+        tot_living += r_living
+        tot_travel += r_travel
+        tot_edu += r_edu
+        tot_med += r_med
+        tot_mort += r_mort
+        tot_prop += r_prop
+        tot_other += r_other
+        tot_tax += r_tax
+        tot_net += r_net_draw
+
         rows.append({
             "year": year,
             "age": age,
             "is_65": age == 65,
-            "expenses_incl_tax": r_exp_incl_tax,
-            "net_draw": r_net_draw_cap,
-            "other_income": r_other_cap,
-            "tax": round(tax),
+            "inf_factor": round(inf, 6),
+            "tax_inf_factor": round(tax_inf, 6),
+            "living": r_living,
+            "travel": r_travel,
+            "education": r_edu,
+            "medical": r_med,
+            "mortgage": r_mort,
+            "mortgage_balance": round(mort_rem_bal),
+            "property_tax": r_prop,
+            "buckets_total": r_buckets,
+            "other_income": r_other,
+            "tax": r_tax,
+            "gross_total": r_gross,
+            "expenses_incl_tax": r_gross,
+            "net_total": r_net_draw,
+            "net_draw": r_net_draw,
             "from_taxable": round(from_taxable),
             "from_ira": round(from_ira),
-            "rmd": round(rmd) if age >= 75 else None,
-            "rmd_basis_ira": round(rmd_basis_ira) if age >= 75 else None,
+            "rmd": round(rmd) if (has_pools and age >= 75) else None,
+            "rmd_basis_ira": round(rmd_basis_ira) if (has_pools and age >= 75) else None,
             "ltcg_0pct_room": round(ltcg_0_room),
             "taxable_end": round(taxable_pool),
             "ira_end": round(ira_pool),
             "liquid": round(liquid),
             "home": round(home),
-            "mortgage_balance": round(mort_bal),
-            "net_worth": round(liquid + home - mort_bal),
+            "net_worth": round(liquid + home - mort_rem_bal),
         })
+
+    return {
+        "v2": v2,
+        "exp_in": exp_in,
+        "tax_in": tax_in,
+        "growth": growth,
+        "vol": vol,
+        "mc": mc,
+        "mort": mort,
+        "start_year": start_year,
+        "start_age": start_age,
+        "end_age": max_age,
+        "dob_assumed": dob_assumed,
+        "filing_married": filing_married,
+        "inf_rate": inf_rate,
+        "start_taxable": start_taxable,
+        "start_ira": start_ira,
+        "start_home": start_home,
+        "strc_val": strc_val,
+        "cash_bucket_total": cash_bucket_total,
+        "strc_share": strc_share,
+        "effective_cash_growth": effective_cash_growth,
+        "blended_liq_growth": blended_liq_growth,
+        "depleted_age": depleted_age,
+        "div_source": div_source,
+        "div_effective": div_effective,
+        "totals": {
+            "living": tot_living,
+            "travel": tot_travel,
+            "education": tot_edu,
+            "medical": tot_med,
+            "mortgage": tot_mort,
+            "property_tax": tot_prop,
+            "other_income": tot_other,
+            "tax": tot_tax,
+            "net_total": tot_net,
+        },
+        "rows": rows,
+    }
+
+
+def expense_projection(
+    prof,
+    today=None,
+    max_age=None,
+    lots=None,
+    prices=None,
+    home_value=0.0,
+    live_dividends=None,
+    _sim=None,
+):
+    """Year-by-year Expense Projection over rolling horizon max(75, age + 20)
+    built from the single shared _simulate_projection_years engine."""
+    sim = _sim or _simulate_projection_years(
+        prof,
+        lots=lots,
+        prices=prices,
+        home_value=home_value,
+        today=today,
+        max_age=max_age,
+        live_dividends=live_dividends,
+    )
+    rows = sim["rows"]
+    exp_in = sim["exp_in"]
+    tax_in = sim["tax_in"]
+    mort = sim["mort"]
+    return {
+        "start_year": sim["start_year"],
+        "end_year": rows[-1]["year"] if rows else sim["start_year"],
+        "start_age": sim["start_age"],
+        "end_age": sim["end_age"],
+        "dob_assumed": sim["dob_assumed"],
+        "filing_status": "Married Filing Jointly" if sim["filing_married"] else "Single",
+        "inflation_pct": exp_in["inflation_pct"],
+        "tax_index_pct": tax_in["tax_index_pct"],
+        "dividends_source": sim["div_source"],
+        "dividends_effective": sim["div_effective"],
+        "travel_migration_notice": sim["v2"].get("travel_migration_notice", ""),
+        "inputs": exp_in,
+        "tax_inputs": tax_in,
+        "mortgage_summary": {
+            "balance": mort["balance"],
+            "rate_pct": mort["rate_pct"],
+            "term_years": mort["term_years"],
+            "start_year": mort["start_year"],
+            "monthly_payment": mort["monthly_payment"],
+            "annual_payment": mort["annual_payment"],
+            "payoff_year": mort["payoff_year"],
+            "total_interest": mort["total_interest"],
+            "term_previews": mort["term_previews"],
+            "arm_note": "ARM (5/7/10 yr fixed then adjusts): rate adjustments are not modeled; fixed-rate P&I shown.",
+        },
+        "rows": rows,
+        "totals": sim["totals"],
+        "first_year": rows[0] if rows else None,
+        "age_65_row": next((r for r in rows if r["is_65"]), None),
+    }
+
+
+def capacity_projection(
+    lots,
+    prices,
+    home_value,
+    prof,
+    today=None,
+    max_age=None,
+    live_dividends=None,
+    _sim=None,
+):
+    """Deterministic Capacity Projection over rolling horizon max(75, age + 20)
+    built from the single shared _simulate_projection_years engine."""
+    sim = _sim or _simulate_projection_years(
+        prof,
+        lots=lots if lots is not None else [],
+        prices=prices,
+        home_value=home_value,
+        today=today,
+        max_age=max_age,
+        live_dividends=live_dividends,
+    )
+    rows = sim["rows"]
+    exp_in = sim["exp_in"]
+    tax_in = sim["tax_in"]
+    growth = sim["growth"]
+    vol = sim["vol"]
+    mc = sim["mc"]
+    filing_married = sim["filing_married"]
+    inf_rate = sim["inf_rate"]
 
     years_span = max(0, len(rows) - 1)
     discount = (1.0 + inf_rate) ** years_span
-    final = rows[-1] if rows else {"liquid": 0, "home": round(home), "net_worth": round(home)}
+    final = rows[-1] if rows else {"liquid": 0, "home": round(sim["start_home"]), "net_worth": round(sim["start_home"])}
     liq_nom = float(final["liquid"])
     liq_real = liq_nom / discount if discount > 0 else liq_nom
     nw_nom = float(final["net_worth"])
     nw_real = nw_nom / discount if discount > 0 else nw_nom
 
     return {
-        "start_liquid": round(start_taxable + start_ira),
-        "start_taxable": round(start_taxable),
-        "start_ira": round(start_ira),
-        "start_home": round(start_home),
-        "strc_value": round(strc_val),
-        "cash_bucket_total": round(cash_bucket_total),
-        "strc_share_pct": round(strc_share * 100.0, 1),
+        "start_liquid": round(sim["start_taxable"] + sim["start_ira"]),
+        "start_taxable": round(sim["start_taxable"]),
+        "start_ira": round(sim["start_ira"]),
+        "start_home": round(sim["start_home"]),
+        "strc_value": round(sim["strc_val"]),
+        "cash_bucket_total": round(sim["cash_bucket_total"]),
+        "strc_share_pct": round(sim["strc_share"] * 100.0, 1),
         "strc_yield_pct": growth.get("strc_yield_pct", 10.0),
-        "effective_cash_growth_pct": round(effective_cash_growth * 100.0, 2),
-        "blended_liquid_growth_pct": round(blended_liq_growth * 100.0, 2),
+        "strc_yield_label": "Assumption",
+        "effective_cash_growth_pct": round(sim["effective_cash_growth"] * 100.0, 2),
+        "blended_liquid_growth_pct": round(sim["blended_liq_growth"] * 100.0, 2),
+        "dividends_source": sim["div_source"],
+        "dividends_effective": sim["div_effective"],
         "growth_pct": growth,
         "volatility_pct": vol,
         "monte_carlo": mc,
         "inflation_pct": exp_in["inflation_pct"],
         "tax_index_pct": tax_in["tax_index_pct"],
         "rmd_basis": "RMD on prior year-end IRA balance (IRS basis)",
-        "start_age": exp_proj["start_age"],
-        "end_age": exp_proj["end_age"],
-        "horizon_age": exp_proj["end_age"],
-        "end_year": exp_proj["end_year"],
+        "start_age": sim["start_age"],
+        "end_age": sim["end_age"],
+        "horizon_age": sim["end_age"],
+        "end_year": rows[-1]["year"] if rows else sim["start_year"],
         "liquid_at_horizon_nominal": round(liq_nom),
         "liquid_at_horizon_real": round(liq_real),
         "net_worth_at_horizon_nominal": round(nw_nom),
@@ -4369,7 +4499,7 @@ def capacity_projection(lots, prices, home_value, prof, today=None, max_age=None
         "liquid_at_80_real": round(liq_real),
         "net_worth_at_80_nominal": round(nw_nom),
         "net_worth_at_80_real": round(nw_real),
-        "depleted_age": depleted_age,
+        "depleted_age": sim["depleted_age"],
         "withdrawal_plan": {
             "order": "Taxable first; IRA pushed to age 75+ RMD only",
             "rmd_basis": "RMD on prior year-end IRA balance (IRS basis)",

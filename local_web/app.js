@@ -608,7 +608,7 @@
         : src === "fetched"
         ? '<span class="div-badge div-badge-fetched" title="Fetched via Refresh quotes (saved in prices_cache.json)">Fetched</span>'
         : src === "none"
-        ? '<span class="div-badge div-badge-none" title="Non-dividend asset">None</span>'
+        ? ""
         : '<span class="div-badge div-badge-unknown" title="Yield unavailable — click Refresh quotes or enter an override">? Fetch on Refresh</span>';
       return '<tr data-div-ticker="' + esc(r.ticker) + '">' +
         "<td><strong>" + esc(r.ticker) + "</strong></td>" +
@@ -1400,6 +1400,7 @@
           "<td>" + (r.mortgage ? fmtUsd(r.mortgage) : "—") + "</td>" +
           "<td>" + (r.other_income ? ("−" + fmtUsd(r.other_income)) : "—") + "</td>" +
           "<td>" + fmtUsd(r.tax) + "</td>" +
+          "<td>" + fmtUsd(r.gross_total != null ? r.gross_total : ((r.buckets_total || 0) + (r.tax || 0))) + "</td>" +
           "<td><strong>" + fmtUsd(r.net_total) + "</strong></td></tr>";
       }).join("");
     }
@@ -1421,7 +1422,25 @@
     if (el("exp-mort-start")) el("exp-mort-start").value = ei.mortgage_start_year || "";
     updateMortgagePreview();
     if (el("tax-pension")) el("tax-pension").value = ti.pension_annual || 0;
-    if (el("tax-dividends")) el("tax-dividends").value = ti.dividends_annual || 0;
+    var divSrc = ti.dividends_source || exp.dividends_source || (ti.dividends_override != null ? "override" : "live");
+    var divInput = el("tax-dividends");
+    if (divInput) {
+      divInput.value = (divSrc === "override" && ti.dividends_override != null) ? ti.dividends_override : "";
+      var liveVal = ti.dividends_live != null ? ti.dividends_live : (ti.dividends_annual || 0);
+      divInput.placeholder = "Live: " + fmtUsd(liveVal) + " (blank = Live)";
+    }
+    var divBadge = el("tax-div-source-badge");
+    if (divBadge) {
+      if (divSrc === "override") {
+        divBadge.textContent = "Override";
+        divBadge.className = "div-badge div-badge-override";
+        divBadge.title = "Manual override — clear input and save to use Live MAGI-countable dividends";
+      } else {
+        divBadge.textContent = "Live";
+        divBadge.className = "div-badge div-badge-fetched";
+        divBadge.title = "Live MAGI-countable total from Dividends panel";
+      }
+    }
     if (el("tax-wages")) el("tax-wages").value = ti.wages_annual || 0;
     if (el("tax-wages-end")) el("tax-wages-end").value = ti.wages_through_year || "";
     if (el("tax-ss-owner")) el("tax-ss-owner").value = ti.social_security_owner_annual || 0;
@@ -1588,9 +1607,12 @@
         strcEl.textContent = "";
       } else {
         var cashIdle = (cap.growth_pct && cap.growth_pct.cash != null) ? cap.growth_pct.cash : 0;
+        var fetchedNote = cap.strc_fetched_yield_pct != null
+          ? (" · Fetched trailing yield: " + cap.strc_fetched_yield_pct + "% (Dividends)")
+          : "";
         strcEl.textContent =
           "Effective Cash bucket growth: " + cap.effective_cash_growth_pct + "%/yr (" +
-          cap.strc_share_pct + "% STRC at " + cap.strc_yield_pct + "% ROC yield + idle cash at " + cashIdle + "%).";
+          cap.strc_share_pct + "% STRC at " + cap.strc_yield_pct + "% ROC Assumption + idle cash at " + cashIdle + "%" + fetchedNote + ").";
       }
     }
 
@@ -2096,7 +2118,8 @@
           },
           tax_inputs: {
             pension_annual: d.pension_annual,
-            dividends_annual: d.dividends_annual,
+            dividends_override: (d.dividends_override === "" || d.dividends_override == null) ? null : Number(d.dividends_override),
+            dividends_source: (d.dividends_override === "" || d.dividends_override == null) ? "live" : "override",
             wages_annual: d.wages_annual,
             wages_through_year: d.wages_through_year || 0,
             social_security_owner_annual: d.social_security_owner_annual,

@@ -90,10 +90,10 @@ class TestDividendsAndLiquidityCalc(unittest.TestCase):
         # MAGI-countable = Qualified + Ordinary = $4,900 (ROC $10,000 EXCLUDED!)
         self.assertAlmostEqual(dv["magi_countable_total"], 4900.0, places=2)
 
-        # GLD is None-character -> '—'
+        # GLD is None-character -> yield '—', annual '$0' (Iteration 14 non-payers)
         self.assertEqual(by_tk["GLD"]["character"], "None")
         self.assertEqual(by_tk["GLD"]["yield_fmt"], "—")
-        self.assertEqual(by_tk["GLD"]["annual_income_fmt"], "—")
+        self.assertEqual(by_tk["GLD"]["annual_income_fmt"], "$0")
 
         # MYSTERY missing yield -> '?', never silently zero
         self.assertEqual(by_tk["MYSTERY"]["character"], "?")

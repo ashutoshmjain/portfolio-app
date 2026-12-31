@@ -143,6 +143,7 @@
                   <th>Mortgage</th>
                   <th>Other income</th>
                   <th>Tax</th>
+                  <th>Gross incl. tax</th>
                   <th>Net Draw</th>
                 </tr>
               </thead>
@@ -183,7 +184,7 @@
               <p class="hint" id="exp-mort-preview">ARM (5/7/10 yr fixed then adjusts): rate adjustments are not modeled; fixed-rate P&amp;I shown.</p>
               <div class="form-row">
                 <label>Pension ($/yr, 3% COLA) <input type="number" step="any" name="pension_annual" id="tax-pension"></label>
-                <label>Dividends ($/yr, flat) <input type="number" step="any" name="dividends_annual" id="tax-dividends"></label>
+                <label>Dividends ($/yr, flat) <span id="tax-div-source-badge" class="div-badge div-badge-fetched">Live</span> <input type="number" step="any" name="dividends_override" id="tax-dividends" placeholder="Live from Dividends"></label>
                 <label>Wages ($/yr, flat &lt;65) <input type="number" step="any" name="wages_annual" id="tax-wages"></label>
                 <label>Wages through year <input type="number" step="1" name="wages_through_year" id="tax-wages-end" placeholder="e.g. 2040"></label>
               </div>
@@ -237,7 +238,7 @@
                 <label>Gold growth (%) <input type="number" step="any" name="g_gold" id="gr-gold"></label>
                 <label>Equities growth (%) <input type="number" step="any" name="g_equities" id="gr-eq"></label>
                 <label>Idle cash growth (%) <input type="number" step="any" name="g_cash" id="gr-cash"></label>
-                <label>STRC yield (% ROC) <input type="number" step="any" name="g_strc_yield_pct" id="gr-strc"></label>
+                <label>STRC yield (% ROC — Assumption) <input type="number" step="any" name="g_strc_yield_pct" id="gr-strc"></label>
                 <label>Home growth (%) <input type="number" step="any" name="g_home" id="gr-home"></label>
               </div>
               <div class="form-row">

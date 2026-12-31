@@ -611,8 +611,20 @@ def compute_view_payload(
     div_summary = pc.dividends_summary(
         lots_copy, prices, profile, fetched_yields=bundle.get("yields")
     )
-    exp_proj = pc.expense_projection(profile, today=SNAPSHOT_DATE)
-    cap_proj = pc.capacity_projection(lots, prices, home_value, profile, today=SNAPSHOT_DATE)
+    _sim = pc._simulate_projection_years(
+        profile,
+        lots=lots_copy,
+        prices=prices,
+        home_value=home_value,
+        today=SNAPSHOT_DATE,
+        live_dividends=div_summary["magi_countable_total"],
+    )
+    exp_proj = pc.expense_projection(profile, today=SNAPSHOT_DATE, _sim=_sim)
+    cap_proj = pc.capacity_projection(lots_copy, prices, home_value, profile, today=SNAPSHOT_DATE, _sim=_sim)
+    strc_row = next((r for r in div_summary.get("rows", []) if r.get("ticker") == "STRC"), None)
+    if strc_row and strc_row.get("yield_pct") is not None:
+        cap_proj["strc_fetched_yield_pct"] = strc_row["yield_pct"]
+        cap_proj["strc_fetched_yield_source"] = strc_row.get("yield_source", "fetched")
     _d_pp_raw = drift.get("drift_pp")
     fi_score_obj = pc.fi_score(
         exp_proj,
@@ -1323,6 +1335,7 @@ def render_demo_page(
                 <th class="num">Mortgage</th>
                 <th class="num">Other income</th>
                 <th class="num">Tax</th>
+                <th class="num">Gross incl. tax</th>
                 <th class="num">Net Draw</th>
               </tr>
             </thead>

@@ -810,7 +810,8 @@
         expBody.innerHTML = exp.rows
           .map((r) => {
             const style = r.is_65 ? ' style="background:var(--warn-bg);color:var(--warn-text);font-weight:700"' : "";
-            return `<tr${style}><td>${r.year}</td><td class="num">${r.is_65 ? `${r.age} ★` : r.age}</td><td class="num">${demoFmtUsd(r.living)}</td><td class="num">${r.travel ? demoFmtUsd(r.travel) : "$0"}</td><td class="num">${r.education ? demoFmtUsd(r.education) : "—"}</td><td class="num">${r.medical ? demoFmtUsd(r.medical) : "$0"}</td><td class="num">${demoFmtUsd(r.property_tax)}</td><td class="num">${r.mortgage ? demoFmtUsd(r.mortgage) : "—"}</td><td class="num">${r.other_income ? `−${demoFmtUsd(r.other_income)}` : "—"}</td><td class="num">${demoFmtUsd(r.tax)}</td><td class="num"><strong>${demoFmtUsd(r.net_total)}</strong></td></tr>`;
+            const grossVal = r.gross_total != null ? r.gross_total : ((r.buckets_total || 0) + (r.tax || 0));
+            return `<tr${style}><td>${r.year}</td><td class="num">${r.is_65 ? `${r.age} ★` : r.age}</td><td class="num">${demoFmtUsd(r.living)}</td><td class="num">${r.travel ? demoFmtUsd(r.travel) : "$0"}</td><td class="num">${r.education ? demoFmtUsd(r.education) : "—"}</td><td class="num">${r.medical ? demoFmtUsd(r.medical) : "$0"}</td><td class="num">${demoFmtUsd(r.property_tax)}</td><td class="num">${r.mortgage ? demoFmtUsd(r.mortgage) : "—"}</td><td class="num">${r.other_income ? `−${demoFmtUsd(r.other_income)}` : "—"}</td><td class="num">${demoFmtUsd(r.tax)}</td><td class="num">${demoFmtUsd(grossVal)}</td><td class="num"><strong>${demoFmtUsd(r.net_total)}</strong></td></tr>`;
           })
           .join("");
       }
@@ -866,8 +867,11 @@
       const strcEl = document.getElementById("demo-strc-note");
       if (strcEl) {
         const cashIdle = cap.growth_pct && cap.growth_pct.cash != null ? cap.growth_pct.cash : 0;
+        const fetchedNote = cap.strc_fetched_yield_pct != null
+          ? ` · Fetched trailing yield: ${cap.strc_fetched_yield_pct}% (Dividends)`
+          : "";
         strcEl.textContent =
-          `Effective Cash bucket growth: ${cap.effective_cash_growth_pct}%/yr (${cap.strc_share_pct}% STRC at ${cap.strc_yield_pct}% ROC yield + idle cash at ${cashIdle}%).`;
+          `Effective Cash bucket growth: ${cap.effective_cash_growth_pct}%/yr (${cap.strc_share_pct}% STRC at ${cap.strc_yield_pct}% ROC Assumption + idle cash at ${cashIdle}%${fetchedNote}).`;
       }
       const verd = document.getElementById("demo-cap-verdict");
       if (verd) {

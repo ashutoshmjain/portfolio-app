@@ -574,11 +574,23 @@ class LocalStore:
                 except OSError:
                     quotes_as_of = ""
 
-            exp_proj = pc.expense_projection(profile, today=today)
-            cap_proj = pc.capacity_projection(lots, prices, home_value, profile, today=today)
             div_summary = pc.dividends_summary(
                 lots, prices, profile, fetched_yields=price_meta.get("yields")
             )
+            _sim = pc._simulate_projection_years(
+                profile,
+                lots=lots,
+                prices=prices,
+                home_value=home_value,
+                today=today,
+                live_dividends=div_summary["magi_countable_total"],
+            )
+            exp_proj = pc.expense_projection(profile, today=today, _sim=_sim)
+            cap_proj = pc.capacity_projection(lots, prices, home_value, profile, today=today, _sim=_sim)
+            strc_row = next((r for r in div_summary.get("rows", []) if r.get("ticker") == "STRC"), None)
+            if strc_row and strc_row.get("yield_pct") is not None:
+                cap_proj["strc_fetched_yield_pct"] = strc_row["yield_pct"]
+                cap_proj["strc_fetched_yield_source"] = strc_row.get("yield_source", "fetched")
             _d_pp_raw = drift.get("drift_pp")
             fi_score_obj = pc.fi_score(
                 exp_proj,
@@ -992,11 +1004,14 @@ class LocalStore:
                             return None, f"{num_field} must be a non-negative number."
                         profile[num_field] = float(v)
             if "date_of_birth" in payload:
-                dob = pc._s(payload.get("date_of_birth"))
-                if dob:
-                    if len(dob) < 7 or dob[4] != "-":
+                raw_dob = payload.get("date_of_birth")
+                if raw_dob in (None, ""):
+                    profile["date_of_birth"] = ""
+                else:
+                    dob = pc.normalize_dob(raw_dob)
+                    if not dob:
                         return None, "Date of birth must be YYYY-MM or YYYY-MM-DD."
-                profile["date_of_birth"] = dob
+                    profile["date_of_birth"] = dob
             if "employer_medical_cover" in payload:
                 profile["employer_medical_cover"] = bool(payload.get("employer_medical_cover"))
             if "cap_note" in payload:
@@ -1241,22 +1256,27 @@ class LocalStore:
                 with open(self.prices_cache, "w", encoding="utf-8") as fh:
                     json.dump(raw_cache, fh, indent=1, sort_keys=True)
             dash = self.build_dashboard()
+            total_q = len(tickers)
+            total_y = len(yield_candidates)
             yield_note = ""
             if yields_failed:
                 yield_note = (
-                    f"; {len(yields_failed)} yield(s) timed out/unavailable "
+                    f"; yields {len(yields_updated)}/{total_y} updated, "
+                    f"{len(yields_failed)} timed out/unavailable "
                     f"(kept last-known yields)"
                 )
+            elif yields_updated:
+                yield_note = f"; yields {len(yields_updated)}/{total_y} updated"
             if refreshed and not errors:
-                msg = f"Refreshed {len(refreshed)} quotes as of {now_str}{yield_note}."
+                msg = f"Refreshed {len(refreshed)}/{total_q} quotes as of {now_str}{yield_note}."
             elif refreshed and errors:
                 msg = (
-                    f"Refreshed {len(refreshed)} quotes as of {now_str}; "
-                    f"{len(errors)} kept last-known ({'; '.join(errors[:3])}){yield_note}."
+                    f"Refreshed {len(refreshed)}/{total_q} quotes as of {now_str}; "
+                    f"{len(errors)}/{total_q} kept last-known ({'; '.join(errors[:3])}){yield_note}."
                 )
             else:
                 msg = (
-                    "Quote refresh unavailable — kept last-known prices "
+                    f"Quote refresh unavailable (0/{total_q}) — kept last-known prices "
                     f"({'; '.join(errors[:3]) or 'no tickers'})."
                 )
             return dash, msg, {
