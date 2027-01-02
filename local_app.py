@@ -344,6 +344,12 @@ class LocalStore:
     def build_dashboard(self, as_of: datetime.date | None = None) -> dict:
         with self.lock:
             today = as_of or datetime.date.today()
+            rollover = pc.auto_rollover_year(
+                str(self.drift_log),
+                str(self.profile_json),
+                str(self.prices_cache),
+                today=today,
+            )
             lots, profile, accounts, prices, price_meta, drift_rows = self._load_state()
             reg = self._account_registry(lots, accounts)
             acct_args = [
@@ -490,11 +496,18 @@ class LocalStore:
                     "accounts": accts_out,
                 })
 
-            # Allocation rows from compute()["view3"]
+            # Allocation rows from compute()["view3"] + per-bucket YTD $/% (v2.1 Item 5)
+            bucket_ytd = pc.bucket_ytd_performance(
+                lots, prices, start, home_value, baseline_home=(base or {}).get("home")
+            )
             alloc_out = []
             for row in comp["view3"]:
                 bname = str(row["bucket"]).replace(" (home, Zillow)", " (home)")
                 dev_pp = row.get("deviation_pp")
+                bytd = bucket_ytd.get(bname) or {
+                    "ytd_dollar": None, "ytd_dollar_fmt": "—",
+                    "ytd_pct": None, "ytd_pct_fmt": "—", "ytd_neg": False,
+                }
                 alloc_out.append({
                     "bucket": bname,
                     "actual": row["actual"],
@@ -510,6 +523,7 @@ class LocalStore:
                     ),
                     "rebal": row["rebalance"],
                     "rebal_fmt": pc.fmt_usd(row["rebalance"]),
+                    **bytd,
                 })
 
             # Drift chart series: actual = logged closes + today (gap-honest);
@@ -602,6 +616,9 @@ class LocalStore:
             )
             settings_v2 = pc.export_settings_v2(profile)
             all_notices = list(self.startup_notices)
+            for rn in rollover.get("notices") or []:
+                if rn not in all_notices:
+                    all_notices.append(rn)
             t_notice = str(exp_proj.get("travel_migration_notice") or "").strip()
             if t_notice and t_notice not in all_notices:
                 all_notices.append(t_notice)
@@ -666,6 +683,11 @@ class LocalStore:
                     "travel_migration_notice": t_notice,
                 },
                 "fi_score": fi_score_obj,
+                "fisco_share": pc.fisco_share_payload(
+                    fi_score_obj,
+                    display_name=profile.get("share_display_name", ""),
+                    as_of=today,
+                ),
                 "expenses": exp_proj,
                 "capacity": cap_proj,
                 "settings_v2": settings_v2,
@@ -766,6 +788,7 @@ class LocalStore:
                     "home_address": home_address,
                     "home_applied_value": home_applied,
                     "home_purchase_price": profile.get("home_purchase_price", ""),
+                    "share_display_name": profile.get("share_display_name", ""),
                 },
             }
 
@@ -1016,6 +1039,8 @@ class LocalStore:
                 profile["employer_medical_cover"] = bool(payload.get("employer_medical_cover"))
             if "cap_note" in payload:
                 profile["cap_note"] = pc._s(payload.get("cap_note"))
+            if "share_display_name" in payload:
+                profile["share_display_name"] = pc._s(payload.get("share_display_name"))[:48]
             if "home_purchase_price" in payload:
                 hpp = pc._s(payload.get("home_purchase_price"))
                 if hpp == "":

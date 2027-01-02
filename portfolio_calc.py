@@ -2884,9 +2884,21 @@ def save_profile(path, prof):
         json.dump(prof, f, indent=1, sort_keys=True)
 
 
-def magi_ceiling_for_family_size(family_size):
-    """Derive 138% FPL annual MAGI ceiling (48 contiguous states, 2026 FPL:
-    $15,960 for 1 + $5,680 per additional person). Returns int or None."""
+FPL_BY_YEAR = {
+    2026: (15960, 5680),
+    2027: (16360, 5820),
+}
+
+FISCO_TAGLINE = "FI is not only how rich. It is also how little you need."
+FISCO_DEMO_URL = "https://retirement-portfolio.cloud.run/"
+FISCO_DEMO_URL_SHORT = "retirement-portfolio.cloud.run"
+
+
+def magi_ceiling_for_family_size(family_size, year=None):
+    """Derive 138% FPL annual MAGI ceiling (48 contiguous states).
+    2026 FPL: $15,960 for 1 + $5,680 per additional person (default when year is None or <= 2026).
+    2027 FPL: $16,360 for 1 + $5,820 per additional person (recast on Jan 1 rollover).
+    Returns int or None."""
     try:
         n = int(str(family_size).strip())
     except (ValueError, TypeError):
@@ -2894,8 +2906,267 @@ def magi_ceiling_for_family_size(family_size):
     if n < 1:
         return None
     import math
-    fpl = 15960 + 5680 * (n - 1)
+    yr = 2026 if year is None else int(year)
+    if yr <= 2026:
+        base, per_add = FPL_BY_YEAR[2026]
+    elif yr in FPL_BY_YEAR:
+        base, per_add = FPL_BY_YEAR[yr]
+    else:
+        b27, p27 = FPL_BY_YEAR[2027]
+        factor = 1.025 ** (yr - 2027)
+        base, per_add = round(b27 * factor), round(p27 * factor)
+    fpl = base + per_add * (n - 1)
     return int(math.ceil(fpl * 1.38))
+
+
+def auto_rollover_year(drift_path, profile_path, prices_cache_path, today=None):
+    """Idempotent Jan-1 calendar-year rollover (v2.1 Section A):
+    1. Auto-seed Jan-1 drift baseline row from prior-year December close net worth
+       when no Jan 1..Jan 7 baseline row exists yet for `today.year`.
+    2. Seed missing STANDARD year-start prices for `today.year` from cached prior
+       closes so actual vs STANDARD drift is immediately known (0.00pp at Jan 1,
+       Allocation/drift score not stuck at neutral).
+    3. Reset MAGI on new year: archive prior-year MAGI figures into
+       `profile['magi_archive'][str(prev_year)]`, reset
+       `other_realized_gains_current_year` to 0.0, recast `magi_ceiling_annual`
+       for `today.year`, and stamp `profile['magi_year'] = today.year`.
+    4. Strictly idempotent: re-running in the same year preserves all manual edits."""
+    today = today or datetime.date.today()
+    year = today.year
+    prev_year = year - 1
+    jan1_iso = "%04d-01-01" % year
+    jan7_iso = "%04d-01-07" % year
+    dec_prefix = "%04d-12-" % prev_year
+
+    res = {
+        "year": year,
+        "baseline_seeded": False,
+        "year_start_seeded": False,
+        "magi_reset": False,
+        "notices": [],
+    }
+
+    prof = load_profile(profile_path)
+    prof_dirty = False
+    drift_rows = load_drift_log(drift_path)
+
+    # 1. Auto-seed Jan-1 drift baseline from latest prior-year December close
+    has_jan_row = any(jan1_iso <= str(r.get("date") or "") <= jan7_iso for r in drift_rows)
+    dec_rows = sorted(
+        (r for r in drift_rows if str(r.get("date") or "").startswith(dec_prefix)),
+        key=lambda r: str(r.get("date") or ""),
+    )
+    if (not has_jan_row) and dec_rows and prof.get("drift_rollover_year") != year:
+        prev_close = dec_rows[-1]
+        liq = float(prev_close.get("liquid") or 0.0)
+        hm = float(prev_close.get("home") or 0.0)
+        tot = round(liq + hm)
+        if tot > 0:
+            new_row = {
+                "date": jan1_iso,
+                "liquid": round(liq),
+                "home": round(hm),
+                "actual_total": tot,
+                "standard_total": tot,
+            }
+            drift_rows = [r for r in drift_rows if r.get("date") != jan1_iso] + [new_row]
+            drift_rows.sort(key=lambda r: str(r.get("date") or ""))
+            with open(drift_path, "w", newline="", encoding="utf-8") as fh:
+                w = csv.DictWriter(
+                    fh, fieldnames=["date", "liquid", "home", "actual_total", "standard_total"]
+                )
+                w.writeheader()
+                w.writerows(drift_rows)
+            prof["drift_rollover_year"] = year
+            prof_dirty = True
+            res["baseline_seeded"] = True
+            res["notices"].append(
+                "Year rollover (%d): auto-seeded %s drift baseline from %s close (%s)."
+                % (year, jan1_iso, prev_close["date"], fmt_usd(tot))
+            )
+
+    # 2. Seed missing STANDARD year-start prices for `year` from cached prior closes
+    try:
+        with open(prices_cache_path, "r", encoding="utf-8") as fh:
+            raw_cache = json.load(fh)
+        if not isinstance(raw_cache, dict):
+            raw_cache = {}
+    except (OSError, ValueError):
+        raw_cache = {}
+    cached_prices = raw_cache.get("prices") if isinstance(raw_cache.get("prices"), dict) else {}
+    ys_all = raw_cache.get("year_start") if isinstance(raw_cache.get("year_start"), dict) else {}
+    ys_cur = dict(ys_all.get(str(year)) or {}) if isinstance(ys_all.get(str(year)), dict) else {}
+    ys_changed = False
+    for tk in STD_START_TICKERS:
+        if ys_cur.get(tk) in (None, 0):
+            px = cached_prices.get(tk)
+            if isinstance(px, (int, float)) and float(px) > 0:
+                ys_cur[tk] = float(px)
+                ys_changed = True
+    if ys_changed:
+        ys_all[str(year)] = ys_cur
+        raw_cache["year_start"] = ys_all
+        with open(prices_cache_path, "w", encoding="utf-8") as fh:
+            json.dump(raw_cache, fh, indent=1, sort_keys=True)
+        res["year_start_seeded"] = True
+
+    # 3. MAGI new-year reset & archive (strictly idempotent; preserves manual edits in `year`)
+    stored_magi_year = prof.get("magi_year")
+    try:
+        stored_magi_year_int = int(stored_magi_year) if stored_magi_year not in (None, "") else None
+    except (ValueError, TypeError):
+        stored_magi_year_int = None
+
+    should_reset_magi = False
+    archive_year = prev_year
+    if stored_magi_year_int is not None and stored_magi_year_int < year:
+        should_reset_magi = True
+        archive_year = stored_magi_year_int
+    elif stored_magi_year_int is None and dec_rows:
+        # First rollover on a legacy profile with prior-year Dec closes
+        should_reset_magi = True
+        archive_year = prev_year
+
+    if should_reset_magi:
+        archive = prof.get("magi_archive")
+        if not isinstance(archive, dict):
+            archive = {}
+        arch_key = str(archive_year)
+        if arch_key not in archive:
+            archive[arch_key] = {
+                "other_realized_gains_current_year": float(
+                    prof.get("other_realized_gains_current_year") or 0.0
+                ),
+                "magi_ceiling_annual": prof.get("magi_ceiling_annual"),
+                "other_annual_income": float(prof.get("other_annual_income") or 0.0),
+                "archived_at": today.isoformat(),
+            }
+        prof["magi_archive"] = archive
+        prof["other_realized_gains_current_year"] = 0.0
+        recast = magi_ceiling_for_family_size(prof.get("family_size"), year=year)
+        if recast is not None:
+            prof["magi_ceiling_annual"] = recast
+        prof["magi_year"] = year
+        prof_dirty = True
+        res["magi_reset"] = True
+        res["notices"].append(
+            "Year rollover (%d): archived %d MAGI figures, reset YTD realized gains to $0%s."
+            % (
+                year,
+                archive_year,
+                (", recast MAGI ceiling to %s" % fmt_usd(recast)) if recast is not None else "",
+            )
+        )
+
+    if prof_dirty:
+        save_profile(profile_path, prof)
+    return res
+
+
+def bucket_ytd_performance(lots, prices, year_start_prices, home_value, baseline_home=None):
+    """Per-bucket YTD $ and % for Allocation (v2.1 Item 5):
+    - BTC & related, Gold & silver, Equities: reprice return only (cash flows
+      excluded: sum(shares * (cur_price - ys_price)) and ytd_dollar / start_val).
+    - Real Estate (home): home appreciation (home_value - baseline_home).
+    - Cash & cash-like: interest only -> None / '—' (never counts deposits/withdrawals)."""
+    prices = prices or {}
+    ys = year_start_prices or {}
+    out = {}
+    for b in ("BTC & related", "Gold & silver", "Equities"):
+        start_val = 0.0
+        end_val = 0.0
+        have_any = False
+        for lot in open_lots(lots or []):
+            sh = float(lot.get("shares") or 0.0)
+            if sh <= 0 or is_cash_row(lot):
+                continue
+            tk = _s(lot.get("asset")).upper()
+            if TICKER_BUCKET.get(tk, "Equities") != b:
+                continue
+            cur_p = prices.get(tk) if tk in prices else prices.get(_s(lot.get("asset")))
+            ys_p = ys.get(tk)
+            if cur_p is not None and ys_p is not None and float(ys_p) > 0:
+                start_val += sh * float(ys_p)
+                end_val += sh * float(cur_p)
+                have_any = True
+        if have_any and start_val > 0:
+            diff = end_val - start_val
+            pct = diff / start_val
+            out[b] = {
+                "ytd_dollar": round(diff),
+                "ytd_dollar_fmt": ("+" + fmt_usd(diff)) if diff > 0 else fmt_usd(diff),
+                "ytd_pct": pct,
+                "ytd_pct_fmt": ("+" + fmt_pct(pct)) if pct > 0 else fmt_pct(pct),
+                "ytd_neg": diff < 0,
+            }
+        else:
+            out[b] = {
+                "ytd_dollar": None,
+                "ytd_dollar_fmt": "—",
+                "ytd_pct": None,
+                "ytd_pct_fmt": "—",
+                "ytd_neg": False,
+            }
+
+    # Cash & cash-like: interest only -> '—' (flows excluded)
+    out["Cash & cash-like"] = {
+        "ytd_dollar": None,
+        "ytd_dollar_fmt": "—",
+        "ytd_pct": None,
+        "ytd_pct_fmt": "—",
+        "ytd_neg": False,
+    }
+
+    # Real Estate (home): appreciation only
+    bh = float(baseline_home) if baseline_home not in (None, "") else 0.0
+    hv = float(home_value or 0.0)
+    if bh > 0 and hv > 0:
+        hdiff = hv - bh
+        hpct = hdiff / bh
+        re_entry = {
+            "ytd_dollar": round(hdiff),
+            "ytd_dollar_fmt": ("+" + fmt_usd(hdiff)) if hdiff > 0 else fmt_usd(hdiff),
+            "ytd_pct": hpct,
+            "ytd_pct_fmt": ("+" + fmt_pct(hpct)) if hpct > 0 else fmt_pct(hpct),
+            "ytd_neg": hdiff < 0,
+        }
+    else:
+        re_entry = {
+            "ytd_dollar": None,
+            "ytd_dollar_fmt": "—",
+            "ytd_pct": None,
+            "ytd_pct_fmt": "—",
+            "ytd_neg": False,
+        }
+    out["Real Estate (home)"] = re_entry
+    out["Real Estate (home, Zillow)"] = re_entry
+    return out
+
+
+def fisco_share_payload(fi_score_obj, display_name="", as_of=None, demo_url=FISCO_DEMO_URL):
+    """Build a strictly score-only FISCO share card payload (v2.1 Items 7–9).
+    Contains ZERO net worth, holdings, income, or spending dollar amounts."""
+    fs = fi_score_obj or {}
+    raw_score = float(fs.get("score") or 0.0)
+    score_clamped = max(0.0, min(100.0, raw_score))
+    score_str = ("%.1f" % score_clamped).rstrip("0").rstrip(".") if abs(score_clamped - round(score_clamped)) < 0.05 else ("%.1f" % score_clamped)
+    dt = as_of or datetime.date.today()
+    date_str = dt.isoformat() if hasattr(dt, "isoformat") else str(dt)
+    clean_name = _s(display_name)[:48]
+    return {
+        "brand": "FI Math · FIMA",
+        "card_title": "FISCO (FI Score)",
+        "display_name": clean_name,
+        "score": round(score_clamped, 1),
+        "score_fmt": score_str,
+        "score_pct": round(score_clamped, 1),
+        "verdict": _s(fs.get("verdict")) or "At Risk",
+        "horizon_age": int(fs.get("horizon_age") or 75),
+        "date": date_str,
+        "tagline": FISCO_TAGLINE,
+        "demo_url": demo_url,
+        "demo_url_short": FISCO_DEMO_URL_SHORT,
+    }
 
 
 # ================= plugin utilities (framework) =================
@@ -3695,6 +3966,8 @@ def export_settings_v2(prof):
         p_out["cap_note"] = _s(prof.get("cap_note"))
     if prof.get("employer_medical_cover"):
         p_out["employer_medical_cover"] = True
+    if prof.get("share_display_name"):
+        p_out["share_display_name"] = _s(prof.get("share_display_name"))[:48]
     return {
         "format_version": 2,
         "profile": p_out,
@@ -3727,6 +4000,8 @@ def import_settings_v2(existing_prof, data):
         prof.update(existing_prof)
 
     p_in = data.get("profile") if isinstance(data.get("profile"), dict) else {}
+    if "share_display_name" in p_in and not _is_blank_import(p_in.get("share_display_name")):
+        prof["share_display_name"] = _s(p_in.get("share_display_name"))[:48]
     if "dob" in p_in or "date_of_birth" in p_in:
         raw_dob = p_in.get("dob") if "dob" in p_in else p_in.get("date_of_birth")
         if not _is_blank_import(raw_dob):

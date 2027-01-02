@@ -872,10 +872,167 @@ section[id] {
   font-size: 13px;
   color: var(--text);
 }
+/* v2.1 — Score-only FISCO share card */
+.fisco-share-wrap {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.fisco-share-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+.fisco-share-controls label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+  min-width: 180px;
+  flex: 1 1 200px;
+  max-width: 320px;
+}
+.fisco-share-card {
+  max-width: 560px;
+  width: 100%;
+  padding: 18px 20px;
+  border-radius: 14px;
+  background: var(--subcard);
+  border: 1px solid var(--border);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+}
+.fisco-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+}
+.fisco-card-brand {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+}
+.fisco-card-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+  margin-top: 2px;
+}
+.fisco-card-name {
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.fisco-card-qr {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.fisco-card-qr svg {
+  width: 68px;
+  height: 68px;
+  background: #ffffff;
+  padding: 4px;
+  border-radius: 6px;
+  display: block;
+}
+.fisco-card-url {
+  font-size: 9.5px;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+.fisco-card-score-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.fisco-card-score {
+  font-size: 46px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--text);
+  letter-spacing: -0.02em;
+}
+.fisco-card-score span {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.fisco-card-verdict {
+  font-size: 14px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.16);
+  color: var(--accent);
+}
+.fisco-card-bar-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.fisco-card-bar {
+  height: 12px;
+  width: 100%;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+.fisco-card-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+.fisco-card-bar-scale {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.fisco-card-meta {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.fisco-card-tagline {
+  font-size: 12.5px;
+  font-style: italic;
+  color: var(--text);
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+.fisco-share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 @media (max-width: 700px) {
   .panel, section[id] { scroll-margin-top: 112px; }
   .fi-score-big { font-size: 44px; }
   .fi-row { grid-template-columns: 125px 1fr 64px; gap: 8px; }
   .fi-row-name { font-size: 13px; }
+  .fisco-share-card { padding: 14px; }
+  .fisco-card-score { font-size: 38px; }
+  .fisco-card-qr svg { width: 58px; height: 58px; }
 }
 

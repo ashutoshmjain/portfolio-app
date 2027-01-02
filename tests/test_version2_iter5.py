@@ -238,6 +238,7 @@ class TestRenderedPlaywrightDriftAndErase(unittest.TestCase):
                 }),
                 encoding="utf-8",
             )
+            import datetime
             (data_dir / "drift_log.csv").write_text(
                 "date,liquid,home,actual_total,standard_total\n"
                 "2026-01-02,1100000,500000,1600000,1600000\n"
@@ -248,6 +249,8 @@ class TestRenderedPlaywrightDriftAndErase(unittest.TestCase):
             )
 
             server, token, _store = local_app.create_server(data_dir=data_dir, port=0)
+            _orig_build = _store.build_dashboard
+            _store.build_dashboard = lambda as_of=None: _orig_build(as_of=as_of or datetime.date(2026, 12, 28))
             port = server.server_address[1]
             url = f"http://127.0.0.1:{port}/?token={token}"
             t = threading.Thread(target=server.serve_forever, daemon=True)

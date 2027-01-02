@@ -261,38 +261,47 @@ class TestLocalWebUI(unittest.TestCase):
         self.assertAlmostEqual(dash2["overview"]["tnw"], orig_tnw, places=2)
 
     def test_drift_seed_and_one_segment_standard_line(self):
+        import datetime
+        from unittest import mock
         # Replace drift log with Oct-13-only row -> drift unknown
         (self.data_dir / "drift_log.csv").write_text(
             "date,liquid,home,actual_total,standard_total\n"
             "2026-10-13,1200000,350000,1550000,1550000\n",
             encoding="utf-8",
         )
-        st, raw, _ = self._req(
-            "GET", "/api/dashboard", headers={"X-Portfolio-Token": self.token}
-        )
-        self.assertEqual(st, 200)
-        d0 = json.loads(raw.decode("utf-8"))["drift"]
-        self.assertIsNone(d0["drift_pp"])
-        self.assertTrue(d0["baseline_notice"])
-        self.assertEqual(d0["chart"]["standard_dates"], [])
+        orig_build = self.store.build_dashboard
+        with mock.patch.object(
+            self.store, "build_dashboard",
+            side_effect=lambda as_of=None: orig_build(as_of=as_of or datetime.date(2026, 12, 28)),
+        ):
+            st, raw, _ = self._req(
+                "GET", "/api/dashboard", headers={"X-Portfolio-Token": self.token}
+            )
+            self.assertEqual(st, 200)
+            d0 = json.loads(raw.decode("utf-8"))["drift"]
+            self.assertIsNone(d0["drift_pp"])
+            self.assertTrue(d0["baseline_notice"])
+            self.assertEqual(d0["chart"]["standard_dates"], [])
 
-        # Seed Jan-1 baseline via API -> baseline dot at 2026-01-01, logged standard closes after gap
-        st2, raw2, _ = self._req(
-            "POST",
-            "/api/drift/seed",
-            body={"date": "2026-01-01", "liquid": 1120000, "home": 340000},
-            headers={"X-Portfolio-Token": self.token},
-        )
-        self.assertEqual(st2, 200)
-        d1 = json.loads(raw2.decode("utf-8"))["dashboard"]["drift"]
-        self.assertEqual(d1["baseline_date"], "2026-01-01")
-        self.assertAlmostEqual(d1["baseline_total"], 1460000.0)
-        self.assertEqual(d1["chart"]["baseline_point"], {"date": "2026-01-01", "value": 1460000.0})
-        self.assertEqual(d1["chart"]["standard_source"], "logged")
-        self.assertEqual(d1["chart"]["standard_dates"][0], "2026-10-13")
-        self.assertIsNotNone(d1["chart"]["gap"])
+            # Seed Jan-1 baseline via API -> baseline dot at 2026-01-01, logged standard closes after gap
+            st2, raw2, _ = self._req(
+                "POST",
+                "/api/drift/seed",
+                body={"date": "2026-01-01", "liquid": 1120000, "home": 340000},
+                headers={"X-Portfolio-Token": self.token},
+            )
+            self.assertEqual(st2, 200)
+            d1 = json.loads(raw2.decode("utf-8"))["dashboard"]["drift"]
+            self.assertEqual(d1["baseline_date"], "2026-01-01")
+            self.assertAlmostEqual(d1["baseline_total"], 1460000.0)
+            self.assertEqual(d1["chart"]["baseline_point"], {"date": "2026-01-01", "value": 1460000.0})
+            self.assertEqual(d1["chart"]["standard_source"], "logged")
+            self.assertEqual(d1["chart"]["standard_dates"][0], "2026-10-13")
+            self.assertIsNotNone(d1["chart"]["gap"])
 
     def test_setup_persists_to_profile_and_derives_magi_ceiling(self):
+        import datetime
+        expected_ceil = pc.magi_ceiling_for_family_size(2, year=datetime.date.today().year)
         st, raw, _ = self._req(
             "POST",
             "/api/setup",
@@ -308,11 +317,11 @@ class TestLocalWebUI(unittest.TestCase):
         self.assertEqual(st, 200)
         dash = json.loads(raw.decode("utf-8"))["dashboard"]
         self.assertEqual(dash["setup"]["family_size"], 2)
-        self.assertEqual(dash["setup"]["magi_ceiling_annual"], 29864)
+        self.assertEqual(dash["setup"]["magi_ceiling_annual"], expected_ceil)
         self.assertAlmostEqual(dash["overview"]["home_value"], 860200.0)
 
         saved = pc.load_profile(str(self.data_dir / "profile.json"))
-        self.assertEqual(saved["magi_ceiling_annual"], 29864)
+        self.assertEqual(saved["magi_ceiling_annual"], expected_ceil)
         self.assertEqual(saved["properties"][0]["applied_value"], 860200)
 
 

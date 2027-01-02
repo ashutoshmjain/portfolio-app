@@ -190,8 +190,9 @@ class TestDriftChartGap(unittest.TestCase):
                 "2026-11-15,3500000,931000,4431000,4460000\n",
                 encoding="utf-8",
             )
+            import datetime
             store = local_app.LocalStore(dd)
-            dash = store.build_dashboard()
+            dash = store.build_dashboard(as_of=datetime.date(2026, 12, 1))
             ch = dash["drift"]["chart"]
             self.assertEqual(ch["baseline_point"], {"date": "2026-01-01", "value": 4526000.0})
             self.assertEqual(ch["standard_source"], "logged")

@@ -537,6 +537,13 @@ def compute_view_payload(
             }
         )
 
+    bucket_ytd = pc.bucket_ytd_performance(
+        lots_copy,
+        prices,
+        bundle.get("drift_start") or {},
+        home_value,
+        baseline_home=(bundle.get("drift_baseline") or {}).get("home"),
+    )
     view3_fmt = [
         {
             **r,
@@ -549,6 +556,9 @@ def compute_view_payload(
             "rebalance_fmt": pc.fmt_usd(r["rebalance"]),
             "deviation_neg": pc.is_negative_figure(pc.fmt_pp(r["deviation_pp"])),
             "rebalance_neg": pc.is_negative_figure(pc.fmt_usd(r["rebalance"])),
+            **(bucket_ytd.get(BUCKET_DISPLAY.get(r["bucket"], r["bucket"])) or {
+                "ytd_dollar": None, "ytd_dollar_fmt": "—", "ytd_pct": None, "ytd_pct_fmt": "—", "ytd_neg": False
+            }),
         }
         for r in computed["view3"]
     ]
@@ -779,6 +789,12 @@ def compute_view_payload(
             for c in cards
         ],
         "fi_score": fi_score_obj,
+        "fisco_share": pc.fisco_share_payload(
+            fi_score_obj,
+            display_name=persona_meta.get("name") or "",
+            as_of=SNAPSHOT_DATE,
+            demo_url=DEMO_URL,
+        ),
         "view3": view3_fmt,
         "liquid_allocation": liquid_allocation,
         "home_context": home_context,
@@ -1480,6 +1496,14 @@ def render_demo_page(
         {verdict_note_html}
         <p class="footer-note" id="demo-fisco-reconcile">{_esc(initial['fi_score']['reconciliation_note'])}</p>
         <div id="demo-fi-score-list" class="fi-score-list"></div>
+        <div id="fisco-share-wrap" class="fisco-share-wrap" aria-label="Shareable FISCO score card" style="margin-top:14px">
+          <div id="fisco-share-card" class="fisco-share-card"></div>
+          <div class="action-bar" style="margin-top:8px">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-fisco-download-png">Download PNG</button>
+            <button type="button" class="btn btn-sm" id="btn-fisco-copy-png">Copy image</button>
+            <span class="muted small-text" id="fisco-share-msg">Score-only card &mdash; never includes dollar amounts, holdings, income, or spending.</span>
+          </div>
+        </div>
         <div class="demo-banner" id="demo-not-advice" role="note" style="margin-top:12px">
           <strong>Planning estimates only &mdash; not financial, tax, legal, or investment advice.</strong>
           All figures below use fictional sample personas with fixed growth, inflation, and tax assumptions.
@@ -1735,6 +1759,8 @@ def render_demo_page(
                 <th class="num">Target $</th>
                 <th class="num">Deviation</th>
                 <th class="num">Rebalance $</th>
+                <th class="num">YTD $</th>
+                <th class="num">YTD %</th>
               </tr>
             </thead>
             <tbody id="alloc-tbody"></tbody>

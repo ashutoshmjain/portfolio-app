@@ -179,20 +179,22 @@ class TestRenderedPlaywrightExpensesLiquidityDividends(unittest.TestCase):
                             }"""
                         )
 
+                    import datetime
+                    next_yr = datetime.date.today().year + 1
                     exp_default = read_expense_by_header()
                     self.assertGreaterEqual(exp_default["idxMort"], 0)
                     self.assertGreaterEqual(exp_default["idxProp"], 0)
-                    self.assertEqual(exp_default["r0"]["year"], "2027")
+                    self.assertEqual(exp_default["r0"]["year"], str(next_yr))
                     self.assertEqual(exp_default["r0"]["mortgage"], "—")
                     self.assertEqual(exp_default["r0"]["propTax"], "$12,000")
 
-                    # Now apply $400K / 6.5% / 30yr mortgage starting 2027 and re-verify by header lookup
+                    # Now apply $400K / 6.5% / 30yr mortgage starting next_yr and re-verify by header lookup
                     store.update_v2_inputs({
                         "expense_inputs": {
                             "mortgage_balance": 400_000,
                             "mortgage_rate_pct": 6.5,
                             "mortgage_term_years": 30,
-                            "mortgage_start_year": 2027,
+                            "mortgage_start_year": next_yr,
                         }
                     })
                     page.reload(wait_until="networkidle")

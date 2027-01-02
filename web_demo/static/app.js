@@ -760,6 +760,208 @@
         })
         .join("");
     }
+    renderDemoFiscoShareCard(data);
+  }
+
+  // ISO/IEC 18004 QR Version 3-M (29x29) encoding "https://retirement-portfolio.cloud.run/"
+  const FISCO_QR_ROWS = [
+    "11111110001100010001001111111",
+    "10000010110101110111001000001",
+    "10111010000010011011101011101",
+    "10111010010100111011101011101",
+    "10111010101001110011001011101",
+    "10000010001100110011101000001",
+    "11111110101010101010101111111",
+    "00000000011011001100100000000",
+    "10101010011111111101100010010",
+    "10000100111100000000101001001",
+    "10010010000111001100101110111",
+    "11010000000111111111011110010",
+    "11001110111000101100011001011",
+    "11001101011110001000111001001",
+    "11100110101001000000011011011",
+    "11101100011110011101100001010",
+    "10100111001110000101111101011",
+    "00110100011011001000011001101",
+    "10010110001010100010110110011",
+    "01000100001111101111100001010",
+    "10100011111000111100111110000",
+    "00000000110100101000100010111",
+    "11111110001011001101101011011",
+    "10000010010000011110100011001",
+    "10111010101010011110111110011",
+    "10111010000010001001100110111",
+    "10111010100110100101000111001",
+    "10000010010110000101100110010",
+    "11111110101111001101111011011",
+  ];
+
+  function renderFiscoQrSvg() {
+    const n = FISCO_QR_ROWS.length;
+    const quiet = 2;
+    const size = n + quiet * 2;
+    const rects = [];
+    for (let r = 0; r < n; r++) {
+      const row = FISCO_QR_ROWS[r];
+      for (let c = 0; c < n; c++) {
+        if (row[c] === "1") {
+          rects.push(`<rect x="${c + quiet}" y="${r + quiet}" width="1" height="1" fill="#111827"/>`);
+        }
+      }
+    }
+    return (
+      `<svg viewBox="0 0 ${size} ${size}" role="img" aria-label="QR code for retirement-portfolio.cloud.run">` +
+      `<rect width="${size}" height="${size}" fill="#ffffff"/>` +
+      rects.join("") +
+      `</svg>`
+    );
+  }
+
+  function renderDemoFiscoShareCard(data) {
+    const cardEl = document.getElementById("fisco-share-card");
+    if (!cardEl || !data || !data.fisco_share) return;
+    const s = data.fisco_share;
+    const pct = Math.max(0, Math.min(100, Number(s.score_pct != null ? s.score_pct : s.score || 0)));
+    const nameHtml = s.display_name ? `<div class="fisco-card-name">${esc(s.display_name)}</div>` : "";
+    cardEl.innerHTML =
+      `<div class="fisco-card-top">` +
+        `<div>` +
+          `<div class="fisco-card-brand">${esc(s.brand || "FI Math · FIMA")}</div>` +
+          `<div class="fisco-card-title">${esc(s.card_title || "FISCO (FI Score)")}</div>` +
+          nameHtml +
+        `</div>` +
+        `<div class="fisco-card-qr">` +
+          renderFiscoQrSvg() +
+          `<span class="fisco-card-url">${esc(s.demo_url_short || "retirement-portfolio.cloud.run")}</span>` +
+        `</div>` +
+      `</div>` +
+      `<div class="fisco-card-score-row">` +
+        `<div class="fisco-card-score">${esc(s.score_fmt)}<span> / 100</span></div>` +
+        `<div class="fisco-card-verdict">${esc(s.verdict || "")}</div>` +
+      `</div>` +
+      `<div class="fisco-card-bar-wrap">` +
+        `<div class="fisco-card-bar" role="progressbar" aria-valuenow="${pct.toFixed(1)}" aria-valuemin="0" aria-valuemax="100">` +
+          `<div class="fisco-card-bar-fill" style="width:${pct.toFixed(1)}%"></div>` +
+        `</div>` +
+        `<div class="fisco-card-bar-scale"><span>0</span><span>${pct.toFixed(1)}%</span><span>100</span></div>` +
+      `</div>` +
+      `<div class="fisco-card-meta">` +
+        `<span>Horizon: age ${esc(s.horizon_age)}</span>` +
+        `<span>Date: ${esc(s.date)}</span>` +
+      `</div>` +
+      `<div class="fisco-card-tagline">${esc(s.tagline || "FI is not only how rich. It is also how little you need.")}</div>`;
+  }
+
+  function buildDemoFiscoCanvas(s) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 960;
+    canvas.height = 540;
+    const ctx = canvas.getContext("2d");
+    const isLight = document.documentElement.getAttribute("data-theme") === "light";
+    const bg = isLight ? "#f8fafc" : "#0f172a";
+    const panel = isLight ? "#ffffff" : "#1e293b";
+    const border = isLight ? "#cbd5e1" : "#334155";
+    const text = isLight ? "#0f172a" : "#f1f5f9";
+    const muted = isLight ? "#475569" : "#94a3b8";
+    const accent = isLight ? "#2563eb" : "#60a5fa";
+
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 960, 540);
+    ctx.fillStyle = panel;
+    ctx.strokeStyle = border;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(28, 28, 904, 484, 24);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = accent;
+    ctx.font = "700 18px system-ui, -apple-system, sans-serif";
+    ctx.fillText((s.brand || "FI Math · FIMA").toUpperCase(), 64, 84);
+
+    ctx.fillStyle = text;
+    ctx.font = "700 30px system-ui, -apple-system, sans-serif";
+    ctx.fillText(s.card_title || "FISCO (FI Score)", 64, 124);
+
+    if (s.display_name) {
+      ctx.fillStyle = muted;
+      ctx.font = "600 22px system-ui, -apple-system, sans-serif";
+      ctx.fillText(String(s.display_name), 64, 158);
+    }
+
+    // QR top-right
+    const n = FISCO_QR_ROWS.length;
+    const cell = 4;
+    const pad = 10;
+    const qrBox = n * cell + pad * 2;
+    const qrX = 960 - 64 - qrBox;
+    const qrY = 58;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(qrX, qrY, qrBox, qrBox);
+    ctx.fillStyle = "#111827";
+    for (let r = 0; r < n; r++) {
+      const row = FISCO_QR_ROWS[r];
+      for (let c = 0; c < n; c++) {
+        if (row[c] === "1") {
+          ctx.fillRect(qrX + pad + c * cell, qrY + pad + r * cell, cell, cell);
+        }
+      }
+    }
+    ctx.fillStyle = muted;
+    ctx.font = "500 13px system-ui, -apple-system, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(s.demo_url_short || "retirement-portfolio.cloud.run", qrX + qrBox / 2, qrY + qrBox + 18);
+    ctx.textAlign = "left";
+
+    // Score & verdict
+    const pct = Math.max(0, Math.min(100, Number(s.score_pct != null ? s.score_pct : s.score || 0)));
+    ctx.fillStyle = text;
+    ctx.font = "800 88px system-ui, -apple-system, sans-serif";
+    ctx.fillText(String(s.score_fmt || "0"), 64, 276);
+    const wScore = ctx.measureText(String(s.score_fmt || "0")).width;
+    ctx.fillStyle = muted;
+    ctx.font = "600 32px system-ui, -apple-system, sans-serif";
+    ctx.fillText(" / 100", 64 + wScore, 276);
+
+    ctx.fillStyle = accent;
+    ctx.font = "700 26px system-ui, -apple-system, sans-serif";
+    ctx.fillText(String(s.verdict || ""), 64, 322);
+
+    // 0-100 bar
+    const barX = 64, barY = 350, barW = 832, barH = 22;
+    ctx.fillStyle = border;
+    ctx.beginPath();
+    ctx.roundRect(barX, barY, barW, barH, 11);
+    ctx.fill();
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.roundRect(barX, barY, Math.max(12, barW * (pct / 100)), barH, 11);
+    ctx.fill();
+
+    ctx.fillStyle = muted;
+    ctx.font = "600 16px system-ui, -apple-system, sans-serif";
+    ctx.fillText("0", barX, barY + 44);
+    ctx.textAlign = "center";
+    ctx.fillText(pct.toFixed(1) + "%", barX + barW / 2, barY + 44);
+    ctx.textAlign = "right";
+    ctx.fillText("100", barX + barW, barY + 44);
+    ctx.textAlign = "left";
+
+    // Meta & tagline
+    ctx.fillStyle = muted;
+    ctx.font = "500 18px system-ui, -apple-system, sans-serif";
+    ctx.fillText(`Horizon: age ${s.horizon_age}   ·   Date: ${s.date}`, 64, 434);
+
+    ctx.strokeStyle = border;
+    ctx.beginPath();
+    ctx.moveTo(64, 452);
+    ctx.lineTo(896, 452);
+    ctx.stroke();
+
+    ctx.fillStyle = text;
+    ctx.font = "italic 20px system-ui, -apple-system, sans-serif";
+    ctx.fillText(s.tagline || "FI is not only how rich. It is also how little you need.", 64, 486);
+    return canvas;
   }
 
   function renderDemoMonteCarlo(data) {
@@ -1097,6 +1299,7 @@
           const isOver = typeof r.deviation_pp === "number" && r.deviation_pp > 0;
           const isUnder = typeof r.deviation_pp === "number" && r.deviation_pp < 0;
           const cls = isOver ? " neg" : isUnder ? " pos" : "";
+          const ytdCls = r.ytd_neg ? " neg" : (r.ytd_dollar != null && r.ytd_dollar > 0 ? " pos" : "");
           return (
             `<tr>` +
             `<td>${esc(r.bucket)}</td>` +
@@ -1106,6 +1309,8 @@
             `<td class="num">${esc(r.target_dollar_fmt)}</td>` +
             `<td class="num${cls}">${esc(r.deviation_pp_fmt)}</td>` +
             `<td class="num${cls}">${esc(r.rebalance_fmt)}</td>` +
+            `<td class="num${ytdCls}">${esc(r.ytd_dollar_fmt || "—")}</td>` +
+            `<td class="num${ytdCls}">${esc(r.ytd_pct_fmt || "—")}</td>` +
             `</tr>`
           );
         })
@@ -1116,7 +1321,8 @@
       allocFoot.innerHTML =
         `<tr><td>TOTAL</td><td class="num">${esc(data.tnw_fmt)}</td>` +
         `<td class="num">100.0%</td><td class="num">100.0%</td>` +
-        `<td class="num">${esc(data.tnw_fmt)}</td><td class="num">-</td><td class="num">-</td></tr>`;
+        `<td class="num">${esc(data.tnw_fmt)}</td><td class="num">-</td><td class="num">-</td>` +
+        `<td class="num">-</td><td class="num">-</td></tr>`;
     }
 
     // Drift chart & summary
@@ -1843,6 +2049,39 @@
   const btnDemoMc = document.getElementById("btn-demo-run-mc");
   if (btnDemoMc) {
     btnDemoMc.addEventListener("click", () => renderDemoMonteCarlo(currentData));
+  }
+
+  const btnFiscoDl = document.getElementById("btn-fisco-download-png");
+  if (btnFiscoDl) {
+    btnFiscoDl.addEventListener("click", () => {
+      if (!currentData || !currentData.fisco_share) return;
+      const canvas = buildDemoFiscoCanvas(currentData.fisco_share);
+      const a = document.createElement("a");
+      a.download = `fisco-score-${currentData.fisco_share.date || "card"}.png`;
+      a.href = canvas.toDataURL("image/png");
+      a.click();
+      const msg = document.getElementById("fisco-share-msg");
+      if (msg) msg.textContent = "Downloaded score-only PNG (zero dollar amounts included).";
+    });
+  }
+  const btnFiscoCopy = document.getElementById("btn-fisco-copy-png");
+  if (btnFiscoCopy) {
+    btnFiscoCopy.addEventListener("click", async () => {
+      if (!currentData || !currentData.fisco_share) return;
+      const msg = document.getElementById("fisco-share-msg");
+      try {
+        const canvas = buildDemoFiscoCanvas(currentData.fisco_share);
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+        if (blob && navigator.clipboard && typeof window.ClipboardItem === "function") {
+          await navigator.clipboard.write([new window.ClipboardItem({ "image/png": blob })]);
+          if (msg) msg.textContent = "Copied score-only PNG image to clipboard.";
+        } else {
+          if (msg) msg.textContent = "Clipboard image copy not supported here — use Download PNG.";
+        }
+      } catch (_err) {
+        if (msg) msg.textContent = "Clipboard image copy blocked — use Download PNG.";
+      }
+    });
   }
 
   // Initial paint

@@ -36,7 +36,7 @@
       </div>
       <div class="nav-links" id="nav-links">
         <a href="#overview" class="on" data-section="overview">Overview</a>
-        <a href="#fi-score" data-section="fi-score">FI Score</a>
+        <a href="#fi-score" data-section="fi-score">FISCO</a>
         <a href="#expenses" data-section="expenses">Expenses</a>
         <a href="#capacity" data-section="capacity">Capacity</a>
         <a href="#liquidity" data-section="liquidity">Liquidity</a>
@@ -115,11 +115,25 @@
 
         <section id="fi-score" class="panel" data-panel="fi_score">
           <div class="panel-head">
-            <h2>FI Score</h2>
+            <h2>FISCO</h2>
             <span class="sub" id="fi-score-sub">10 weighted items totaling 100 — deterministic score over rolling horizon max(75, age + 20)</span>
           </div>
           <p class="fi-definition" id="fi-score-def">FI is when you are able to support yourself without a full-time paying job.</p>
           <div id="fi-score-list" class="fi-score-list"></div>
+          <div id="fisco-share-wrap" class="fisco-share-wrap hidden" aria-label="Shareable FISCO score card">
+            <div class="fisco-share-controls">
+              <label>Display name on card (optional, saved in settings)
+                <input type="text" id="fisco-share-name" maxlength="48" placeholder="e.g. Alex">
+              </label>
+              <button type="button" id="btn-fisco-save-name" class="btn secondary sm">Save name</button>
+            </div>
+            <div id="fisco-share-card" class="fisco-share-card"></div>
+            <div class="fisco-share-actions">
+              <button type="button" id="btn-fisco-download-png" class="btn primary sm">Download PNG</button>
+              <button type="button" id="btn-fisco-copy-png" class="btn secondary sm">Copy image</button>
+              <span class="sub" id="fisco-share-msg">Score-only card — never includes dollar amounts, holdings, income, or spending.</span>
+            </div>
+          </div>
         </section>
 
         <section id="expenses" class="panel" data-panel="expenses">
@@ -434,6 +448,8 @@
                   <th>STANDARD %</th>
                   <th>Deviation</th>
                   <th>Rebalance $</th>
+                  <th>YTD $</th>
+                  <th>YTD %</th>
                 </tr>
               </thead>
               <tbody id="alloc-body"></tbody>
@@ -666,14 +682,14 @@
             <p>Download <strong>FI Math Setup *.exe</strong> from <a href="https://github.com/ashutoshmjain/portfolio-app/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a> (Windows 10/11, 64-bit). The Python computation engine is bundled inside — no Python or Node.js required, and the local server binds <code>127.0.0.1</code> only. Because GitHub releases are unsigned until Store signing is set up, click <strong>More info → Run anyway</strong> on Windows SmartScreen. Your data stays locally in <code>%APPDATA%\FI Math</code> (existing <code>%APPDATA%\Retirement Portfolio</code> folders are detected automatically). Sample templates: <a href="https://github.com/ashutoshmjain/portfolio-app/tree/main/sample-data" target="_blank" rel="noopener noreferrer">sample-data on GitHub</a>.</p>
 
             <h3>Guide</h3>
-            <p>Every figure in <strong>FI Math (FIMA)</strong> is computed deterministically in <code>portfolio_calc.py</code> from your local files (<code>portfolio.csv</code>, <code>profile.json</code>, <code>drift_log.csv</code>, <code>prices_cache.json</code>, <code>accounts.json</code>) — never typed in as guesses, never placing trades, never leaving your computer. <strong>Overview</strong> shows Net worth, Liquid, Home, Medi-Cal gains headroom, Drift YTD, and your FI Score summary with Monte Carlo confidence badge. <strong>FI Score</strong> breaks down 10 weighted items totaling 100. <strong>Expenses</strong> (Expense Projection) models six categories (Living, Travel, Education from child DOBs, Medical until 65/Medicare, Property tax, and fixed nominal Mortgage P&amp;I) plus grossed-up federal + California Tax (indexed at <code>tax_index_pct</code>, default 3%, separate from expense inflation) and other income, yielding <strong>Net Draw</strong>. <strong>Capacity</strong> projects 5 buckets (with editable STRC ROC yield inside Cash), yearly rebalance to STANDARD, taxable-first draws, RMD on prior year-end IRA balance (IRS basis) starting at age 75, and 1,000 seeded log-normal Monte Carlo paths. <strong>Liquidity</strong> shows what is reachable now vs locked until 59½ (expandable to holdings and cash). <strong>Holdings</strong>, <strong>Dividends</strong> (taxable accounts only, MAGI-countable excluding ROC), <strong>Allocation</strong>, and <strong>Drift</strong> track lots, distributions, STANDARD mix, and logged closes. <strong>MAGI</strong> tracks Medi-Cal gains headroom, annual cap, cash + remaining gains cap, and the after-65 AGI guardrail (IRMAA / tax planning). <strong>Upload</strong> handles CSV + settings JSON templates; <strong>Backup</strong> keeps the latest single-file <code>.rpb</code> encrypted backup and Erase all data; <strong>Setup</strong> holds one-time household and home values.</p>
+            <p>Every figure in <strong>FI Math (FIMA)</strong> is computed deterministically in <code>portfolio_calc.py</code> from your local files (<code>portfolio.csv</code>, <code>profile.json</code>, <code>drift_log.csv</code>, <code>prices_cache.json</code>, <code>accounts.json</code>) — never typed in as guesses, never placing trades, never leaving your computer. <strong>Overview</strong> shows Net worth, Liquid, Home, Medi-Cal gains headroom, Drift YTD, and your FISCO summary with Monte Carlo confidence badge. <strong>FISCO</strong> breaks down 10 weighted items totaling 100 and includes a score-only share card. <strong>Expenses</strong> (Expense Projection) models six categories (Living, Travel, Education from child DOBs, Medical until 65/Medicare, Property tax, and fixed nominal Mortgage P&amp;I) plus grossed-up federal + California Tax (indexed at <code>tax_index_pct</code>, default 3%, separate from expense inflation) and other income, yielding <strong>Net Draw</strong>. <strong>Capacity</strong> projects 5 buckets (with editable STRC ROC yield inside Cash), yearly rebalance to STANDARD, taxable-first draws, RMD on prior year-end IRA balance (IRS basis) starting at age 75, and 1,000 seeded log-normal Monte Carlo paths. <strong>Liquidity</strong> shows what is reachable now vs locked until 59½ (expandable to holdings and cash). <strong>Holdings</strong>, <strong>Dividends</strong> (taxable accounts only, MAGI-countable excluding ROC), <strong>Allocation</strong>, and <strong>Drift</strong> track lots, distributions, STANDARD mix, and logged closes. <strong>MAGI</strong> tracks Medi-Cal gains headroom, annual cap, cash + remaining gains cap, and the after-65 AGI guardrail (IRMAA / tax planning). <strong>Upload</strong> handles CSV + settings JSON templates; <strong>Backup</strong> keeps the latest single-file <code>.rpb</code> encrypted backup and Erase all data; <strong>Setup</strong> holds one-time household and home values.</p>
 
             <h3>A rolling tracker, not a lifetime forecast</h3>
             <p><strong>FI Math — rolling calculator.</strong> Horizon: minimum age 75, then rolls two decades ahead (<code>age + 20</code>) — examples: <strong>30 → 75</strong>, <strong>59 → 79</strong>, <strong>70 → 90</strong>, <strong>79 → 99</strong>. Every year you stay on track, the two-decade window rolls forward with you rather than pretending to forecast a fixed end-of-life date.</p>
 
-            <h3>FI Score formula (deterministic, 100 points)</h3>
+            <h3 id="fisco-explained">FISCO Explained (deterministic, 100 points)</h3>
             <p class="fi-definition">FI is when you are able to support yourself without a full-time paying job.</p>
-            <p>The FI Score is purely deterministic (Monte Carlo success rate is shown alongside as a confidence badge only, never added into the score). Planning runs over a rolling horizon <code>end age = max(75, age + 20)</code> (age 30 → 75, 59 → 79, 70 → 90, 79 → 99; RMD Uniform Lifetime Table extended to age 120). Claims are discounted to present value at the blended liquid growth rate (first year undiscounted): <strong>Living &amp; groceries (20)</strong>, <strong>Tax (5)</strong>, <strong>Property tax (5)</strong>, and <strong>Travel (5)</strong> over the rolling horizon; <strong>Medical (15)</strong> until age 65; <strong>Mortgage (15)</strong> and <strong>Education (10)</strong> for their full remaining obligation even past the horizon (funded, not paid fraction). Funding uses two pro-rata passes: pre-65 claims draw from the non-IRA pool (Cash + Taxable + HSA + PV pre-65 other income); post-65 claims draw from the IRA pool (Traditional + Roth + PV 65+ other income) plus any non-IRA surplus. Zero remaining need earns full weight. <strong>Cash flow (10)</strong> scores <code>min(1, true cash / next year net) × 10</code> using bank + non-IRA <code>CASH_USD</code> only (equities and STRC excluded). <strong>Liquidity (5)</strong> scores <code>min(1, (available now / next year net) / 5) × 5</code> covering the next 5 years including travel. <strong>Allocation / drift (10)</strong> scores 5 at 0pp drift, scaling linearly to 10 at +5pp (rewarded outperformance) and 0 at −5pp. Verdict bands: <strong>90+ FI Achieved</strong>, <strong>75+ On Track</strong>, <strong>60+ Building</strong>, <strong>&lt;60 At Risk</strong>.</p>
+            <p>FISCO (Financial Independence Score) is purely deterministic (Monte Carlo success rate is shown alongside as a confidence badge only, never added into the score). Planning runs over a rolling horizon <code>end age = max(75, age + 20)</code> (age 30 → 75, 59 → 79, 70 → 90, 79 → 99; RMD Uniform Lifetime Table extended to age 120). Claims are discounted to present value at the blended liquid growth rate (first year undiscounted): <strong>Living &amp; groceries (20)</strong>, <strong>Tax (5)</strong>, <strong>Property tax (5)</strong>, and <strong>Travel (5)</strong> over the rolling horizon; <strong>Medical (15)</strong> until age 65; <strong>Mortgage (15)</strong> and <strong>Education (10)</strong> for their full remaining obligation even past the horizon (funded, not paid fraction). Funding uses two pro-rata passes: pre-65 claims draw from the non-IRA pool (Cash + Taxable + HSA + PV pre-65 other income); post-65 claims draw from the IRA pool (Traditional + Roth + PV 65+ other income) plus any non-IRA surplus. Zero remaining need earns full weight. <strong>Cash flow (10)</strong> scores <code>min(1, true cash / next year net) × 10</code> using bank + non-IRA <code>CASH_USD</code> only (equities and STRC excluded). <strong>Liquidity (5)</strong> scores <code>min(1, (available now / next year net) / 5) × 5</code> covering the next 5 years including travel. <strong>Allocation / drift (10)</strong> scores 5 at 0pp drift, scaling linearly to 10 at +5pp (rewarded outperformance) and 0 at −5pp. Verdict bands: <strong>90+ FI Achieved</strong>, <strong>75+ On Track</strong>, <strong>60+ Building</strong>, <strong>&lt;60 At Risk</strong>.</p>
 
             <h3>Opinionated framework</h3>
             <ul>
